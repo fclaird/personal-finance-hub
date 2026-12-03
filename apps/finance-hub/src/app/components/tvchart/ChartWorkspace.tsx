@@ -4,15 +4,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { ChartLegend } from "@/app/components/tvchart/ChartLegend";
+import { ChartSidePanel } from "@/app/components/tvchart/ChartSidePanel";
 import { ChartStage } from "@/app/components/tvchart/ChartStage";
 import { ChartToolbar } from "@/app/components/tvchart/ChartToolbar";
 import { latestSessionBars, regularSessionKey } from "@/lib/charts/bars";
-import type { BookOverlay } from "@/lib/charts/bookOverlay";
-import { DEFAULT_DRAW_STYLE, type DrawingDocument, type DrawStyle } from "@/lib/charts/drawings";
+import { bookTickers, type BookOverlay } from "@/lib/charts/bookOverlay";
+import { DEFAULT_DRAW_STYLE, type DrawingDocument, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import { emptyDrawingDocument, parseDrawingDocument } from "@/lib/charts/drawings";
 import { formatChange, formatPx, sessionBadge } from "@/lib/charts/format";
 import { DEFAULT_INDICATORS, sanitizeIndicatorSettings, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
-import { buildChartModel } from "@/lib/charts/model";
+import { buildChartModel, candlesFitInterval } from "@/lib/charts/model";
+import { PICKER_INTERVALS } from "@/lib/charts/intervals";
 import { sessionVwap } from "@/lib/charts/indicators";
 import type { ChartTool } from "@/lib/charts/tools";
 import type { ChartCandle, ChartInterval, ChartQuoteMeta } from "@/lib/charts/types";
@@ -23,14 +25,7 @@ import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
 const SETTINGS_KEY = "fh.chart.indicators.v1";
 const RECENT_KEY = "fh.chart.recent.v1";
 
-const INTERVALS: Array<{ id: ChartInterval; label: string; title: string }> = [
-  { id: "5m", label: "5m", title: "5 minute (Alt+6)" },
-  { id: "15m", label: "15m", title: "15 minute (Alt+5)" },
-  { id: "60m", label: "1H", title: "1 hour (Alt+4)" },
-  { id: "1d", label: "D", title: "Daily (D)" },
-  { id: "1wk", label: "W", title: "Weekly (W)" },
-  { id: "1mo", label: "M", title: "Monthly (M)" },
-];
+const INTERVALS = PICKER_INTERVALS;
 
 type CandleResponse = {
   ok: boolean;
@@ -47,6 +42,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [query, setQuery] = useState(symbol);
   const [interval, setInterval] = useState<ChartInterval>("1d");
   const [candles, setCandles] = useState<ChartCandle[]>([]);
+  const [candleInterval, setCandleInterval] = useState<ChartInterval | null>(null);
   const [meta, setMeta] = useState<ChartQuoteMeta | null>(null);
   const [fromCache, setFromCache] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +58,9 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [hover, setHover] = useState<number | null>(null);
   const [gear, setGear] = useState<"ma0" | "ma1" | "ma2" | "ma3" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile" | null>(null);
   const [book, setBook] = useState<BookOverlay | null>(null);
+  const [bookSymbols, setBookSymbols] = useState<string[]>([]);
+  const [watchlist, setWatchlist] = useState<string[]>([]);
+  const [trendExtend, setTrendExtend] = useState<TrendExtend>("none");
   const [recent, setRecent] = useState<string[]>([]);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const documentRef = useRef(document);
@@ -89,6 +88,15 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }, [settings, settingsReady]);
 
   useEffect(() => {
+    void fetch("/api/charts/watchlist", { cache: "no-store" })
+      .then((response) => response.json() as Promise<{ ok?: boolean; symbols?: string[] }>)
+      .then((body) => {
+        if (body.ok) setWatchlist(body.symbols ?? []);
+      })
+      .catch(() => setWatchlist([]));
+  }, []);
+
+  useEffect(() => {
     if (!symbol) return;
     setQuery(symbol);
     setRecent((prev) => {
@@ -109,10 +117,12 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         if (cancel) return;
         if (!body.ok || !body.candles) {
           setCandles([]);
+          setCandleInterval(null);
           setError(body.error ?? "No candles");
           return;
         }
         setCandles(body.candles);
+        setCandleInterval(interval);
         setMeta(body.meta ?? null);
         setFromCache(Boolean(body.fromCache));
       })
@@ -148,6 +158,14 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       .catch(() => {
         if (!cancel) setBook(null);
       });
+    void fetch("/api/positions", { cache: "no-store" })
+      .then((response) => response.json() as Promise<{ ok?: boolean; positions?: Parameters<typeof bookTickers>[0] }>)
+      .then((body) => {
+        if (!cancel && body.ok) setBookSymbols(bookTickers(body.positions ?? []));
+      })
+      .catch(() => {
+        if (!cancel) setBookSymbols([]);
+      });
     return () => {
       cancel = true;
     };
@@ -172,10 +190,11 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     };
   }, [symbol, needsIntraday]);
 
+  const aligned = candleInterval === interval && candlesFitInterval(candles, interval);
   const expiryUntil = book && settings.book.visible ? (book.expiries[book.expiries.length - 1] ?? null) : null;
   const model = useMemo(
-    () => buildChartModel(candles, interval, settings, expiryUntil),
-    [candles, interval, settings, expiryUntil],
+    () => buildChartModel(aligned ? candles : [], interval, settings, aligned ? expiryUntil : null),
+    [aligned, candles, interval, settings, expiryUntil],
   );
   const legend = model.valuesAt(hover);
   const headerBar = legend.bar ?? model.valuesAt(null).bar;
@@ -404,7 +423,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       {!symbol ? (
         <SearchLanding recent={recent} onPick={(next) => router.push(`/charts/${encodeURIComponent(next)}`)} />
       ) : (
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           <ChartToolbar
             tool={tool}
             onTool={setTool}
@@ -424,9 +443,19 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
             }}
             pen={{ color: activePen.color, width: activePen.width, dash: activePen.dash }}
             onPen={onPen}
+            trendExtend={trendExtend}
+            onExtend={(extend) => {
+              setTrendExtend(extend);
+              const selected = document.drawings.find((drawing) => drawing.id === selectedId);
+              if (selected?.type !== "trend") return;
+              updateDocument({
+                ...document,
+                drawings: document.drawings.map((drawing) => (drawing.id === selectedId && drawing.type === "trend" ? { ...drawing, extend } : drawing)),
+              });
+            }}
           />
           <div className="relative min-h-0 min-w-0 flex-1">
-            {candles.length > 0 ? (
+            {aligned && candles.length > 0 ? (
               <ChartStage
                 key={`${symbol}-${interval}`}
                 model={model}
@@ -436,6 +465,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                 drawingsHidden={document.hidden}
                 drawings={document.drawings}
                 pen={{ color: activePen.color, width: activePen.width, dash: activePen.dash }}
+                trendExtend={trendExtend}
+                onFinished={() => setTool("crosshair")}
                 book={book}
                 bookVisible={settings.book.visible}
                 profile={profile}
@@ -460,6 +491,32 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
               onChange={setSettings}
             />
           </div>
+          <ChartSidePanel
+            active={symbol}
+            book={bookSymbols}
+            watchlist={watchlist}
+            onPick={(next) => router.push(`/charts/${encodeURIComponent(next)}`)}
+            onAdd={(next) => {
+              void fetch("/api/charts/watchlist", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ symbol: next }),
+              })
+                .then((response) => response.json() as Promise<{ ok?: boolean; symbols?: string[] }>)
+                .then((body) => {
+                  if (body.ok) setWatchlist(body.symbols ?? []);
+                })
+                .catch(() => null);
+            }}
+            onRemove={(next) => {
+              void fetch(`/api/charts/watchlist?symbol=${encodeURIComponent(next)}`, { method: "DELETE" })
+                .then((response) => response.json() as Promise<{ ok?: boolean; symbols?: string[] }>)
+                .then((body) => {
+                  if (body.ok) setWatchlist(body.symbols ?? []);
+                })
+                .catch(() => null);
+            }}
+          />
         </div>
       )}
     </div>

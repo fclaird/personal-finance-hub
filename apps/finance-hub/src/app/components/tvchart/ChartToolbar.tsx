@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import type { ChartTool } from "@/lib/charts/tools";
 import { TOOL_SHORTCUT } from "@/lib/charts/tools";
-import type { DrawDash, DrawStyle } from "@/lib/charts/drawings";
+import type { DrawDash, DrawStyle, TrendExtend } from "@/lib/charts/drawings";
 
 const TOOLS: Array<{ id: ChartTool; label: string; icon: string }> = [
   { id: "crosshair", label: "Crosshair", icon: "+" },
@@ -29,6 +29,8 @@ export function ChartToolbar({
   onDelete,
   pen,
   onPen,
+  trendExtend,
+  onExtend,
 }: {
   tool: ChartTool;
   onTool: (tool: ChartTool) => void;
@@ -41,6 +43,8 @@ export function ChartToolbar({
   onDelete: () => void;
   pen: DrawStyle;
   onPen: (patch: Partial<DrawStyle>) => void;
+  trendExtend: TrendExtend;
+  onExtend: (extend: TrendExtend) => void;
 }) {
   return (
     <div className="flex w-[76px] shrink-0 flex-col gap-1 border-r border-zinc-700 bg-zinc-950 p-1.5">
@@ -100,6 +104,21 @@ export function ChartToolbar({
           <option value="solid">Solid</option>
           <option value="dashed">Dash</option>
           <option value="dotted">Dot</option>
+        </select>
+      </label>
+      <label className="flex flex-col gap-1 text-[10px] font-medium uppercase tracking-wide text-zinc-300">
+        Extend
+        <select
+          aria-label="Trendline extend"
+          value={trendExtend}
+          onChange={(event) => onExtend(event.target.value as TrendExtend)}
+          className="h-8 rounded border border-zinc-400 bg-zinc-900 px-1 text-sm text-zinc-100"
+          style={{ colorScheme: "dark" }}
+        >
+          <option value="none">Off</option>
+          <option value="right">Right</option>
+          <option value="left">Left</option>
+          <option value="both">Both</option>
         </select>
       </label>
     </div>

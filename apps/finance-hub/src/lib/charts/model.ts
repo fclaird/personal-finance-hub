@@ -53,6 +53,22 @@ export type ChartModel = {
   valuesAt: (index: number | null) => LegendValues;
 };
 
+function timeAfter(prev: ChartTime, next: ChartTime): boolean {
+  if (typeof prev === "number" && typeof next === "number") return Number.isFinite(next) && next > prev;
+  if (typeof prev === "string" && typeof next === "string") return next > prev;
+  return false;
+}
+
+/** Drop a future bar that is not strictly after the previous one, so setData cannot throw. */
+function appendIncreasing(base: ChartTime[], extra: ChartTime[]): ChartTime[] {
+  const out = base.filter((time) => (typeof time === "number" ? Number.isFinite(time) : /^\d{4}-\d{2}-\d{2}$/.test(time)));
+  for (const time of extra) {
+    const prev = out[out.length - 1];
+    if (prev == null || timeAfter(prev, time)) out.push(time);
+  }
+  return out;
+}
+
 function at(values: readonly Num[], index: number): Num {
   if (index < 0 || index >= values.length) return null;
   return values[index] ?? null;
@@ -92,7 +108,10 @@ export function buildChartModel(
   const displacement = settings.ichimoku.displacement;
   const last = candles.length ? candles[candles.length - 1]!.time : null;
   const future = last == null ? [] : extendFuture(last, interval, displacement, settings.book.visible ? expiryUntil : null);
-  const times: ChartTime[] = candles.map((bar) => bar.time).concat(future);
+  const times = appendIncreasing(
+    candles.map((bar) => bar.time),
+    future,
+  );
   const closes = candles.map((bar) => bar.close);
   const maValues = settings.ma.map((ma) => sma(closes, ma.period));
   const ichi = ichimoku(
@@ -201,6 +220,35 @@ export function buildChartModel(
     vwap: pointsFrom(vwapValues, times),
     valuesAt,
   };
+}
+
+export function candlesFitInterval(candles: readonly { time: ChartTime }[], interval: ChartInterval): boolean {
+  if (candles.length === 0) return false;
+  const intraday = isIntradayInterval(interval);
+  return candles.every((bar) => (intraday ? typeof bar.time === "number" && Number.isFinite(bar.time) : typeof bar.time === "string"));
+}
+
+/** Problems that would make Lightweight Charts throw on setData. Empty means the series can be applied. */
+export function seriesProblems(model: ChartModel, interval: ChartInterval): string[] {
+  const problems: string[] = [];
+  const intraday = isIntradayInterval(interval);
+  let prev: ChartTime | null = null;
+  const seen = new Set<string>();
+  for (const time of model.times) {
+    const key = String(time);
+    if (seen.has(key)) problems.push(`duplicate ${key}`);
+    seen.add(key);
+    if (typeof time === "number" && !Number.isFinite(time)) problems.push("NaN time");
+    if (intraday && typeof time !== "number") problems.push(`intraday time ${key}`);
+    if (!intraday && typeof time !== "string") problems.push(`calendar time ${key}`);
+    if (prev != null && !timeAfter(prev, time) && typeof prev === typeof time) problems.push(`not increasing ${String(prev)} -> ${key}`);
+    prev = time;
+  }
+  if (model.candleData.length !== model.times.length) problems.push("candle length");
+  for (const point of model.spanA) {
+    if (!seen.has(String(point.time))) problems.push(`span off scale ${String(point.time)}`);
+  }
+  return problems;
 }
 
 export function snapExpiryTime(times: readonly ChartTime[], expiry: string): ChartTime | null {

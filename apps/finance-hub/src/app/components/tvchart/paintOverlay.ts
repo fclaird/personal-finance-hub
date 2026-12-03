@@ -32,7 +32,7 @@ function stroke(ctx: CanvasRenderingContext2D, drawing: Pick<Drawing, "color" | 
   ctx.lineCap = "round";
 }
 
-function rayEnd(x1: number, y1: number, x2: number, y2: number, width: number, height: number) {
+export function rayEnd(x1: number, y1: number, x2: number, y2: number, width: number, height: number) {
   const dx = x2 - x1;
   const dy = y2 - y1;
   if (dx === 0 && dy === 0) return { x: x2, y: y2 };
@@ -173,9 +173,10 @@ export function paintDrawings(
     const b = "b" in drawing ? xy(p, drawing.b) : null;
     if (!a || !b) continue;
     if (drawing.type === "trend" || drawing.type === "measure") {
+      const ends = drawing.type === "trend" ? extendedEnds(a, b, drawing.extend ?? "none", p) : { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
       ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
+      ctx.moveTo(ends.x1, ends.y1);
+      ctx.lineTo(ends.x2, ends.y2);
       ctx.stroke();
       if (drawing.type === "measure") {
         ctx.fillStyle = hexToRgba(drawing.color, 0.12);
@@ -248,6 +249,29 @@ export function paintDrawings(
   ctx.restore();
 }
 
+function extendedEnds(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  extend: "none" | "left" | "right" | "both",
+  p: Projector,
+) {
+  let x1 = a.x;
+  let y1 = a.y;
+  let x2 = b.x;
+  let y2 = b.y;
+  if (extend === "right" || extend === "both") {
+    const end = rayEnd(x1, y1, x2, y2, p.width, p.height);
+    x2 = end.x;
+    y2 = end.y;
+  }
+  if (extend === "left" || extend === "both") {
+    const end = rayEnd(x2, y2, x1, y1, p.width, p.height);
+    x1 = end.x;
+    y1 = end.y;
+  }
+  return { x1, y1, x2, y2 };
+}
+
 function anchorsOf(drawing: Drawing): DrawPoint[] {
   if (drawing.type === "hline" || drawing.type === "text") return [drawing.a];
   if (drawing.type === "channel") return [drawing.a, drawing.b, drawing.c];
@@ -304,6 +328,11 @@ export function hitTestDrawings(drawings: readonly Drawing[], x: number, y: numb
         const py = p.y(level.price);
         if (py != null && x >= left && Math.abs(py - y) <= 5) return { id: drawing.id, anchor: null };
       }
+      continue;
+    }
+    if (drawing.type === "trend") {
+      const ends = extendedEnds(a, b, drawing.extend ?? "none", p);
+      if (distToSegment(x, y, ends.x1, ends.y1, ends.x2, ends.y2) <= 6) return { id: drawing.id, anchor: null };
       continue;
     }
     if (distToSegment(x, y, a.x, a.y, b.x, b.y) <= 6) return { id: drawing.id, anchor: null };

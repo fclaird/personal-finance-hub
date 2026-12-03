@@ -58,6 +58,9 @@ These change **local** data or pull **reads** from Schwab. They do **not** place
 | `DELETE /api/strategy-lab/snapshots?id=` | Delete one snapshot by its stable id |
 | `POST /api/screener` | Local Screener writes only: refresh cited figures, add a ticker, save a screen, or edit a war-exposure rating and its source URL. No broker orders |
 | `PUT /api/charts/drawings` | Replace the drawing document for one ticker. Local SQLite only. No broker orders |
+| `GET /api/charts/watchlist` | Symbols on the chart watchlist. Local SQLite only. Not on the MCP allowlist |
+| `POST /api/charts/watchlist` | Add one symbol to the chart watchlist. Local SQLite only. No broker orders |
+| `DELETE /api/charts/watchlist?symbol=` | Remove one symbol from the chart watchlist. Local SQLite only |
 
 `POST /api/real-estate/valuations` accepts one reading or a batch. Auth matches other hub routes: open on localhost, or `Authorization: Bearer <FINANCE_HUB_API_KEY>` / `x-finance-hub-key` when that key is set. No flavor cookie is required (the route defaults to Main). A `fh_flavor` cookie of `rorie` or `peyton` returns 404. These POSTs are local SQLite writes. They are not on the read-only MCP allowlist.
 
