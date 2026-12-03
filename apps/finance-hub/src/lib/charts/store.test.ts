@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import Database from "better-sqlite3";
 
-import { bookOverlayFromRows, loadBookOverlay } from "@/lib/charts/bookOverlay";
+import { bookOverlayFromRows, bookTickers, loadBookOverlay, strikeMark } from "@/lib/charts/bookOverlay";
 import { readStoredCandles, writeStoredCandles } from "@/lib/charts/candleStore";
 import { readDrawingDocument, writeDrawingDocument } from "@/lib/charts/drawingStore";
 import { candlesFromPayload, metaFromPayload, yahooChartUrl, type YahooOhlcvPayload } from "@/lib/charts/yahooOhlcv";
@@ -114,6 +114,20 @@ describe("drawing store", () => {
   });
 });
 
+describe("book tickers", () => {
+  it("lists underlyings for equities and options", () => {
+    assert.deepEqual(
+      bookTickers([
+        { securityType: "equity", symbol: "tsla" },
+        { securityType: "option", symbol: "TSLA  260619C00260000", effectiveUnderlyingSymbol: "TSLA" },
+        { securityType: "option", symbol: "NVDA  260619P00100000", underlyingSymbol: "NVDA" },
+        { securityType: "equity", symbol: "CASH" },
+      ]),
+      ["NVDA", "TSLA"],
+    );
+  });
+});
+
 describe("book overlay", () => {
   it("groups strikes and expiries for the underlying", () => {
     const overlay = bookOverlayFromRows("TSLA", [
@@ -141,7 +155,14 @@ describe("book overlay", () => {
       [250, 260],
     );
     assert.deepEqual(overlay.expiries, ["2026-06-19"]);
-    assert.equal(overlay.strikes[0]!.rights[0], "P");
+    assert.equal(overlay.strikes[0]!.right, "P");
+    assert.equal(overlay.strikes[0]!.quantity, -2);
+    assert.equal(strikeMark("P", -2).arrow, "up");
+    assert.equal(strikeMark("P", -2).color, "#F23645");
+    assert.equal(strikeMark("C", -1).arrow, "down");
+    assert.equal(strikeMark("C", 1).arrow, "up");
+    assert.equal(strikeMark("C", 1).color, "#089981");
+    assert.equal(strikeMark("P", 1).arrow, "down");
   });
 
   it("reads the latest snapshot for the flavor", () => {

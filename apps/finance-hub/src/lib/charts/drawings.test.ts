@@ -66,6 +66,24 @@ describe("drawing geometry", () => {
     });
     assert.equal(ok?.locked, true);
     assert.equal(ok?.drawings.length, 1);
+    const extended = parseDrawingDocument({
+      version: 1,
+      locked: false,
+      hidden: false,
+      drawings: [
+        {
+          id: "t",
+          type: "trend",
+          a: { time: "2024-01-02", price: 10 },
+          b: { time: "2024-02-02", price: 12 },
+          color: "#E4E4E7",
+          width: 2,
+          dash: "solid",
+          extend: "both",
+        },
+      ],
+    });
+    assert.equal(extended?.drawings[0]?.type === "trend" ? extended.drawings[0].extend : null, "both");
   });
 });
 

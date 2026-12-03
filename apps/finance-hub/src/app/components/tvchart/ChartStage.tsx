@@ -2,12 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { snapToOhlc, type Drawing, type DrawPoint, type DrawStyle } from "@/lib/charts/drawings";
+import { snapToOhlc, type Drawing, type DrawPoint, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import type { ChartModel } from "@/lib/charts/model";
 import { snapExpiryTime } from "@/lib/charts/model";
-import { CALL_STRIKE, CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT, EXPIRY_MARK, PUT_STRIKE } from "@/lib/charts/palette";
+import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT, EXPIRY_MARK } from "@/lib/charts/palette";
 import type { ChartTool } from "@/lib/charts/tools";
-import type { BookOverlay } from "@/lib/charts/bookOverlay";
+import { strikeMark, type BookOverlay } from "@/lib/charts/bookOverlay";
 import type { ProfileBin } from "@/lib/charts/volumeProfile";
 import type { ChartTime } from "@/lib/charts/types";
 import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintProfile, type Projector } from "@/app/components/tvchart/paintOverlay";
@@ -20,6 +20,8 @@ type StageProps = {
   drawingsHidden: boolean;
   drawings: Drawing[];
   pen: DrawStyle;
+  trendExtend: TrendExtend;
+  onFinished: () => void;
   book: BookOverlay | null;
   bookVisible: boolean;
   profile: ProfileBin[] | null;
@@ -175,6 +177,7 @@ export function ChartStage(props: StageProps) {
     const bag = bagRef.current;
     if (!bag) return;
     const { model, colors, settingsVisible } = props;
+    try {
     bag.candles.setData(model.candleData as never);
     bag.volume.setData(model.volume as never);
     bag.volume.applyOptions({ visible: settingsVisible.volume });
@@ -205,15 +208,16 @@ export function ChartStage(props: StageProps) {
     bag.priceLines = [];
     if (props.bookVisible && props.book) {
       for (const strike of props.book.strikes) {
-        const both = strike.rights.includes("C") && strike.rights.includes("P");
+        if (strike.quantity === 0) continue;
+        const mark = strikeMark(strike.right, strike.quantity);
         bag.priceLines.push(
           bag.candles.createPriceLine({
             price: strike.strike,
-            color: both ? CHART_TEXT : strike.rights.includes("C") ? CALL_STRIKE : PUT_STRIKE,
-            lineWidth: 1,
+            color: mark.color,
+            lineWidth: 2,
             lineStyle: bag.lwc.LineStyle.Dashed,
             axisLabelVisible: true,
-            title: `${strike.rights.join("+")} ${strike.strike}`,
+            title: `${mark.label} ${strike.strike}`,
           }),
         );
       }
@@ -241,6 +245,9 @@ export function ChartStage(props: StageProps) {
       bag.fitted = true;
     }
     paintRef.current();
+    } catch (error) {
+      console.error("chart series", error);
+    }
   }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible]);
 
   paintRef.current = () => {
@@ -263,7 +270,13 @@ export function ChartStage(props: StageProps) {
     const p: Projector = {
       width,
       height,
-      x: (time) => bag.chart.timeScale().timeToCoordinate(time as never),
+      x: (time) => {
+        try {
+          return bag.chart.timeScale().timeToCoordinate(time as never);
+        } catch {
+          return null;
+        }
+      },
       y: (price) => bag.candles.priceToCoordinate(price),
     };
     if (current.settingsVisible.bmsb) paintBands(ctx, current.model.bmsbFill, "rgba(0, 230, 118, 0.16)", p);
@@ -283,7 +296,13 @@ export function ChartStage(props: StageProps) {
     return {
       width: host.clientWidth,
       height: host.clientHeight,
-      x: (time) => bag.chart.timeScale().timeToCoordinate(time as never),
+      x: (time) => {
+        try {
+          return bag.chart.timeScale().timeToCoordinate(time as never);
+        } catch {
+          return null;
+        }
+      },
       y: (price) => bag.candles.priceToCoordinate(price),
     };
   }
@@ -438,7 +457,11 @@ export function ChartStage(props: StageProps) {
         setDraft({ kind: current.tool, a: point, cursor: null });
         return;
       }
-      commit({ id: crypto.randomUUID(), type: current.tool, a: pending.a, b: point, ...style });
+      if (current.tool === "trend") {
+        commit({ id: crypto.randomUUID(), type: "trend", a: pending.a, b: point, ...style, extend: current.trendExtend });
+      } else {
+        commit({ id: crypto.randomUUID(), type: current.tool, a: pending.a, b: point, ...style });
+      }
       setDraft(null);
     }
   }
@@ -447,6 +470,7 @@ export function ChartStage(props: StageProps) {
     const current = propsRef.current;
     current.onDrawingsChange(current.drawings.concat(drawing));
     setSelectedId(drawing.id);
+    current.onFinished();
     paintRef.current();
   }
 

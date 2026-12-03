@@ -51,7 +51,19 @@ export type NyParts = {
   date: string;
 };
 
+const EMPTY_NY: NyParts = {
+  year: 1970,
+  month: 1,
+  day: 1,
+  hour: 0,
+  minute: 0,
+  minutes: 0,
+  weekday: "Thu",
+  date: "1970-01-01",
+};
+
 export function nyParts(tsSec: number): NyParts {
+  if (!Number.isFinite(tsSec)) return EMPTY_NY;
   const fmt = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York",
     year: "numeric",
@@ -63,7 +75,13 @@ export function nyParts(tsSec: number): NyParts {
     hourCycle: "h23",
   });
   const map: Record<string, string> = {};
-  for (const part of fmt.formatToParts(new Date(tsSec * 1000))) {
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = fmt.formatToParts(new Date(tsSec * 1000));
+  } catch {
+    return EMPTY_NY;
+  }
+  for (const part of parts) {
     if (part.type !== "literal") map[part.type] = part.value;
   }
   let hour = Number(map.hour);
@@ -141,6 +159,9 @@ export function regularSessionKey(tsSec: number): string | null {
 export function futureTimes(last: ChartCandle["time"], interval: ChartInterval, count: number): Array<ChartCandle["time"]> {
   const out: Array<ChartCandle["time"]> = [];
   if (count <= 0) return out;
+  const calendar = interval === "1d" || interval === "1wk" || interval === "1mo";
+  if (calendar && (typeof last !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(last))) return out;
+  if (!calendar && (typeof last !== "number" || !Number.isFinite(last))) return out;
   if (interval === "1d") {
     let cursor = String(last);
     for (let i = 0; i < count; i++) {

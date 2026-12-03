@@ -774,3 +774,10 @@ CREATE TABLE IF NOT EXISTS chart_drawings (
   document_json TEXT NOT NULL,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Chart page watchlist. Local only.
+CREATE TABLE IF NOT EXISTS chart_watchlist (
+  symbol TEXT PRIMARY KEY,
+  position INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

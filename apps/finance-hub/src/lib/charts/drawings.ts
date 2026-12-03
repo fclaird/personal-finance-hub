@@ -12,10 +12,13 @@ export type DrawStyle = {
   dash: DrawDash;
 };
 
+export type TrendExtend = "none" | "left" | "right" | "both";
+
 type WithStyle = DrawStyle;
 
 export type Drawing =
-  | ({ id: string; type: "trend" | "ray" | "measure"; a: DrawPoint; b: DrawPoint } & WithStyle)
+  | ({ id: string; type: "trend"; a: DrawPoint; b: DrawPoint; extend?: TrendExtend } & WithStyle)
+  | ({ id: string; type: "ray" | "measure"; a: DrawPoint; b: DrawPoint } & WithStyle)
   | ({ id: string; type: "hline"; a: DrawPoint } & WithStyle)
   | ({ id: string; type: "channel"; a: DrawPoint; b: DrawPoint; c: DrawPoint } & WithStyle)
   | ({ id: string; type: "fib"; a: DrawPoint; b: DrawPoint } & WithStyle)
@@ -95,7 +98,15 @@ const styleSchema = {
 const idSchema = z.string().min(1).max(64);
 
 const drawingSchema = z.discriminatedUnion("type", [
-  z.object({ id: idSchema, type: z.enum(["trend", "ray", "measure"]), a: pointSchema, b: pointSchema, ...styleSchema }),
+  z.object({
+    id: idSchema,
+    type: z.literal("trend"),
+    a: pointSchema,
+    b: pointSchema,
+    extend: z.enum(["none", "left", "right", "both"]).optional(),
+    ...styleSchema,
+  }),
+  z.object({ id: idSchema, type: z.enum(["ray", "measure"]), a: pointSchema, b: pointSchema, ...styleSchema }),
   z.object({ id: idSchema, type: z.literal("hline"), a: pointSchema, ...styleSchema }),
   z.object({ id: idSchema, type: z.literal("channel"), a: pointSchema, b: pointSchema, c: pointSchema, ...styleSchema }),
   z.object({ id: idSchema, type: z.literal("fib"), a: pointSchema, b: pointSchema, ...styleSchema }),
