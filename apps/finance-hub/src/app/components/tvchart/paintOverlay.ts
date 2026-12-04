@@ -118,10 +118,21 @@ export function paintCloud(ctx: CanvasRenderingContext2D, cloud: readonly CloudP
   ctx.restore();
 }
 
-export function paintProfile(ctx: CanvasRenderingContext2D, bins: readonly ProfileBin[], up: string, down: string, p: Projector) {
+export function paintProfile(
+  ctx: CanvasRenderingContext2D,
+  bins: readonly ProfileBin[],
+  up: string,
+  down: string,
+  p: Projector,
+  parts: { up: boolean; down: boolean } = { up: true, down: true },
+) {
   if (bins.length === 0) return;
   let max = 0;
-  for (const bin of bins) max = Math.max(max, bin.up + bin.down);
+  for (const bin of bins) {
+    const upVol = parts.up ? bin.up : 0;
+    const downVol = parts.down ? bin.down : 0;
+    max = Math.max(max, upVol + downVol);
+  }
   if (!(max > 0)) return;
   const room = Math.max(40, p.width * 0.16);
   const right = p.width - 72;
@@ -131,14 +142,22 @@ export function paintProfile(ctx: CanvasRenderingContext2D, bins: readonly Profi
     const y1 = p.y(bin.high);
     const y2 = p.y(bin.low);
     if (y1 == null || y2 == null) continue;
+    const upVol = parts.up ? bin.up : 0;
+    const downVol = parts.down ? bin.down : 0;
+    const sum = upVol + downVol;
+    if (!(sum > 0)) continue;
     const top = Math.min(y1, y2);
     const height = Math.max(1, Math.abs(y2 - y1) - 1);
-    const total = ((bin.up + bin.down) / max) * room;
-    const upW = total * (bin.up / (bin.up + bin.down || 1));
-    ctx.fillStyle = down;
-    ctx.fillRect(right - total, top, total - upW, height);
-    ctx.fillStyle = up;
-    ctx.fillRect(right - upW, top, upW, height);
+    const total = (sum / max) * room;
+    const upW = total * (upVol / sum);
+    if (downVol > 0) {
+      ctx.fillStyle = down;
+      ctx.fillRect(right - total, top, total - upW, height);
+    }
+    if (upVol > 0) {
+      ctx.fillStyle = up;
+      ctx.fillRect(right - upW, top, upW, height);
+    }
   }
   ctx.restore();
 }

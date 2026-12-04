@@ -34,7 +34,7 @@ export type ChartModel = {
   times: ChartTime[];
   candles: ChartCandle[];
   candleData: Array<{ time: ChartTime; open?: number; high?: number; low?: number; close?: number }>;
-  volume: Array<{ time: ChartTime; value: number; color: string }>;
+  volume: Array<{ time: ChartTime; value: number; color: string; up: boolean }>;
   mas: LinePoint[][];
   conversion: LinePoint[];
   base: LinePoint[];
@@ -198,11 +198,15 @@ export function buildChartModel(
       if (!bar) return { time };
       return { time, open: bar.open, high: bar.high, low: bar.low, close: bar.close };
     }),
-    volume: candles.map((bar) => ({
-      time: bar.time,
-      value: bar.volume,
-      color: bar.close >= bar.open ? up : down,
-    })),
+    volume: candles.map((bar) => {
+      const rising = bar.close >= bar.open;
+      return {
+        time: bar.time,
+        value: bar.volume,
+        color: rising ? up : down,
+        up: rising,
+      };
+    }),
     mas: maValues.map((series) => pointsFrom(series, times)),
     conversion: pointsFrom(ichi.conversion, times),
     base: pointsFrom(ichi.base, times),

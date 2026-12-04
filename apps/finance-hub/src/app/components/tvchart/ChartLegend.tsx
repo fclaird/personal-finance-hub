@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 
 import { formatPx } from "@/lib/charts/format";
-import type { IndicatorSettings, LineWidthSetting } from "@/lib/charts/indicatorSettings";
+import { resetIndicator, type IndicatorSettings, type LineWidthSetting } from "@/lib/charts/indicatorSettings";
 import type { LegendValues } from "@/lib/charts/model";
 
 type GearId = "ma0" | "ma1" | "ma2" | "ma3" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile" | null;
@@ -26,7 +26,7 @@ export function ChartLegend({
   onChange: (next: IndicatorSettings) => void;
 }) {
   return (
-    <div className="pointer-events-auto absolute left-2 top-2 z-20 max-h-[52%] w-[320px] overflow-y-auto rounded-md border border-zinc-700 bg-[#131722]/95 p-2 text-xs text-zinc-100">
+    <div className="pointer-events-auto absolute left-2 top-2 z-20 max-h-[58%] w-[340px] overflow-y-auto rounded-md border border-zinc-700 bg-[#131722]/95 p-2 text-xs text-zinc-100">
       {settings.ma.map((ma, index) => (
         <Row
           key={index}
@@ -41,6 +41,7 @@ export function ChartLegend({
           <NumberField label="Period" value={ma.period} min={1} max={400} onChange={(period) => updateMa(settings, onChange, index, { period })} />
           <ColorField label="Color" value={ma.color} onChange={(color) => updateMa(settings, onChange, index, { color })} />
           <WidthField value={ma.width} onChange={(width) => updateMa(settings, onChange, index, { width })} />
+          <ResetButton label={`SMA ${ma.period}`} onClick={() => onChange(resetIndicator(settings, "ma", index))} />
         </Row>
       ))}
       <Row
@@ -52,16 +53,57 @@ export function ChartLegend({
         onEye={() => onChange({ ...settings, ichimoku: { ...settings.ichimoku, visible: !settings.ichimoku.visible } })}
         onGear={() => onGear(openGear === "ichimoku" ? null : "ichimoku")}
       >
-        <NumberField label="Conversion" value={settings.ichimoku.conversion} min={1} max={200} onChange={(conversion) => onChange({ ...settings, ichimoku: { ...settings.ichimoku, conversion } })} />
-        <NumberField label="Base" value={settings.ichimoku.base} min={1} max={200} onChange={(base) => onChange({ ...settings, ichimoku: { ...settings.ichimoku, base } })} />
-        <NumberField label="Span B" value={settings.ichimoku.span} min={1} max={400} onChange={(span) => onChange({ ...settings, ichimoku: { ...settings.ichimoku, span } })} />
-        <NumberField label="Displacement" value={settings.ichimoku.displacement} min={1} max={100} onChange={(displacement) => onChange({ ...settings, ichimoku: { ...settings.ichimoku, displacement } })} />
-        <ColorField label="Conversion" value={settings.ichimoku.conversionColor} onChange={(conversionColor) => onChange({ ...settings, ichimoku: { ...settings.ichimoku, conversionColor } })} />
-        <ColorField label="Base" value={settings.ichimoku.baseColor} onChange={(baseColor) => onChange({ ...settings, ichimoku: { ...settings.ichimoku, baseColor } })} />
-        <ColorField label="Span A" value={settings.ichimoku.spanAColor} onChange={(spanAColor) => onChange({ ...settings, ichimoku: { ...settings.ichimoku, spanAColor } })} />
-        <ColorField label="Span B" value={settings.ichimoku.spanBColor} onChange={(spanBColor) => onChange({ ...settings, ichimoku: { ...settings.ichimoku, spanBColor } })} />
-        <ColorField label="Lagging" value={settings.ichimoku.laggingColor} onChange={(laggingColor) => onChange({ ...settings, ichimoku: { ...settings.ichimoku, laggingColor } })} />
-        <WidthField value={settings.ichimoku.width} onChange={(width) => onChange({ ...settings, ichimoku: { ...settings.ichimoku, width } })} />
+        <NumberField label="Conversion" value={settings.ichimoku.conversion} min={1} max={200} onChange={(conversion) => patchIchimoku(settings, onChange, { conversion })} />
+        <NumberField label="Base" value={settings.ichimoku.base} min={1} max={200} onChange={(base) => patchIchimoku(settings, onChange, { base })} />
+        <NumberField label="Span B" value={settings.ichimoku.span} min={1} max={400} onChange={(span) => patchIchimoku(settings, onChange, { span })} />
+        <NumberField label="Displacement" value={settings.ichimoku.displacement} min={1} max={100} onChange={(displacement) => patchIchimoku(settings, onChange, { displacement })} />
+        <PartField
+          label="Conversion"
+          visible={settings.ichimoku.conversionVisible}
+          onVisible={(conversionVisible) => patchIchimoku(settings, onChange, { conversionVisible })}
+          color={settings.ichimoku.conversionColor}
+          onColor={(conversionColor) => patchIchimoku(settings, onChange, { conversionColor })}
+          width={settings.ichimoku.conversionWidth}
+          onWidth={(conversionWidth) => patchIchimoku(settings, onChange, { conversionWidth })}
+        />
+        <PartField
+          label="Base"
+          visible={settings.ichimoku.baseVisible}
+          onVisible={(baseVisible) => patchIchimoku(settings, onChange, { baseVisible })}
+          color={settings.ichimoku.baseColor}
+          onColor={(baseColor) => patchIchimoku(settings, onChange, { baseColor })}
+          width={settings.ichimoku.baseWidth}
+          onWidth={(baseWidth) => patchIchimoku(settings, onChange, { baseWidth })}
+        />
+        <PartField
+          label="Leading span A"
+          visible={settings.ichimoku.spanAVisible}
+          onVisible={(spanAVisible) => patchIchimoku(settings, onChange, { spanAVisible })}
+          color={settings.ichimoku.spanAColor}
+          onColor={(spanAColor) => patchIchimoku(settings, onChange, { spanAColor })}
+          width={settings.ichimoku.spanAWidth}
+          onWidth={(spanAWidth) => patchIchimoku(settings, onChange, { spanAWidth })}
+        />
+        <PartField
+          label="Leading span B"
+          visible={settings.ichimoku.spanBVisible}
+          onVisible={(spanBVisible) => patchIchimoku(settings, onChange, { spanBVisible })}
+          color={settings.ichimoku.spanBColor}
+          onColor={(spanBColor) => patchIchimoku(settings, onChange, { spanBColor })}
+          width={settings.ichimoku.spanBWidth}
+          onWidth={(spanBWidth) => patchIchimoku(settings, onChange, { spanBWidth })}
+        />
+        <PartField
+          label="Lagging span"
+          visible={settings.ichimoku.laggingVisible}
+          onVisible={(laggingVisible) => patchIchimoku(settings, onChange, { laggingVisible })}
+          color={settings.ichimoku.laggingColor}
+          onColor={(laggingColor) => patchIchimoku(settings, onChange, { laggingColor })}
+          width={settings.ichimoku.laggingWidth}
+          onWidth={(laggingWidth) => patchIchimoku(settings, onChange, { laggingWidth })}
+        />
+        <PartField label="Cloud" visible={settings.ichimoku.cloudVisible} onVisible={(cloudVisible) => patchIchimoku(settings, onChange, { cloudVisible })} />
+        <ResetButton label="Ichimoku" onClick={() => onChange(resetIndicator(settings, "ichimoku"))} />
       </Row>
       <Row
         label={`BB ${settings.bb.period} ${settings.bb.mult}`}
@@ -74,8 +116,35 @@ export function ChartLegend({
       >
         <NumberField label="Period" value={settings.bb.period} min={2} max={400} onChange={(period) => onChange({ ...settings, bb: { ...settings.bb, period } })} />
         <NumberField label="Stdev" value={settings.bb.mult} min={0.5} max={5} step={0.1} onChange={(mult) => onChange({ ...settings, bb: { ...settings.bb, mult } })} />
-        <ColorField label="Color" value={settings.bb.color} onChange={(color) => onChange({ ...settings, bb: { ...settings.bb, color } })} />
-        <WidthField value={settings.bb.width} onChange={(width) => onChange({ ...settings, bb: { ...settings.bb, width } })} />
+        <PartField
+          label="Basis"
+          visible={settings.bb.midVisible}
+          onVisible={(midVisible) => onChange({ ...settings, bb: { ...settings.bb, midVisible } })}
+          color={settings.bb.color}
+          onColor={(color) => onChange({ ...settings, bb: { ...settings.bb, color } })}
+          width={settings.bb.midWidth}
+          onWidth={(midWidth) => onChange({ ...settings, bb: { ...settings.bb, midWidth, width: midWidth } })}
+        />
+        <PartField
+          label="Upper"
+          visible={settings.bb.upVisible}
+          onVisible={(upVisible) => onChange({ ...settings, bb: { ...settings.bb, upVisible } })}
+          color={settings.bb.upColor}
+          onColor={(upColor) => onChange({ ...settings, bb: { ...settings.bb, upColor } })}
+          width={settings.bb.upWidth}
+          onWidth={(upWidth) => onChange({ ...settings, bb: { ...settings.bb, upWidth } })}
+        />
+        <PartField
+          label="Lower"
+          visible={settings.bb.loVisible}
+          onVisible={(loVisible) => onChange({ ...settings, bb: { ...settings.bb, loVisible } })}
+          color={settings.bb.loColor}
+          onColor={(loColor) => onChange({ ...settings, bb: { ...settings.bb, loColor } })}
+          width={settings.bb.loWidth}
+          onWidth={(loWidth) => onChange({ ...settings, bb: { ...settings.bb, loWidth } })}
+        />
+        <PartField label="Fill" visible={settings.bb.fillVisible} onVisible={(fillVisible) => onChange({ ...settings, bb: { ...settings.bb, fillVisible } })} />
+        <ResetButton label="Bollinger" onClick={() => onChange(resetIndicator(settings, "bb"))} />
       </Row>
       <Row
         label="Bull market support"
@@ -88,9 +157,26 @@ export function ChartLegend({
       >
         <NumberField label="Weekly SMA" value={settings.bmsb.smaPeriod} min={2} max={100} onChange={(smaPeriod) => onChange({ ...settings, bmsb: { ...settings.bmsb, smaPeriod } })} />
         <NumberField label="Weekly EMA" value={settings.bmsb.emaPeriod} min={2} max={100} onChange={(emaPeriod) => onChange({ ...settings, bmsb: { ...settings.bmsb, emaPeriod } })} />
-        <ColorField label="SMA" value={settings.bmsb.smaColor} onChange={(smaColor) => onChange({ ...settings, bmsb: { ...settings.bmsb, smaColor } })} />
-        <ColorField label="EMA" value={settings.bmsb.emaColor} onChange={(emaColor) => onChange({ ...settings, bmsb: { ...settings.bmsb, emaColor } })} />
-        <WidthField value={settings.bmsb.width} onChange={(width) => onChange({ ...settings, bmsb: { ...settings.bmsb, width } })} />
+        <PartField
+          label="SMA"
+          visible={settings.bmsb.smaVisible}
+          onVisible={(smaVisible) => onChange({ ...settings, bmsb: { ...settings.bmsb, smaVisible } })}
+          color={settings.bmsb.smaColor}
+          onColor={(smaColor) => onChange({ ...settings, bmsb: { ...settings.bmsb, smaColor } })}
+          width={settings.bmsb.smaWidth}
+          onWidth={(smaWidth) => onChange({ ...settings, bmsb: { ...settings.bmsb, smaWidth, width: smaWidth } })}
+        />
+        <PartField
+          label="EMA"
+          visible={settings.bmsb.emaVisible}
+          onVisible={(emaVisible) => onChange({ ...settings, bmsb: { ...settings.bmsb, emaVisible } })}
+          color={settings.bmsb.emaColor}
+          onColor={(emaColor) => onChange({ ...settings, bmsb: { ...settings.bmsb, emaColor } })}
+          width={settings.bmsb.emaWidth}
+          onWidth={(emaWidth) => onChange({ ...settings, bmsb: { ...settings.bmsb, emaWidth } })}
+        />
+        <PartField label="Fill" visible={settings.bmsb.fillVisible} onVisible={(fillVisible) => onChange({ ...settings, bmsb: { ...settings.bmsb, fillVisible } })} />
+        <ResetButton label="Bull market support" onClick={() => onChange(resetIndicator(settings, "bmsb"))} />
       </Row>
       <Row
         label="VWAP session"
@@ -103,6 +189,7 @@ export function ChartLegend({
       >
         <ColorField label="Color" value={settings.vwap.color} onChange={(color) => onChange({ ...settings, vwap: { ...settings.vwap, color } })} />
         <WidthField value={settings.vwap.width} onChange={(width) => onChange({ ...settings, vwap: { ...settings.vwap, width } })} />
+        <ResetButton label="VWAP" onClick={() => onChange(resetIndicator(settings, "vwap"))} />
       </Row>
       <Row
         label="Up/down volume"
@@ -113,8 +200,21 @@ export function ChartLegend({
         onEye={() => onChange({ ...settings, volume: { ...settings.volume, visible: !settings.volume.visible } })}
         onGear={() => onGear(openGear === "volume" ? null : "volume")}
       >
-        <ColorField label="Up" value={settings.volume.up} onChange={(up) => onChange({ ...settings, volume: { ...settings.volume, up } })} />
-        <ColorField label="Down" value={settings.volume.down} onChange={(down) => onChange({ ...settings, volume: { ...settings.volume, down } })} />
+        <PartField
+          label="Up"
+          visible={settings.volume.upVisible}
+          onVisible={(upVisible) => onChange({ ...settings, volume: { ...settings.volume, upVisible } })}
+          color={settings.volume.up}
+          onColor={(up) => onChange({ ...settings, volume: { ...settings.volume, up } })}
+        />
+        <PartField
+          label="Down"
+          visible={settings.volume.downVisible}
+          onVisible={(downVisible) => onChange({ ...settings, volume: { ...settings.volume, downVisible } })}
+          color={settings.volume.down}
+          onColor={(down) => onChange({ ...settings, volume: { ...settings.volume, down } })}
+        />
+        <ResetButton label="Up/down volume" onClick={() => onChange(resetIndicator(settings, "volume"))} />
       </Row>
       <Row
         label="Volume profile"
@@ -125,8 +225,21 @@ export function ChartLegend({
         onEye={() => onChange({ ...settings, profile: { ...settings.profile, visible: !settings.profile.visible } })}
         onGear={() => onGear(openGear === "profile" ? null : "profile")}
       >
-        <ColorField label="Up" value={settings.profile.up} onChange={(up) => onChange({ ...settings, profile: { ...settings.profile, up } })} />
-        <ColorField label="Down" value={settings.profile.down} onChange={(down) => onChange({ ...settings, profile: { ...settings.profile, down } })} />
+        <PartField
+          label="Up"
+          visible={settings.profile.upVisible}
+          onVisible={(upVisible) => onChange({ ...settings, profile: { ...settings.profile, upVisible } })}
+          color={settings.profile.up}
+          onColor={(up) => onChange({ ...settings, profile: { ...settings.profile, up } })}
+        />
+        <PartField
+          label="Down"
+          visible={settings.profile.downVisible}
+          onVisible={(downVisible) => onChange({ ...settings, profile: { ...settings.profile, downVisible } })}
+          color={settings.profile.down}
+          onColor={(down) => onChange({ ...settings, profile: { ...settings.profile, down } })}
+        />
+        <ResetButton label="Volume profile" onClick={() => onChange(resetIndicator(settings, "profile"))} />
       </Row>
       <Row
         label="Option strikes"
@@ -182,13 +295,91 @@ function Row({
           {visible ? "On" : "Off"}
         </button>
         {children ? (
-          <button type="button" aria-expanded={gearOpen} aria-label={`${label} settings`} onClick={onGear} className="h-6 rounded border border-zinc-400 bg-zinc-900 px-1.5 text-[10px] text-zinc-100">
-            Set
+          <button type="button" aria-expanded={gearOpen} aria-label={`${label} settings`} onClick={onGear} className="h-6 w-6 rounded border border-zinc-400 bg-zinc-900 text-[12px] leading-none text-zinc-100">
+            ⚙
           </button>
         ) : null}
       </div>
       {gearOpen && children ? <div className="mt-1 grid grid-cols-2 gap-1 rounded border border-zinc-600 bg-zinc-950 p-2">{children}</div> : null}
     </div>
+  );
+}
+
+function patchIchimoku(
+  settings: IndicatorSettings,
+  onChange: (next: IndicatorSettings) => void,
+  patch: Partial<IndicatorSettings["ichimoku"]>,
+) {
+  onChange({ ...settings, ichimoku: { ...settings.ichimoku, ...patch } });
+}
+
+function PartField({
+  label,
+  visible,
+  onVisible,
+  color,
+  onColor,
+  width,
+  onWidth,
+}: {
+  label: string;
+  visible: boolean;
+  onVisible: (visible: boolean) => void;
+  color?: string;
+  onColor?: (color: string) => void;
+  width?: LineWidthSetting;
+  onWidth?: (width: LineWidthSetting) => void;
+}) {
+  return (
+    <div className="col-span-2 flex items-center gap-1.5">
+      <button
+        type="button"
+        aria-pressed={visible}
+        aria-label={`${visible ? "Hide" : "Show"} ${label}`}
+        onClick={() => onVisible(!visible)}
+        className="h-7 w-10 shrink-0 rounded border border-zinc-400 bg-zinc-900 text-[10px] text-zinc-100"
+      >
+        {visible ? "On" : "Off"}
+      </button>
+      <span className="min-w-0 flex-1 text-[10px] text-zinc-200">{label}</span>
+      {color && onColor ? (
+        <input
+          type="color"
+          aria-label={`${label} color`}
+          value={color}
+          onChange={(event) => onColor(event.target.value)}
+          className="h-7 w-9 shrink-0 rounded border border-zinc-400 bg-zinc-900"
+          style={{ colorScheme: "dark" }}
+        />
+      ) : null}
+      {width && onWidth ? (
+        <select
+          aria-label={`${label} width`}
+          value={width}
+          onChange={(event) => onWidth(Number(event.target.value) as LineWidthSetting)}
+          className="h-7 w-12 shrink-0 rounded border border-zinc-400 bg-zinc-900 px-1 text-xs text-zinc-100"
+          style={{ colorScheme: "dark" }}
+        >
+          <option value={1}>1</option>
+          <option value={2}>2</option>
+          <option value={3}>3</option>
+          <option value={4}>4</option>
+        </select>
+      ) : null}
+    </div>
+  );
+}
+
+function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={`Reset ${label} to defaults`}
+      onClick={onClick}
+      className="col-span-2 h-8 rounded border border-zinc-400 bg-zinc-900 text-xs text-zinc-100"
+    >
+      Reset to defaults
+    </button>
   );
 }
 

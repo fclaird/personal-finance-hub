@@ -12,7 +12,13 @@ import { bookTickers, type BookOverlay } from "@/lib/charts/bookOverlay";
 import { DEFAULT_DRAW_STYLE, type DrawingDocument, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import { emptyDrawingDocument, parseDrawingDocument } from "@/lib/charts/drawings";
 import { formatChange, formatPx, sessionBadge } from "@/lib/charts/format";
-import { DEFAULT_INDICATORS, sanitizeIndicatorSettings, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
+import {
+  DEFAULT_INDICATORS,
+  indicatorVisibility,
+  readIndicatorSettings,
+  writeIndicatorSettings,
+  type IndicatorSettings,
+} from "@/lib/charts/indicatorSettings";
 import { buildChartModel, candlesFitInterval } from "@/lib/charts/model";
 import { PICKER_INTERVALS, readStoredInterval, writeStoredInterval } from "@/lib/charts/intervals";
 import { sessionVwap } from "@/lib/charts/indicators";
@@ -32,7 +38,6 @@ import {
 import type { PanelRow } from "@/app/components/tvchart/ChartSidePanel";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
 
-const SETTINGS_KEY = "fh.chart.indicators.v1";
 const RECENT_KEY = "fh.chart.recent.v1";
 
 const INTERVALS = PICKER_INTERVALS;
@@ -85,8 +90,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(SETTINGS_KEY);
-      if (raw) setSettings(sanitizeIndicatorSettings(JSON.parse(raw)));
+      setSettings(readIndicatorSettings(localStorage));
       const savedRecent = localStorage.getItem(RECENT_KEY);
       if (savedRecent) setRecent(JSON.parse(savedRecent) as string[]);
       setMagnet(localStorage.getItem("fh.chart.magnet") === "1");
@@ -100,7 +104,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
 
   useEffect(() => {
     if (!settingsReady) return;
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    writeIndicatorSettings(localStorage, settings);
     writeStoredInterval(localStorage, interval);
     writeChangeMode(localStorage, changeMode);
   }, [settings, settingsReady, interval, changeMode]);
@@ -404,32 +408,34 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }
 
   const activePen = selectedId ? (document.drawings.find((drawing) => drawing.id === selectedId) ?? pen) : pen;
-  const stageVisible = useMemo(
-    () => ({
-      ma: settings.ma.map((row) => row.visible),
-      ichimoku: settings.ichimoku.visible,
-      bb: settings.bb.visible,
-      bmsb: settings.bmsb.visible,
-      vwap: settings.vwap.visible && isIntradayInterval(interval),
-      volume: settings.volume.visible,
-    }),
-    [settings, interval],
-  );
+  const stageVisible = useMemo(() => {
+    const drawn = indicatorVisibility(settings);
+    return { ...drawn, vwap: drawn.vwap && isIntradayInterval(interval) };
+  }, [settings, interval]);
   const stageColors = useMemo(
     () => ({
       ma: settings.ma.map((row) => row.color),
       maWidth: settings.ma.map((row) => row.width),
       conversion: settings.ichimoku.conversionColor,
+      conversionWidth: settings.ichimoku.conversionWidth,
       base: settings.ichimoku.baseColor,
+      baseWidth: settings.ichimoku.baseWidth,
       spanA: settings.ichimoku.spanAColor,
+      spanAWidth: settings.ichimoku.spanAWidth,
       spanB: settings.ichimoku.spanBColor,
+      spanBWidth: settings.ichimoku.spanBWidth,
       lagging: settings.ichimoku.laggingColor,
-      ichimokuWidth: settings.ichimoku.width,
-      bb: settings.bb.color,
-      bbWidth: settings.bb.width,
+      laggingWidth: settings.ichimoku.laggingWidth,
+      bbMid: settings.bb.color,
+      bbMidWidth: settings.bb.midWidth,
+      bbUp: settings.bb.upColor,
+      bbUpWidth: settings.bb.upWidth,
+      bbLo: settings.bb.loColor,
+      bbLoWidth: settings.bb.loWidth,
       bmsbSma: settings.bmsb.smaColor,
+      bmsbSmaWidth: settings.bmsb.smaWidth,
       bmsbEma: settings.bmsb.emaColor,
-      bmsbWidth: settings.bmsb.width,
+      bmsbEmaWidth: settings.bmsb.emaWidth,
       vwap: settings.vwap.color,
       vwapWidth: settings.vwap.width,
     }),
