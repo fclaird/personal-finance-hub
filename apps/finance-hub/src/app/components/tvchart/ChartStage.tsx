@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { snapToOhlc, type Drawing, type DrawPoint, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
+import type { IndicatorVisibility, LineWidthSetting } from "@/lib/charts/indicatorSettings";
 import type { ChartModel } from "@/lib/charts/model";
 import { snapExpiryTime } from "@/lib/charts/model";
 import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT, EXPIRY_MARK } from "@/lib/charts/palette";
@@ -29,30 +30,32 @@ type StageProps = {
   profileVisible: boolean;
   profileUp: string;
   profileDown: string;
-  settingsVisible: {
-    ma: boolean[];
-    ichimoku: boolean;
-    bb: boolean;
-    bmsb: boolean;
-    vwap: boolean;
-    volume: boolean;
-  };
+  settingsVisible: IndicatorVisibility;
   colors: {
     ma: string[];
-    maWidth: Array<1 | 2 | 3 | 4>;
+    maWidth: LineWidthSetting[];
     conversion: string;
+    conversionWidth: LineWidthSetting;
     base: string;
+    baseWidth: LineWidthSetting;
     spanA: string;
+    spanAWidth: LineWidthSetting;
     spanB: string;
+    spanBWidth: LineWidthSetting;
     lagging: string;
-    ichimokuWidth: 1 | 2 | 3 | 4;
-    bb: string;
-    bbWidth: 1 | 2 | 3 | 4;
+    laggingWidth: LineWidthSetting;
+    bbMid: string;
+    bbMidWidth: LineWidthSetting;
+    bbUp: string;
+    bbUpWidth: LineWidthSetting;
+    bbLo: string;
+    bbLoWidth: LineWidthSetting;
     bmsbSma: string;
+    bmsbSmaWidth: LineWidthSetting;
     bmsbEma: string;
-    bmsbWidth: 1 | 2 | 3 | 4;
+    bmsbEmaWidth: LineWidthSetting;
     vwap: string;
-    vwapWidth: 1 | 2 | 3 | 4;
+    vwapWidth: LineWidthSetting;
   };
   onHover: (index: number | null) => void;
   onDrawingsChange: (next: Drawing[]) => void;
@@ -194,7 +197,12 @@ export function ChartStage(props: StageProps) {
     const { model, colors, settingsVisible } = props;
     try {
     bag.candles.setData(model.candleData as never);
-    bag.volume.setData(model.volume as never);
+    bag.volume.setData(
+      model.volume.map((bar) => {
+        const show = bar.up ? settingsVisible.volumeUp : settingsVisible.volumeDown;
+        return show ? bar : { ...bar, value: 0 };
+      }) as never,
+    );
     bag.volume.applyOptions({ visible: settingsVisible.volume });
     model.mas.forEach((series, i) => {
       bag.ma[i]!.setData(series as never);
@@ -205,17 +213,16 @@ export function ChartStage(props: StageProps) {
         lastValueVisible: settingsVisible.ma[i] !== false,
       });
     });
-    const ich = settingsVisible.ichimoku;
-    applyLine(bag.conversion, model.conversion, colors.conversion, colors.ichimokuWidth, ich);
-    applyLine(bag.base, model.base, colors.base, colors.ichimokuWidth, ich);
-    applyLine(bag.spanA, model.spanA, colors.spanA, colors.ichimokuWidth, ich);
-    applyLine(bag.spanB, model.spanB, colors.spanB, colors.ichimokuWidth, ich);
-    applyLine(bag.lagging, model.lagging, colors.lagging, colors.ichimokuWidth, ich);
-    applyLine(bag.bbMid, model.bbMid, colors.bb, colors.bbWidth, settingsVisible.bb);
-    applyLine(bag.bbUp, model.bbUp, colors.bb, colors.bbWidth, settingsVisible.bb);
-    applyLine(bag.bbLo, model.bbLo, colors.bb, colors.bbWidth, settingsVisible.bb);
-    applyLine(bag.bmsbSma, model.bmsbSma, colors.bmsbSma, colors.bmsbWidth, settingsVisible.bmsb);
-    applyLine(bag.bmsbEma, model.bmsbEma, colors.bmsbEma, colors.bmsbWidth, settingsVisible.bmsb);
+    applyLine(bag.conversion, model.conversion, colors.conversion, colors.conversionWidth, settingsVisible.conversion);
+    applyLine(bag.base, model.base, colors.base, colors.baseWidth, settingsVisible.base);
+    applyLine(bag.spanA, model.spanA, colors.spanA, colors.spanAWidth, settingsVisible.spanA);
+    applyLine(bag.spanB, model.spanB, colors.spanB, colors.spanBWidth, settingsVisible.spanB);
+    applyLine(bag.lagging, model.lagging, colors.lagging, colors.laggingWidth, settingsVisible.lagging);
+    applyLine(bag.bbMid, model.bbMid, colors.bbMid, colors.bbMidWidth, settingsVisible.bbMid);
+    applyLine(bag.bbUp, model.bbUp, colors.bbUp, colors.bbUpWidth, settingsVisible.bbUp);
+    applyLine(bag.bbLo, model.bbLo, colors.bbLo, colors.bbLoWidth, settingsVisible.bbLo);
+    applyLine(bag.bmsbSma, model.bmsbSma, colors.bmsbSma, colors.bmsbSmaWidth, settingsVisible.bmsbSma);
+    applyLine(bag.bmsbEma, model.bmsbEma, colors.bmsbEma, colors.bmsbEmaWidth, settingsVisible.bmsbEma);
     applyLine(bag.vwap, model.vwap, colors.vwap, colors.vwapWidth, settingsVisible.vwap);
     bag.chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.08, bottom: settingsVisible.volume ? 0.22 : 0.08 } });
     bag.chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
@@ -294,10 +301,15 @@ export function ChartStage(props: StageProps) {
       },
       y: (price) => bag.candles.priceToCoordinate(price),
     };
-    if (current.settingsVisible.bmsb) paintBands(ctx, current.model.bmsbFill, "rgba(0, 230, 118, 0.16)", p);
-    if (current.settingsVisible.bb) paintBands(ctx, current.model.bbFill, "rgba(255, 193, 7, 0.14)", p);
-    if (current.settingsVisible.ichimoku) paintCloud(ctx, current.model.cloud, p);
-    if (current.profileVisible && current.profile) paintProfile(ctx, current.profile, current.profileUp, current.profileDown, p);
+    if (current.settingsVisible.bmsbFill) paintBands(ctx, current.model.bmsbFill, "rgba(0, 230, 118, 0.16)", p);
+    if (current.settingsVisible.bbFill) paintBands(ctx, current.model.bbFill, "rgba(255, 193, 7, 0.14)", p);
+    if (current.settingsVisible.cloud) paintCloud(ctx, current.model.cloud, p);
+    if (current.profileVisible && current.profile) {
+      paintProfile(ctx, current.profile, current.profileUp, current.profileDown, p, {
+        up: current.settingsVisible.profileUp,
+        down: current.settingsVisible.profileDown,
+      });
+    }
     const drawings = current.drawingsHidden ? [] : current.drawings;
     const pending = draftRef.current;
     const preview = pending && pending.kind === current.tool ? previewDrawing(pending, current.pen) : null;
@@ -529,7 +541,7 @@ type LineSeries = {
   applyOptions: (options: { color?: string; lineWidth?: 1 | 2 | 3 | 4; visible?: boolean; lastValueVisible?: boolean }) => void;
 };
 
-function applyLine(series: LineSeries, data: Array<{ time: ChartTime; value: number }>, color: string, width: 1 | 2 | 3 | 4, visible: boolean) {
+function applyLine(series: LineSeries, data: Array<{ time: ChartTime; value: number }>, color: string, width: LineWidthSetting, visible: boolean) {
   series.setData(data as never);
   series.applyOptions({ color, lineWidth: width, visible, lastValueVisible: visible });
 }
