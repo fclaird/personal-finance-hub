@@ -1,0 +1,352 @@
+import {
+  BB_COLOR,
+  BMSB_EMA,
+  BMSB_SMA,
+  ICHIMOKU_BASE,
+  ICHIMOKU_CONVERSION,
+  ICHIMOKU_LAGGING,
+  ICHIMOKU_SPAN_A,
+  ICHIMOKU_SPAN_B,
+  SMA_100,
+  SMA_20,
+  SMA_200,
+  SMA_50,
+  VWAP_COLOR,
+  CANDLE_DOWN,
+  CANDLE_UP,
+} from "@/lib/charts/palette";
+
+export type LineWidthSetting = 1 | 2 | 3 | 4;
+
+export type MaSetting = {
+  period: number;
+  color: string;
+  width: LineWidthSetting;
+  visible: boolean;
+};
+
+export type IndicatorSettings = {
+  ma: MaSetting[];
+  ichimoku: {
+    visible: boolean;
+    conversion: number;
+    base: number;
+    span: number;
+    displacement: number;
+    width: LineWidthSetting;
+    conversionColor: string;
+    baseColor: string;
+    spanAColor: string;
+    spanBColor: string;
+    laggingColor: string;
+    conversionVisible: boolean;
+    baseVisible: boolean;
+    spanAVisible: boolean;
+    spanBVisible: boolean;
+    laggingVisible: boolean;
+    cloudVisible: boolean;
+    conversionWidth: LineWidthSetting;
+    baseWidth: LineWidthSetting;
+    spanAWidth: LineWidthSetting;
+    spanBWidth: LineWidthSetting;
+    laggingWidth: LineWidthSetting;
+  };
+  bb: {
+    visible: boolean;
+    period: number;
+    mult: number;
+    color: string;
+    width: LineWidthSetting;
+    midVisible: boolean;
+    upVisible: boolean;
+    loVisible: boolean;
+    fillVisible: boolean;
+    upColor: string;
+    loColor: string;
+    midWidth: LineWidthSetting;
+    upWidth: LineWidthSetting;
+    loWidth: LineWidthSetting;
+  };
+  bmsb: {
+    visible: boolean;
+    smaPeriod: number;
+    emaPeriod: number;
+    smaColor: string;
+    emaColor: string;
+    width: LineWidthSetting;
+    smaVisible: boolean;
+    emaVisible: boolean;
+    fillVisible: boolean;
+    smaWidth: LineWidthSetting;
+    emaWidth: LineWidthSetting;
+  };
+  vwap: { visible: boolean; color: string; width: LineWidthSetting };
+  volume: { visible: boolean; up: string; down: string; upVisible: boolean; downVisible: boolean };
+  profile: { visible: boolean; bins: number; up: string; down: string; upVisible: boolean; downVisible: boolean };
+  book: { visible: boolean };
+};
+
+export const DEFAULT_INDICATORS: IndicatorSettings = {
+  ma: [
+    { period: 20, color: SMA_20, width: 2, visible: true },
+    { period: 50, color: SMA_50, width: 2, visible: true },
+    { period: 100, color: SMA_100, width: 2, visible: true },
+    { period: 200, color: SMA_200, width: 2, visible: true },
+  ],
+  ichimoku: {
+    visible: true,
+    conversion: 9,
+    base: 26,
+    span: 52,
+    displacement: 26,
+    width: 2,
+    conversionColor: ICHIMOKU_CONVERSION,
+    baseColor: ICHIMOKU_BASE,
+    spanAColor: ICHIMOKU_SPAN_A,
+    spanBColor: ICHIMOKU_SPAN_B,
+    laggingColor: ICHIMOKU_LAGGING,
+    conversionVisible: true,
+    baseVisible: true,
+    spanAVisible: true,
+    spanBVisible: true,
+    laggingVisible: true,
+    cloudVisible: true,
+    conversionWidth: 2,
+    baseWidth: 2,
+    spanAWidth: 2,
+    spanBWidth: 2,
+    laggingWidth: 2,
+  },
+  bb: {
+    visible: false,
+    period: 20,
+    mult: 2,
+    color: BB_COLOR,
+    width: 2,
+    midVisible: true,
+    upVisible: true,
+    loVisible: true,
+    fillVisible: true,
+    upColor: BB_COLOR,
+    loColor: BB_COLOR,
+    midWidth: 2,
+    upWidth: 2,
+    loWidth: 2,
+  },
+  bmsb: {
+    visible: false,
+    smaPeriod: 20,
+    emaPeriod: 21,
+    smaColor: BMSB_SMA,
+    emaColor: BMSB_EMA,
+    width: 2,
+    smaVisible: true,
+    emaVisible: true,
+    fillVisible: true,
+    smaWidth: 2,
+    emaWidth: 2,
+  },
+  vwap: { visible: false, color: VWAP_COLOR, width: 2 },
+  volume: { visible: false, up: CANDLE_UP, down: CANDLE_DOWN, upVisible: true, downVisible: true },
+  profile: { visible: false, bins: 24, up: CANDLE_UP, down: CANDLE_DOWN, upVisible: true, downVisible: true },
+  book: { visible: true },
+};
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function clampWidth(value: unknown, fallback: LineWidthSetting): LineWidthSetting {
+  const n = clampInt(value, 1, 4, fallback);
+  return n as LineWidthSetting;
+}
+
+/** A per-line width wins. Older saves stored one width for the whole indicator. */
+function partWidth(specific: unknown, shared: unknown, fallback: LineWidthSetting): LineWidthSetting {
+  if (specific != null && specific !== "") return clampWidth(specific, fallback);
+  if (shared != null && shared !== "") return clampWidth(shared, fallback);
+  return fallback;
+}
+
+function colorOr(value: unknown, fallback: string): string {
+  return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
+}
+
+function flag(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+export function sanitizeIndicatorSettings(raw: unknown): IndicatorSettings {
+  const base = DEFAULT_INDICATORS;
+  const src = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const maRaw = Array.isArray(src.ma) ? src.ma : [];
+  const ma = base.ma.map((item, i) => {
+    const row = maRaw[i] && typeof maRaw[i] === "object" ? (maRaw[i] as Record<string, unknown>) : {};
+    return {
+      period: clampInt(row.period, 1, 400, item.period),
+      color: colorOr(row.color, item.color),
+      width: clampWidth(row.width, item.width),
+      visible: flag(row.visible, item.visible),
+    };
+  });
+  const ich = src.ichimoku && typeof src.ichimoku === "object" ? (src.ichimoku as Record<string, unknown>) : {};
+  const bb = src.bb && typeof src.bb === "object" ? (src.bb as Record<string, unknown>) : {};
+  const bmsb = src.bmsb && typeof src.bmsb === "object" ? (src.bmsb as Record<string, unknown>) : {};
+  const vwap = src.vwap && typeof src.vwap === "object" ? (src.vwap as Record<string, unknown>) : {};
+  const volume = src.volume && typeof src.volume === "object" ? (src.volume as Record<string, unknown>) : {};
+  const profile = src.profile && typeof src.profile === "object" ? (src.profile as Record<string, unknown>) : {};
+  const book = src.book && typeof src.book === "object" ? (src.book as Record<string, unknown>) : {};
+  return {
+    ma,
+    ichimoku: {
+      visible: flag(ich.visible, base.ichimoku.visible),
+      conversion: clampInt(ich.conversion, 1, 200, base.ichimoku.conversion),
+      base: clampInt(ich.base, 1, 200, base.ichimoku.base),
+      span: clampInt(ich.span, 1, 400, base.ichimoku.span),
+      displacement: clampInt(ich.displacement, 1, 100, base.ichimoku.displacement),
+      width: clampWidth(ich.width, base.ichimoku.width),
+      conversionColor: colorOr(ich.conversionColor, base.ichimoku.conversionColor),
+      baseColor: colorOr(ich.baseColor, base.ichimoku.baseColor),
+      spanAColor: colorOr(ich.spanAColor, base.ichimoku.spanAColor),
+      spanBColor: colorOr(ich.spanBColor, base.ichimoku.spanBColor),
+      laggingColor: colorOr(ich.laggingColor, base.ichimoku.laggingColor),
+      conversionVisible: flag(ich.conversionVisible, base.ichimoku.conversionVisible),
+      baseVisible: flag(ich.baseVisible, base.ichimoku.baseVisible),
+      spanAVisible: flag(ich.spanAVisible, base.ichimoku.spanAVisible),
+      spanBVisible: flag(ich.spanBVisible, base.ichimoku.spanBVisible),
+      laggingVisible: flag(ich.laggingVisible, base.ichimoku.laggingVisible),
+      cloudVisible: flag(ich.cloudVisible, base.ichimoku.cloudVisible),
+      conversionWidth: partWidth(ich.conversionWidth, ich.width, base.ichimoku.conversionWidth),
+      baseWidth: partWidth(ich.baseWidth, ich.width, base.ichimoku.baseWidth),
+      spanAWidth: partWidth(ich.spanAWidth, ich.width, base.ichimoku.spanAWidth),
+      spanBWidth: partWidth(ich.spanBWidth, ich.width, base.ichimoku.spanBWidth),
+      laggingWidth: partWidth(ich.laggingWidth, ich.width, base.ichimoku.laggingWidth),
+    },
+    bb: {
+      visible: flag(bb.visible, base.bb.visible),
+      period: clampInt(bb.period, 2, 400, base.bb.period),
+      mult: Math.min(5, Math.max(0.5, Number.isFinite(Number(bb.mult)) ? Number(bb.mult) : base.bb.mult)),
+      color: colorOr(bb.color, base.bb.color),
+      width: partWidth(bb.midWidth, bb.width, base.bb.width),
+      midVisible: flag(bb.midVisible, base.bb.midVisible),
+      upVisible: flag(bb.upVisible, base.bb.upVisible),
+      loVisible: flag(bb.loVisible, base.bb.loVisible),
+      fillVisible: flag(bb.fillVisible, base.bb.fillVisible),
+      upColor: colorOr(bb.upColor ?? bb.color, base.bb.upColor),
+      loColor: colorOr(bb.loColor ?? bb.color, base.bb.loColor),
+      midWidth: partWidth(bb.midWidth, bb.width, base.bb.midWidth),
+      upWidth: partWidth(bb.upWidth, bb.width, base.bb.upWidth),
+      loWidth: partWidth(bb.loWidth, bb.width, base.bb.loWidth),
+    },
+    bmsb: {
+      visible: flag(bmsb.visible, base.bmsb.visible),
+      smaPeriod: clampInt(bmsb.smaPeriod, 2, 100, base.bmsb.smaPeriod),
+      emaPeriod: clampInt(bmsb.emaPeriod, 2, 100, base.bmsb.emaPeriod),
+      smaColor: colorOr(bmsb.smaColor, base.bmsb.smaColor),
+      emaColor: colorOr(bmsb.emaColor, base.bmsb.emaColor),
+      width: partWidth(bmsb.smaWidth, bmsb.width, base.bmsb.width),
+      smaVisible: flag(bmsb.smaVisible, base.bmsb.smaVisible),
+      emaVisible: flag(bmsb.emaVisible, base.bmsb.emaVisible),
+      fillVisible: flag(bmsb.fillVisible, base.bmsb.fillVisible),
+      smaWidth: partWidth(bmsb.smaWidth, bmsb.width, base.bmsb.smaWidth),
+      emaWidth: partWidth(bmsb.emaWidth, bmsb.width, base.bmsb.emaWidth),
+    },
+    vwap: {
+      visible: flag(vwap.visible, base.vwap.visible),
+      color: colorOr(vwap.color, base.vwap.color),
+      width: clampWidth(vwap.width, base.vwap.width),
+    },
+    volume: {
+      visible: flag(volume.visible, base.volume.visible),
+      up: colorOr(volume.up, base.volume.up),
+      down: colorOr(volume.down, base.volume.down),
+      upVisible: flag(volume.upVisible, base.volume.upVisible),
+      downVisible: flag(volume.downVisible, base.volume.downVisible),
+    },
+    profile: {
+      visible: flag(profile.visible, base.profile.visible),
+      bins: clampInt(profile.bins, 8, 80, base.profile.bins),
+      up: colorOr(profile.up, base.profile.up),
+      down: colorOr(profile.down, base.profile.down),
+      upVisible: flag(profile.upVisible, base.profile.upVisible),
+      downVisible: flag(profile.downVisible, base.profile.downVisible),
+    },
+    book: { visible: flag(book.visible, base.book.visible) },
+  };
+}
+
+export const INDICATOR_SETTINGS_KEY = "fh.chart.indicators.v1";
+
+type SettingsStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+};
+
+export function readIndicatorSettings(storage: Pick<SettingsStorage, "getItem">): IndicatorSettings {
+  try {
+    const raw = storage.getItem(INDICATOR_SETTINGS_KEY);
+    if (!raw) return sanitizeIndicatorSettings(DEFAULT_INDICATORS);
+    return sanitizeIndicatorSettings(JSON.parse(raw) as unknown);
+  } catch {
+    return sanitizeIndicatorSettings(DEFAULT_INDICATORS);
+  }
+}
+
+export function writeIndicatorSettings(storage: Pick<SettingsStorage, "setItem">, settings: IndicatorSettings): void {
+  storage.setItem(INDICATOR_SETTINGS_KEY, JSON.stringify(sanitizeIndicatorSettings(settings)));
+}
+
+export type IndicatorResetKey = "ma" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile";
+
+export function resetIndicator(settings: IndicatorSettings, key: IndicatorResetKey, maIndex?: number): IndicatorSettings {
+  if (key === "ma") {
+    const index = maIndex ?? 0;
+    return {
+      ...settings,
+      ma: settings.ma.map((row, i) => (i === index ? { ...DEFAULT_INDICATORS.ma[i]! } : row)),
+    };
+  }
+  if (key === "ichimoku") return { ...settings, ichimoku: { ...DEFAULT_INDICATORS.ichimoku } };
+  if (key === "bb") return { ...settings, bb: { ...DEFAULT_INDICATORS.bb } };
+  if (key === "bmsb") return { ...settings, bmsb: { ...DEFAULT_INDICATORS.bmsb } };
+  if (key === "vwap") return { ...settings, vwap: { ...DEFAULT_INDICATORS.vwap } };
+  if (key === "volume") return { ...settings, volume: { ...DEFAULT_INDICATORS.volume } };
+  return { ...settings, profile: { ...DEFAULT_INDICATORS.profile } };
+}
+
+function shown(master: boolean, part: boolean): boolean {
+  return master && part;
+}
+
+/** Which lines and fills the chart should draw for the current settings. */
+export function indicatorVisibility(settings: IndicatorSettings) {
+  const ich = settings.ichimoku;
+  const bb = settings.bb;
+  const band = settings.bmsb;
+  return {
+    ma: settings.ma.map((row) => row.visible),
+    conversion: shown(ich.visible, ich.conversionVisible),
+    base: shown(ich.visible, ich.baseVisible),
+    spanA: shown(ich.visible, ich.spanAVisible),
+    spanB: shown(ich.visible, ich.spanBVisible),
+    lagging: shown(ich.visible, ich.laggingVisible),
+    cloud: shown(ich.visible, ich.cloudVisible),
+    bbMid: shown(bb.visible, bb.midVisible),
+    bbUp: shown(bb.visible, bb.upVisible),
+    bbLo: shown(bb.visible, bb.loVisible),
+    bbFill: shown(bb.visible, bb.fillVisible),
+    bmsbSma: shown(band.visible, band.smaVisible),
+    bmsbEma: shown(band.visible, band.emaVisible),
+    bmsbFill: shown(band.visible, band.fillVisible),
+    vwap: settings.vwap.visible,
+    volume: settings.volume.visible && (settings.volume.upVisible || settings.volume.downVisible),
+    volumeUp: shown(settings.volume.visible, settings.volume.upVisible),
+    volumeDown: shown(settings.volume.visible, settings.volume.downVisible),
+    profileUp: shown(settings.profile.visible, settings.profile.upVisible),
+    profileDown: shown(settings.profile.visible, settings.profile.downVisible),
+  };
+}
+
+export type IndicatorVisibility = ReturnType<typeof indicatorVisibility>;
