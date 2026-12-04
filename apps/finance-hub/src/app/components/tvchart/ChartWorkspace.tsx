@@ -14,12 +14,22 @@ import { emptyDrawingDocument, parseDrawingDocument } from "@/lib/charts/drawing
 import { formatChange, formatPx, sessionBadge } from "@/lib/charts/format";
 import { DEFAULT_INDICATORS, sanitizeIndicatorSettings, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
 import { buildChartModel, candlesFitInterval } from "@/lib/charts/model";
-import { PICKER_INTERVALS } from "@/lib/charts/intervals";
+import { PICKER_INTERVALS, readStoredInterval, writeStoredInterval } from "@/lib/charts/intervals";
 import { sessionVwap } from "@/lib/charts/indicators";
 import type { ChartTool } from "@/lib/charts/tools";
 import type { ChartCandle, ChartInterval, ChartQuoteMeta } from "@/lib/charts/types";
 import { isIntradayInterval } from "@/lib/charts/bars";
-import { volumeProfile } from "@/lib/charts/volumeProfile";
+import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib/charts/volumeProfile";
+import {
+  dayChange,
+  exposureSize,
+  readChangeMode,
+  sortByExposure,
+  writeChangeMode,
+  type ChangeMode,
+  type DayChange,
+} from "@/lib/charts/symbolList";
+import type { PanelRow } from "@/app/components/tvchart/ChartSidePanel";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
 
 const SETTINGS_KEY = "fh.chart.indicators.v1";
@@ -61,6 +71,10 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [bookSymbols, setBookSymbols] = useState<string[]>([]);
   const [watchlist, setWatchlist] = useState<string[]>([]);
   const [trendExtend, setTrendExtend] = useState<TrendExtend>("none");
+  const [changeMode, setChangeMode] = useState<ChangeMode>("percent");
+  const [changes, setChanges] = useState<Map<string, DayChange>>(new Map());
+  const [exposure, setExposure] = useState<Map<string, number>>(new Map());
+  const [visibleRange, setVisibleRange] = useState<{ from: number; to: number; height: number } | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const documentRef = useRef(document);
@@ -76,6 +90,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       const savedRecent = localStorage.getItem(RECENT_KEY);
       if (savedRecent) setRecent(JSON.parse(savedRecent) as string[]);
       setMagnet(localStorage.getItem("fh.chart.magnet") === "1");
+      setInterval(readStoredInterval(localStorage));
+      setChangeMode(readChangeMode(localStorage));
     } catch {
       /* ignore broken local settings */
     }
@@ -85,7 +101,9 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   useEffect(() => {
     if (!settingsReady) return;
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  }, [settings, settingsReady]);
+    writeStoredInterval(localStorage, interval);
+    writeChangeMode(localStorage, changeMode);
+  }, [settings, settingsReady, interval, changeMode]);
 
   useEffect(() => {
     void fetch("/api/charts/watchlist", { cache: "no-store" })
@@ -107,7 +125,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }, [symbol, settingsReady]);
 
   useEffect(() => {
-    if (!symbol) return;
+    if (!symbol || !settingsReady) return;
     let cancel = false;
     setLoading(true);
     setError(null);
@@ -135,7 +153,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     return () => {
       cancel = true;
     };
-  }, [symbol, interval]);
+  }, [symbol, interval, settingsReady]);
 
   useEffect(() => {
     if (!symbol) return;
@@ -171,7 +189,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     };
   }, [symbol]);
 
-  const needsIntraday = (settings.vwap.visible || settings.profile.visible) && !isIntradayInterval(interval);
+  const needsIntraday = settings.vwap.visible && !isIntradayInterval(interval);
   useEffect(() => {
     if (!symbol || !needsIntraday) return;
     let cancel = false;
@@ -190,6 +208,73 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     };
   }, [symbol, needsIntraday]);
 
+  useEffect(() => {
+    const symbols = [...new Set([...bookSymbols, ...watchlist])];
+    if (symbols.length === 0) {
+      setChanges(new Map());
+      return;
+    }
+    let cancel = false;
+    void fetch("/api/quotes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ symbols }),
+    })
+      .then((response) => response.json() as Promise<{ ok?: boolean; quotes?: Array<{ symbol: string; last: number | null; close: number | null; change: number | null }> }>)
+      .then(async (body) => {
+        if (cancel) return;
+        const next = new Map<string, DayChange>();
+        for (const quote of body.quotes ?? []) {
+          const symbolKey = quote.symbol.trim().toUpperCase();
+          const samePrint = quote.last != null && quote.close != null && quote.last === quote.close && quote.change == null;
+          next.set(symbolKey, samePrint ? { dollars: null, percent: null } : dayChange(quote.last, quote.close));
+        }
+        const missing = symbols.filter((item) => next.get(item)?.percent == null).slice(0, 12);
+        for (const item of missing) {
+          if (cancel) return;
+          const response = await fetch(`/api/charts/candles?symbol=${encodeURIComponent(item)}&interval=1d`, { cache: "no-store" });
+          const payload = (await response.json()) as CandleResponse;
+          const bars = payload.candles ?? [];
+          const last = bars[bars.length - 1];
+          const prev = bars[bars.length - 2];
+          if (last && prev) next.set(item, dayChange(last.close, prev.close));
+        }
+        if (!cancel) setChanges(next);
+      })
+      .catch(() => {
+        if (!cancel) setChanges(new Map());
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [bookSymbols, watchlist]);
+
+  useEffect(() => {
+    let cancel = false;
+    void fetch("/api/exposure", { cache: "no-store" })
+      .then((response) => response.json() as Promise<{ ok?: boolean; exposure?: Array<{ underlyingSymbol: string; spotMarketValue: number; syntheticMarketValue: number }> }>)
+      .then((body) => {
+        if (cancel || !body.ok) return;
+        const next = new Map<string, number>();
+        for (const row of body.exposure ?? []) next.set(row.underlyingSymbol.trim().toUpperCase(), exposureSize(row));
+        setExposure(next);
+      })
+      .catch(() => {
+        if (!cancel) setExposure(new Map());
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [bookSymbols]);
+
+  const orderedBook = useMemo(() => sortByExposure(bookSymbols, exposure), [bookSymbols, exposure]);
+  const bookRows: PanelRow[] = orderedBook.map((item) => ({ symbol: item, ...(changes.get(item) ?? { dollars: null, percent: null }) }));
+  const watchRows: PanelRow[] = watchlist.map((item) => ({ symbol: item, ...(changes.get(item) ?? { dollars: null, percent: null }) }));
+
+  useEffect(() => {
+    setVisibleRange(null);
+  }, [symbol, interval]);
+
   const aligned = candleInterval === interval && candlesFitInterval(candles, interval);
   const expiryUntil = book && settings.book.visible ? (book.expiries[book.expiries.length - 1] ?? null) : null;
   const model = useMemo(
@@ -205,10 +290,15 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     const source = isIntradayInterval(interval) ? candles : (intraday ?? []);
     return latestSessionBars(source.filter((bar): bar is ChartCandle & { time: number } => typeof bar.time === "number"));
   }, [candles, intraday, interval]);
-  const profile = useMemo(
-    () => (settings.profile.visible ? volumeProfile(sessionBars, settings.profile.bins) : null),
-    [sessionBars, settings.profile.visible, settings.profile.bins],
-  );
+  const profileBars = useMemo(() => {
+    if (!aligned) return [];
+    if (!visibleRange) return candles.slice(Math.max(0, candles.length - 180));
+    return visibleCandleSlice(candles, visibleRange.from, visibleRange.to);
+  }, [aligned, candles, visibleRange]);
+  const profile = useMemo(() => {
+    if (!settings.profile.visible || profileBars.length === 0) return null;
+    return volumeProfile(profileBars, visibleProfileBinCount(visibleRange?.height || 640));
+  }, [profileBars, settings.profile.visible, visibleRange?.height]);
   const sessionVwapValue = useMemo(() => {
     if (!sessionBars.length) return null;
     const series = sessionVwap(
@@ -478,6 +568,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                 onHover={setHover}
                 onSelect={onSelect}
                 onDrawingsChange={(drawings) => updateDocument({ ...document, drawings })}
+                onVisibleRange={setVisibleRange}
               />
             ) : (
               <div className="flex h-full items-center justify-center text-sm text-zinc-300">{loading ? "Loading candles…" : (error ?? "No candles")}</div>
@@ -486,6 +577,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
               settings={settings}
               values={legend.bar ? legend : model.valuesAt(null)}
               vwapNote={settings.vwap.visible ? vwapNote : null}
+              profileBins={profile?.length ?? null}
               openGear={gear}
               onGear={setGear}
               onChange={setSettings}
@@ -493,8 +585,10 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
           </div>
           <ChartSidePanel
             active={symbol}
-            book={bookSymbols}
-            watchlist={watchlist}
+            book={bookRows}
+            watchlist={watchRows}
+            mode={changeMode}
+            onToggleMode={() => setChangeMode((current) => (current === "percent" ? "dollars" : "percent"))}
             onPick={(next) => router.push(`/charts/${encodeURIComponent(next)}`)}
             onAdd={(next) => {
               void fetch("/api/charts/watchlist", {

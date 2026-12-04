@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { CHART_INTERVAL_STORAGE_KEY, readStoredInterval, writeStoredInterval } from "@/lib/charts/intervals";
+import {
+  changeTone,
+  CHANGE_TONE_COLOR,
+  dayChange,
+  exposureSize,
+  formatListChange,
+  readChangeMode,
+  sortByExposure,
+} from "@/lib/charts/symbolList";
+import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib/charts/volumeProfile";
+
+describe("timeframe persistence", () => {
+  it("restores the last interval and ignores a bad stored value", () => {
+    const storage = new Map<string, string>();
+    const box = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+    };
+    assert.equal(readStoredInterval(box), "1d");
+    writeStoredInterval(box, "1wk");
+    assert.equal(storage.get(CHART_INTERVAL_STORAGE_KEY), "1wk");
+    assert.equal(readStoredInterval(box), "1wk");
+    storage.set(CHART_INTERVAL_STORAGE_KEY, "4h");
+    assert.equal(readStoredInterval(box), "1d");
+  });
+});
+
+describe("book sort and day change", () => {
+  it("orders the book by absolute delta-adjusted exposure, largest first", () => {
+    const size = new Map<string, number>([
+      ["TSLA", exposureSize({ spotMarketValue: 1000, syntheticMarketValue: 500 })],
+      ["AAPL", exposureSize({ spotMarketValue: 200, syntheticMarketValue: -800 })],
+      ["NVDA", exposureSize({ spotMarketValue: 100, syntheticMarketValue: 50 })],
+    ]);
+    assert.deepEqual(sortByExposure(["NVDA", "TSLA", "AAPL"], size), ["TSLA", "AAPL", "NVDA"]);
+  });
+
+  it("colors a gain green, a loss red, and zero or a missing print neutral", () => {
+    const up = dayChange(110, 100);
+    const down = dayChange(90, 100);
+    const flat = dayChange(100, 100);
+    const missing = dayChange(null, 100);
+    assert.equal(up.percent, 10);
+    assert.equal(up.dollars, 10);
+    assert.equal(down.percent, -10);
+    assert.equal(changeTone(up.percent), "up");
+    assert.equal(changeTone(down.dollars), "down");
+    assert.equal(changeTone(flat.percent), "flat");
+    assert.equal(changeTone(missing.percent), "flat");
+    assert.equal(CHANGE_TONE_COLOR.up, "#089981");
+    assert.equal(CHANGE_TONE_COLOR.down, "#F23645");
+    assert.equal(formatListChange(up, "percent"), "+10.00%");
+    assert.equal(formatListChange(down, "dollars"), "-10.00");
+    assert.equal(formatListChange(missing, "percent"), "—");
+    assert.equal(readChangeMode({ getItem: () => null }), "percent");
+  });
+});
+
+describe("visible-range volume profile", () => {
+  it("bins only the bars inside the logical range and scales the count to the height", () => {
+    const bars = Array.from({ length: 300 }, (_, i) => ({
+      open: 100 + i,
+      high: 130 + i,
+      low: 90 + i,
+      close: 110 + i,
+      volume: 10,
+    }));
+    const visible = visibleCandleSlice(bars, 40.2, 45.8);
+    assert.equal(visible.length, 7);
+    assert.equal(visible[0]!.open, 140);
+    const profile = volumeProfile(visible, visibleProfileBinCount(640));
+    const lows = visible.map((bar) => bar.low);
+    const highs = visible.map((bar) => bar.high);
+    assert.equal(profile[0]!.low, Math.min(...lows));
+    assert.equal(profile[profile.length - 1]!.high, Math.max(...highs));
+    assert.ok(profile[0]!.low > bars[0]!.low);
+    assert.equal(visibleProfileBinCount(640), 160);
+    assert.equal(visibleProfileBinCount(200), 50);
+    assert.equal(visibleProfileBinCount(4000), 160);
+  });
+
+  it("finishes a 5-minute-sized series without building more than the cap", () => {
+    const bars = Array.from({ length: 5000 }, (_, i) => ({
+      open: 400 + (i % 20),
+      high: 405 + (i % 20),
+      low: 395 + (i % 20),
+      close: 401 + (i % 20),
+      volume: 100,
+    }));
+    const visible = visibleCandleSlice(bars, 1000, 1400);
+    const bins = visibleProfileBinCount(800);
+    const started = Date.now();
+    const profile = volumeProfile(visible, bins);
+    assert.ok(Date.now() - started < 500);
+    assert.ok(profile.length <= 160);
+    assert.equal(profile.length, bins);
+  });
+});

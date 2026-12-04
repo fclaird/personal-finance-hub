@@ -164,6 +164,11 @@ async function main() {
       stdio: "inherit",
       env: process.env,
     });
+    const stopChild = () => {
+      if (!child.killed) child.kill("SIGTERM");
+    };
+    process.once("SIGTERM", stopChild);
+    process.once("SIGINT", stopChild);
     child.on("error", (err) => {
       console.error(err);
       process.exit(1);

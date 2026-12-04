@@ -22,6 +22,7 @@ type StageProps = {
   pen: DrawStyle;
   trendExtend: TrendExtend;
   onFinished: () => void;
+  onVisibleRange: (range: { from: number; to: number; height: number }) => void;
   book: BookOverlay | null;
   bookVisible: boolean;
   profile: ProfileBin[] | null;
@@ -96,6 +97,7 @@ export function ChartStage(props: StageProps) {
     if (!host) return;
     let disposed = false;
     let detach = () => {};
+    let rangeTimer: ReturnType<typeof setTimeout> | null = null;
     void import("lightweight-charts").then((lwc) => {
       if (disposed || !hostRef.current) return;
       const chart = lwc.createChart(hostRef.current, {
@@ -152,12 +154,24 @@ export function ChartStage(props: StageProps) {
       };
       bagRef.current = bag;
       setReady((n) => n + 1);
+      const reportRange = () => {
+        const range = chart.timeScale().getVisibleLogicalRange();
+        const height = hostRef.current?.clientHeight ?? 0;
+        if (!range || !propsRef.current.onVisibleRange) return;
+        if (rangeTimer) clearTimeout(rangeTimer);
+        rangeTimer = setTimeout(() => {
+          propsRef.current.onVisibleRange({ from: range.from, to: range.to, height });
+        }, 150);
+      };
       const onCross = (param: { logical?: number }) => {
         propsRef.current.onHover(param.logical == null ? null : Math.round(param.logical));
         paintRef.current();
       };
       chart.subscribeCrosshairMove(onCross);
-      const onRange = () => paintRef.current();
+      const onRange = () => {
+        paintRef.current();
+        reportRange();
+      };
       chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
       paintRef.current();
       detach = () => {
@@ -169,6 +183,7 @@ export function ChartStage(props: StageProps) {
     });
     return () => {
       disposed = true;
+      if (rangeTimer) clearTimeout(rangeTimer);
       detach();
     };
   }, []);
