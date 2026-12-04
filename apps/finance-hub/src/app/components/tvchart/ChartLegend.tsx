@@ -12,6 +12,7 @@ export function ChartLegend({
   settings,
   values,
   vwapNote,
+  profileBins,
   openGear,
   onGear,
   onChange,
@@ -19,6 +20,7 @@ export function ChartLegend({
   settings: IndicatorSettings;
   values: LegendValues;
   vwapNote: string | null;
+  profileBins: number | null;
   openGear: GearId;
   onGear: (id: GearId) => void;
   onChange: (next: IndicatorSettings) => void;
@@ -117,13 +119,12 @@ export function ChartLegend({
       <Row
         label="Volume profile"
         color={settings.profile.up}
-        value={settings.profile.visible ? `${settings.profile.bins} bins` : "Hidden"}
+        value={settings.profile.visible ? (profileBins ? `${profileBins} bins` : "On") : "Hidden"}
         visible={settings.profile.visible}
         gearOpen={openGear === "profile"}
         onEye={() => onChange({ ...settings, profile: { ...settings.profile, visible: !settings.profile.visible } })}
         onGear={() => onGear(openGear === "profile" ? null : "profile")}
       >
-        <NumberField label="Bins" value={settings.profile.bins} min={8} max={80} onChange={(bins) => onChange({ ...settings, profile: { ...settings.profile, bins } })} />
         <ColorField label="Up" value={settings.profile.up} onChange={(up) => onChange({ ...settings, profile: { ...settings.profile, up } })} />
         <ColorField label="Down" value={settings.profile.down} onChange={(down) => onChange({ ...settings, profile: { ...settings.profile, down } })} />
       </Row>

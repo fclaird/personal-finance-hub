@@ -35,3 +35,13 @@ export function resolveChartInterval(raw: string): ChartInterval | null {
   const trimmed = raw.trim();
   return ALIASES[trimmed] ?? null;
 }
+
+export const CHART_INTERVAL_STORAGE_KEY = "fh.chart.interval.v1";
+
+export function readStoredInterval(storage: { getItem(key: string): string | null }): ChartInterval {
+  return resolveChartInterval(storage.getItem(CHART_INTERVAL_STORAGE_KEY) ?? "") ?? "1d";
+}
+
+export function writeStoredInterval(storage: { setItem(key: string, value: string): void }, interval: ChartInterval): void {
+  storage.setItem(CHART_INTERVAL_STORAGE_KEY, interval);
+}

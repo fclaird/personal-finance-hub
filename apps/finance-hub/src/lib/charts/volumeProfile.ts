@@ -55,3 +55,20 @@ export function volumeProfile(bars: readonly ProfileBar[], bins = 24): ProfileBi
   }
   return out;
 }
+
+/** Bars whose indexes fall inside a lightweight-charts logical range. */
+export function visibleCandleSlice<T>(candles: readonly T[], from: number, to: number): T[] {
+  if (candles.length === 0 || !Number.isFinite(from) || !Number.isFinite(to)) return [];
+  const start = Math.max(0, Math.min(candles.length - 1, Math.floor(Math.min(from, to))));
+  const end = Math.max(start, Math.min(candles.length - 1, Math.ceil(Math.max(from, to))));
+  return candles.slice(start, end + 1);
+}
+
+/**
+ * One bin per about four vertical pixels, capped so a tall chart stays near 160 bins
+ * and a short one does not drop back to a coarse fixed grid.
+ */
+export function visibleProfileBinCount(heightPx: number): number {
+  const raw = Math.round(Math.max(0, heightPx) / 4);
+  return Math.max(48, Math.min(160, raw || 48));
+}
