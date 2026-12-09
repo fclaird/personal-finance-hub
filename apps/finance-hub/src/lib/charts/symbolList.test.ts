@@ -10,6 +10,7 @@ import {
   formatListChange,
   readChangeMode,
   sortByExposure,
+  sortBySizeBucket,
 } from "@/lib/charts/symbolList";
 import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib/charts/volumeProfile";
 
@@ -39,6 +40,20 @@ describe("book sort and day change", () => {
       ["NVDA", exposureSize({ spotMarketValue: 100, syntheticMarketValue: 50 })],
     ]);
     assert.deepEqual(sortByExposure(["NVDA", "TSLA", "AAPL"], size), ["TSLA", "AAPL", "NVDA"]);
+  });
+
+  it("orders phone book rows by size bucket, biggest first, keeping the prior order inside a bucket", () => {
+    const rows = [
+      { symbol: "F", bucket: "<2%" as const },
+      { symbol: "NVDA", bucket: "5-15%" as const },
+      { symbol: "AAPL", bucket: "2-5%" as const },
+      { symbol: "TSLA", bucket: ">15%" as const },
+      { symbol: "AMD", bucket: "5-15%" as const },
+    ];
+    assert.deepEqual(
+      sortBySizeBucket(rows).map((row) => row.symbol),
+      ["TSLA", "NVDA", "AMD", "AAPL", "F"],
+    );
   });
 
   it("colors a gain green, a loss red, and zero or a missing print neutral", () => {

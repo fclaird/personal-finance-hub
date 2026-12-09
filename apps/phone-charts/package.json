@@ -1,0 +1,26 @@
+{
+  "name": "phone-charts",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build && node scripts/build-worker.mjs",
+    "dev": "vite",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "lightweight-charts": "^5.3.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.25.0",
+    "typescript": "^5",
+    "vite": "^6.2.0",
+    "wrangler": "^4.14.0"
+  }
+}

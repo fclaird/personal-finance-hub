@@ -1,0 +1,138 @@
+import type { ChartCandle } from "@/lib/charts/types";
+
+import {
+  capBars,
+  isSizeBucket,
+  PHONE_INTERVALS,
+  PHONE_SYMBOL_CAP,
+  phoneSymbol,
+  type PhoneBookRow,
+  type PhoneCandleBook,
+  type PhoneInterval,
+  type PhoneLine,
+  type PhonePush,
+  type PhoneSnapshot,
+} from "@/lib/phoneCharts/protocol";
+
+const SENSITIVE_KEYS = new Set([
+  "quantity",
+  "quantities",
+  "qty",
+  "contracts",
+  "count",
+  "counts",
+  "dollars",
+  "dollar",
+  "marketvalue",
+  "spotmarketvalue",
+  "syntheticmarketvalue",
+  "account",
+  "accountid",
+  "accountnumber",
+  "acct",
+  "shares",
+  "notional",
+  "account_id",
+]);
+
+export function findSensitiveKey(value: unknown): string | null {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findSensitiveKey(item);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!value || typeof value !== "object") return null;
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    if (SENSITIVE_KEYS.has(key.toLowerCase().replace(/[\s-]/g, ""))) return key;
+    const found = findSensitiveKey(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function parseBar(raw: unknown, interval: PhoneInterval): ChartCandle | null {
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  const open = num(row.open);
+  const high = num(row.high);
+  const low = num(row.low);
+  const close = num(row.close);
+  if (open == null || high == null || low == null || close == null) return null;
+  const volume = num(row.volume) ?? 0;
+  const calendar = interval === "1d" || interval === "1wk" || interval === "1mo";
+  if (calendar) {
+    if (typeof row.time !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.time)) return null;
+    return { time: row.time, open, high, low, close, volume };
+  }
+  if (typeof row.time !== "number" || !Number.isFinite(row.time)) return null;
+  return { time: row.time, open, high, low, close, volume };
+}
+
+export function parsePhonePush(raw: unknown): PhonePush | null {
+  if (findSensitiveKey(raw)) return null;
+  if (!raw || typeof raw !== "object") return null;
+  const body = raw as Record<string, unknown>;
+  const snap = body.snapshot;
+  if (!snap || typeof snap !== "object") return null;
+  const snapshotRaw = snap as Record<string, unknown>;
+  if (typeof snapshotRaw.asOf !== "string" || !Number.isFinite(Date.parse(snapshotRaw.asOf))) return null;
+  if (!Array.isArray(snapshotRaw.book) || !Array.isArray(snapshotRaw.watchlist)) return null;
+
+  const book: PhoneBookRow[] = [];
+  for (const item of snapshotRaw.book.slice(0, PHONE_SYMBOL_CAP)) {
+    if (!item || typeof item !== "object") return null;
+    const row = item as Record<string, unknown>;
+    const symbol = typeof row.symbol === "string" ? phoneSymbol(row.symbol) : null;
+    if (!symbol || typeof row.bucket !== "string" || !isSizeBucket(row.bucket) || !Array.isArray(row.lines)) return null;
+    const lines: PhoneLine[] = [];
+    for (const lineRaw of row.lines.slice(0, 80)) {
+      if (!lineRaw || typeof lineRaw !== "object") return null;
+      const line = lineRaw as Record<string, unknown>;
+      const price = num(line.price);
+      const right = line.right === "C" || line.right === "P" ? line.right : null;
+      const side = line.side === "long" || line.side === "short" ? line.side : null;
+      if (price == null || !(price > 0) || right == null || side == null) return null;
+      lines.push({ price, right, side });
+    }
+    book.push({ symbol, bucket: row.bucket, lines });
+  }
+
+  const watchlist: string[] = [];
+  for (const item of snapshotRaw.watchlist.slice(0, PHONE_SYMBOL_CAP)) {
+    if (typeof item !== "string") return null;
+    const symbol = phoneSymbol(item);
+    if (!symbol || watchlist.includes(symbol)) continue;
+    watchlist.push(symbol);
+  }
+
+  const snapshot: PhoneSnapshot = { asOf: snapshotRaw.asOf, book, watchlist };
+  const candles: PhoneCandleBook = {};
+  const candleRaw = body.candles && typeof body.candles === "object" ? (body.candles as Record<string, unknown>) : {};
+  const symbols = Object.keys(candleRaw).slice(0, PHONE_SYMBOL_CAP);
+  for (const key of symbols) {
+    const symbol = phoneSymbol(key);
+    const entry = candleRaw[key];
+    if (!symbol || !entry || typeof entry !== "object") continue;
+    const series: Partial<Record<PhoneInterval, { asOf: string; bars: ChartCandle[] }>> = {};
+    for (const interval of PHONE_INTERVALS) {
+      const slot = (entry as Record<string, unknown>)[interval];
+      if (!slot || typeof slot !== "object") continue;
+      const row = slot as Record<string, unknown>;
+      if (typeof row.asOf !== "string" || !Number.isFinite(Date.parse(row.asOf)) || !Array.isArray(row.bars)) continue;
+      const bars = capBars(
+        row.bars.map((bar) => parseBar(bar, interval)).filter((bar): bar is ChartCandle => bar != null),
+        interval,
+      );
+      if (bars.length === 0) continue;
+      series[interval] = { asOf: row.asOf, bars };
+    }
+    if (Object.keys(series).length > 0) candles[symbol] = series;
+  }
+  return { snapshot, candles };
+}

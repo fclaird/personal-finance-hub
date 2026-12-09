@@ -1,0 +1,103 @@
+import { parseDrawingDocument, type Drawing, type DrawingDocument, type TrendExtend } from "@/lib/charts/drawings";
+import { resolveChartInterval } from "@/lib/charts/intervals";
+
+import { isPhoneInterval, type PhoneInterval } from "@/lib/phoneCharts/protocol";
+
+export const PHONE_INTERVAL_KEY = "fh.phone.interval.v1";
+export const PHONE_SMA_KEY = "fh.phone.sma.v1";
+export const PHONE_EXTEND_KEY = "fh.phone.extend.v1";
+export const PHONE_LIST_KEY = "fh.phone.list.v1";
+export const PHONE_SYMBOL_KEY = "fh.phone.symbol.v1";
+export const PHONE_DRAW_KEY = "fh.phone.drawings.v1";
+
+type Storage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+};
+
+const EXTEND: readonly TrendExtend[] = ["none", "left", "right", "both"];
+
+export function readPhoneInterval(storage: Storage): PhoneInterval {
+  const resolved = resolveChartInterval(storage.getItem(PHONE_INTERVAL_KEY) ?? "");
+  return resolved && isPhoneInterval(resolved) ? resolved : "1d";
+}
+
+export function writePhoneInterval(storage: Storage, interval: PhoneInterval): void {
+  storage.setItem(PHONE_INTERVAL_KEY, interval);
+}
+
+export function readPhoneSma(storage: Storage): boolean[] {
+  const fallback = [true, true, true, true];
+  const raw = storage.getItem(PHONE_SMA_KEY);
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return fallback;
+    return fallback.map((item, index) => (typeof parsed[index] === "boolean" ? parsed[index] : item));
+  } catch {
+    return fallback;
+  }
+}
+
+export function writePhoneSma(storage: Storage, visible: readonly boolean[]): void {
+  storage.setItem(PHONE_SMA_KEY, JSON.stringify(visible.slice(0, 4)));
+}
+
+export function readPhoneExtend(storage: Storage): TrendExtend {
+  const raw = storage.getItem(PHONE_EXTEND_KEY);
+  return EXTEND.includes(raw as TrendExtend) ? (raw as TrendExtend) : "none";
+}
+
+export function writePhoneExtend(storage: Storage, extend: TrendExtend): void {
+  storage.setItem(PHONE_EXTEND_KEY, extend);
+}
+
+export function readPhoneList(storage: Storage): "book" | "watchlist" {
+  return storage.getItem(PHONE_LIST_KEY) === "watchlist" ? "watchlist" : "book";
+}
+
+export function writePhoneList(storage: Storage, list: "book" | "watchlist"): void {
+  storage.setItem(PHONE_LIST_KEY, list);
+}
+
+export function readPhoneSymbol(storage: Storage): string | null {
+  const raw = storage.getItem(PHONE_SYMBOL_KEY);
+  return raw && raw.trim() ? raw.trim().toUpperCase() : null;
+}
+
+export function writePhoneSymbol(storage: Storage, symbol: string): void {
+  storage.setItem(PHONE_SYMBOL_KEY, symbol);
+}
+
+function readDrawMap(storage: Storage): Record<string, DrawingDocument> {
+  const raw = storage.getItem(PHONE_DRAW_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, DrawingDocument> = {};
+    for (const [symbol, value] of Object.entries(parsed)) {
+      const doc = parseDrawingDocument(value);
+      if (!doc) continue;
+      out[symbol] = { ...doc, drawings: doc.drawings.filter((drawing) => drawing.type === "trend") };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function readPhoneDrawings(storage: Storage, symbol: string): Drawing[] {
+  return readDrawMap(storage)[symbol]?.drawings ?? [];
+}
+
+export function writePhoneDrawings(storage: Storage, symbol: string, drawings: readonly Drawing[]): void {
+  const map = readDrawMap(storage);
+  map[symbol] = {
+    version: 1,
+    locked: false,
+    hidden: false,
+    drawings: drawings.filter((drawing): drawing is Drawing & { type: "trend" } => drawing.type === "trend"),
+  };
+  storage.setItem(PHONE_DRAW_KEY, JSON.stringify(map));
+}
