@@ -1,0 +1,9 @@
+name = "phone-charts"
+compatibility_date = "2025-12-01"
+pages_build_output_dir = "dist"
+
+# Replace id after `npx wrangler kv namespace create PHONE`.
+# Local `wrangler pages dev` uses a simulated namespace and does not need the real id.
+[[kv_namespaces]]
+binding = "PHONE"
+id = "00000000000000000000000000000000"

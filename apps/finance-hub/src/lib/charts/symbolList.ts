@@ -65,3 +65,25 @@ export function sortByExposure(symbols: readonly string[], sizeBySymbol: Readonl
 export function exposureSize(row: { spotMarketValue: number; syntheticMarketValue: number }): number {
   return row.spotMarketValue + row.syntheticMarketValue;
 }
+
+/** Share of total absolute exposure, biggest bucket first. Labels match the phone book. */
+export const SIZE_BUCKETS = [">15%", "5-15%", "2-5%", "<2%"] as const;
+export type SizeBucket = (typeof SIZE_BUCKETS)[number];
+
+const SIZE_BUCKET_RANK: Record<SizeBucket, number> = {
+  ">15%": 0,
+  "5-15%": 1,
+  "2-5%": 2,
+  "<2%": 3,
+};
+
+/**
+ * Biggest size bucket first. Rows that share a bucket keep the order they arrived in,
+ * so a caller can pass largest-exposure-first and not attach the dollar size.
+ */
+export function sortBySizeBucket<T extends { bucket: SizeBucket }>(rows: readonly T[]): T[] {
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => SIZE_BUCKET_RANK[a.row.bucket] - SIZE_BUCKET_RANK[b.row.bucket] || a.index - b.index)
+    .map((item) => item.row);
+}
