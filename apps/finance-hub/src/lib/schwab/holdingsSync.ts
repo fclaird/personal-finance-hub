@@ -15,6 +15,8 @@ import { recordAllocationDailyCloseModes } from "@/lib/analytics/recordAllocatio
 import { upsertWeekEndingPortfolioSnapshots } from "@/lib/portfolio/snapshots";
 import { schwabFetch } from "@/lib/schwab/client";
 import { persistSchwabAccountHashes } from "@/lib/schwab/fetchAccountTransactions";
+import type { FlavorId } from "@/lib/flavor";
+import { phoneChartsFlavor, pushPhoneCharts } from "@/lib/phoneCharts/push";
 
 type SchwabAccountNumber = { accountNumber?: string; hashValue?: string };
 
@@ -71,7 +73,7 @@ export type SchwabHoldingsSyncResult = {
 };
 
 export async function runSchwabHoldingsSync(
-  opts?: { db?: Database.Database; dataMode?: DataMode },
+  opts?: { db?: Database.Database; dataMode?: DataMode; flavor?: FlavorId },
 ): Promise<SchwabHoldingsSyncResult> {
   const db = opts?.db ?? getDb();
     const nowIso = new Date().toISOString();
@@ -322,6 +324,12 @@ export async function runSchwabHoldingsSync(
     } catch (e) {
       logError("portfolio_snapshot_after_schwab_sync", e);
     }
+
+    await pushPhoneCharts(db, {
+      flavor: opts?.flavor ?? phoneChartsFlavor(),
+      dataMode: opts?.dataMode ?? "schwab",
+      asOf: nowIso,
+    });
 
     return { ok: true, accounts: accounts.length, holdingsAsOf: nowIso };
   } catch (e) {
