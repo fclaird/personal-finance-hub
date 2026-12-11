@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { changeTone, CHANGE_TONE_COLOR, dayChange, formatListChange, sortBySizeBucket } from "@/lib/charts/symbolList";
 import { DEFAULT_INDICATORS } from "@/lib/charts/indicatorSettings";
@@ -20,8 +20,10 @@ import {
   writePhoneSymbol,
 } from "@/lib/phoneCharts/prefs";
 import { isPhoneInterval, type PhoneInterval, type PhoneSnapshot } from "@/lib/phoneCharts/protocol";
+import { snapshotNeedsSync } from "@/lib/phoneCharts/syncRequest";
 
 import { ChartPane } from "./ChartPane";
+import { Tap } from "./Tap";
 
 type Tool = "crosshair" | "trend";
 type ListTab = "book" | "watchlist";
@@ -76,6 +78,10 @@ export function App() {
   const [tool, setTool] = useState<Tool>("crosshair");
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [chart, setChart] = useState<ChartLoad | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshGen = useRef(0);
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const candleKey = useRef("");
 
   useEffect(() => {
     let dead = false;
@@ -117,8 +123,11 @@ export function App() {
 
   useEffect(() => {
     if (!symbol) return;
+    const key = `${symbol}:${interval}`;
+    const switched = candleKey.current !== key;
+    candleKey.current = key;
     let dead = false;
-    setChart(null);
+    if (switched) setChart(null);
     const query = new URLSearchParams({ symbol, interval });
     fetch(`/api/candles?${query.toString()}`, { cache: "no-store" })
       .then(async (response) => {
@@ -134,7 +143,55 @@ export function App() {
     return () => {
       dead = true;
     };
-  }, [symbol, interval]);
+  }, [symbol, interval, snapshot?.asOf]);
+
+  const askSync = useCallback(async (asOf: string | null | undefined) => {
+    if (!snapshotNeedsSync(asOf, Date.now())) return;
+    const gen = ++refreshGen.current;
+    let accepted = false;
+    try {
+      const response = await fetch("/api/sync-request", { method: "POST", cache: "no-store" });
+      const body = (await response.json()) as { accepted?: boolean };
+      accepted = body.accepted === true;
+    } catch {
+      return;
+    }
+    if (!accepted || gen !== refreshGen.current) return;
+    setRefreshing(true);
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline && gen === refreshGen.current) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      if (gen !== refreshGen.current) return;
+      try {
+        const response = await fetch("/api/snapshot", { cache: "no-store" });
+        const body = (await response.json()) as { snapshot?: PhoneSnapshot | null };
+        const next = body.snapshot ?? null;
+        if (next?.asOf && next.asOf !== asOf) {
+          setSnapshot(next);
+          setRefreshing(false);
+          return;
+        }
+      } catch {
+        // The Mac may still be syncing.
+      }
+    }
+    if (gen === refreshGen.current) setRefreshing(false);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    void askSync(snapshot?.asOf);
+    // Only when the app becomes ready, not on every snapshot refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, askSync]);
+
+  useEffect(() => {
+    function onVisible() {
+      if (document.visibilityState === "visible") void askSync(snapshot?.asOf);
+    }
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [askSync, snapshot?.asOf]);
 
   const row = book.find((item) => item.symbol === symbol) ?? null;
   const bars = chart?.bars ?? [];
@@ -188,7 +245,24 @@ export function App() {
   return (
     <div className="app">
       <header className="top">
-        <div className="title-row">
+        <div
+          className="title-row"
+          onPointerDown={(event) => {
+            swipe.current = { x: event.clientX, y: event.clientY };
+          }}
+          onPointerUp={(event) => {
+            const start = swipe.current;
+            swipe.current = null;
+            if (!start || names.length < 2 || !symbol) return;
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+            const index = Math.max(0, names.indexOf(symbol));
+            const step = dx < 0 ? 1 : -1;
+            const next = names[(index + step + names.length) % names.length];
+            if (next && next !== symbol) pickSymbol(next);
+          }}
+        >
           <h1>{symbol ?? "Charts"}</h1>
           {bars.length > 1 ? (
             <span className="chg" style={{ color: CHANGE_TONE_COLOR[tone] }}>
@@ -196,18 +270,24 @@ export function App() {
             </span>
           ) : null}
           <span className="meta" data-testid="source">
-            {!ready ? "" : chart == null ? "loading" : chart.source === "none" ? "no data" : `${chart.source} · ${formatAsOf(chart.asOf)}`}
+            {refreshing
+              ? "refreshing…"
+              : !ready
+                ? ""
+                : chart == null
+                  ? "loading"
+                  : chart.source === "none"
+                    ? "no data"
+                    : `${chart.source} · ${formatAsOf(chart.asOf)}`}
           </span>
         </div>
-        <div className="tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === "book"} data-testid="list-book" onClick={() => pickTab("book")}>
-            Book
-          </button>
-          <button type="button" role="tab" aria-selected={tab === "watchlist"} data-testid="list-watch" onClick={() => pickTab("watchlist")}>
-            Watchlist
-          </button>
-        </div>
         <div className="chips">
+          <Tap pressed={tab === "book"} testId="list-book" onClick={() => pickTab("book")}>
+            Book
+          </Tap>
+          <Tap pressed={tab === "watchlist"} testId="list-watch" onClick={() => pickTab("watchlist")}>
+            Watch
+          </Tap>
           {names.length === 0 ? (
             <span className="meta">{ready ? (tab === "book" ? "No book yet" : "Watchlist is empty") : ""}</span>
           ) : (
@@ -247,45 +327,30 @@ export function App() {
         )}
       </main>
       <footer className="tools">
-        <div className="row">
+        <div className="tray">
           {INTERVALS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={interval === item.id}
-              data-testid={`interval-${item.id}`}
-              onClick={() => pickInterval(item.id as PhoneInterval)}
-            >
+            <Tap key={item.id} pressed={interval === item.id} testId={`interval-${item.id}`} onClick={() => pickInterval(item.id)}>
               {item.label}
-            </button>
+            </Tap>
           ))}
-        </div>
-        <div className="row">
-          <span className="tag">SMA</span>
+          <span className="gap" />
           {DEFAULT_INDICATORS.ma.map((setting, index) => (
-            <button key={setting.period} type="button" aria-pressed={smaOn[index] === true} data-testid={`sma-${setting.period}`} onClick={() => toggleSma(index)}>
+            <Tap key={setting.period} pressed={smaOn[index] === true} testId={`sma-${setting.period}`} onClick={() => toggleSma(index)}>
               {setting.period}
-            </button>
+            </Tap>
           ))}
-        </div>
-        <div className="row">
-          <button type="button" aria-pressed={tool === "crosshair"} data-testid="tool-crosshair" onClick={() => setTool("crosshair")}>
+          <span className="gap" />
+          <Tap pressed={tool === "crosshair"} testId="tool-crosshair" onClick={() => setTool("crosshair")}>
             Cross
-          </button>
-          <button type="button" aria-pressed={tool === "trend"} data-testid="tool-trend" onClick={() => setTool("trend")}>
+          </Tap>
+          <Tap pressed={tool === "trend"} testId="tool-trend" onClick={() => setTool("trend")}>
             Trend
-          </button>
-          <span className="tag">Extend</span>
+          </Tap>
+          <span className="gap" />
           {EXTEND.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={extend === item.id}
-              data-testid={`extend-${item.id}`}
-              onClick={() => pickExtend(item.id)}
-            >
+            <Tap key={item.id} pressed={extend === item.id} testId={`extend-${item.id}`} onClick={() => pickExtend(item.id)}>
               {item.label}
-            </button>
+            </Tap>
           ))}
         </div>
       </footer>

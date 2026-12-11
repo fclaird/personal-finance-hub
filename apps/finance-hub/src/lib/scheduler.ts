@@ -7,6 +7,7 @@ import { runSchwabRefreshSchedulerTick } from "@/lib/schwab/refreshOrchestrator"
 import { maybeSyncBookForwardSnapsOnSchedulerTick } from "@/lib/dividends/bookForwardSnapScheduler";
 import { maybeSyncRealEstateMonthly } from "@/lib/realEstate/monthly";
 import { warmGlanceCache } from "@/lib/terminal/glanceCache";
+import { pollPhoneSyncRequest } from "@/lib/phoneCharts/syncPoll";
 
 type SchedulerState = {
   started: boolean;
@@ -158,6 +159,7 @@ async function productionTick(s: SchedulerState): Promise<void> {
       logError("scheduler_real_estate_failed", e),
     );
     await runTracked("glance_warm", () => warmGlanceCache()).catch((e) => logError("scheduler_glance_warm_failed", e));
+    void pollPhoneSyncRequest().catch((e) => logError("scheduler_phone_sync_failed", e));
     const now = Date.now();
     if (shouldCheckpointWal(now, s.lastCheckpointAt ?? 0)) {
       try {

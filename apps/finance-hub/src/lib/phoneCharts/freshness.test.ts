@@ -34,6 +34,36 @@ describe("phone candle source", () => {
     assert.equal(choice.bars[0]!.close, 9);
   });
 
+  it("treats a just-pushed daily series as bridge even when the cache timestamp is old", () => {
+    const pushedAt = new Date(NOW - 6 * 60_000).toISOString();
+    const choice = chooseCandleSource({
+      interval: "1d",
+      now: NOW,
+      pushedAt,
+      bridge: {
+        asOf: new Date(NOW - 10 * 24 * 60 * 60 * 1000).toISOString(),
+        bars: [{ time: "2026-12-10", open: 1, high: 2, low: 1, close: 2, volume: 10 }],
+      },
+      yahoo: null,
+    });
+    assert.equal(choice.source, "bridge");
+    assert.equal(choice.fetchYahoo, false);
+    assert.equal(choice.asOf, pushedAt);
+  });
+
+  it("asks Yahoo when the push itself is older than the daily window", () => {
+    const old = new Date(NOW - 10 * 24 * 60 * 60 * 1000).toISOString();
+    const choice = chooseCandleSource({
+      interval: "1d",
+      now: NOW,
+      pushedAt: old,
+      bridge: { asOf: old, bars: [{ time: "2026-11-01", open: 1, high: 1, low: 1, close: 1, volume: 1 }] },
+      yahoo: null,
+    });
+    assert.equal(choice.fetchYahoo, true);
+    assert.equal(choice.source, "miss");
+  });
+
   it("asks for Yahoo when the Bridge series is missing and the Yahoo cache is older than the window", () => {
     const missing = chooseCandleSource({ interval: "1d", now: NOW, bridge: null, yahoo: null });
     assert.equal(missing.source, "miss");

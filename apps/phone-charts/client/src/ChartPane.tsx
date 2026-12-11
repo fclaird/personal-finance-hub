@@ -80,6 +80,7 @@ export function ChartPane({
         },
         handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
         handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+        kineticScroll: { mouse: false, touch: true },
       });
       const series = chart.addSeries(lwc.CandlestickSeries, {
         upColor: CANDLE_UP,
@@ -134,6 +135,7 @@ export function ChartPane({
     bag.chart.applyOptions({
       handleScroll: draw ? false : { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
       handleScale: draw ? false : { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+      kineticScroll: { mouse: false, touch: !draw },
     });
   }, [tool, ready]);
 
@@ -273,10 +275,15 @@ export function ChartPane({
       draftRef.current = next;
       setDraft(next);
     }
+    function onTouchMove(event: TouchEvent) {
+      if (event.touches.length > 0) event.preventDefault();
+    }
     host.addEventListener("pointerdown", onDown, true);
+    host.addEventListener("touchmove", onTouchMove, { passive: false });
     window.addEventListener("pointermove", onMove);
     return () => {
       host.removeEventListener("pointerdown", onDown, true);
+      host.removeEventListener("touchmove", onTouchMove);
       window.removeEventListener("pointermove", onMove);
     };
   }, [ready]);

@@ -10,11 +10,14 @@ html, body, #root {
   margin: 0;
   height: 100%;
   background: #0a0a0a;
+  overscroll-behavior: none;
 }
 
 body {
   font: 14px/1.3 ui-sans-serif, system-ui, sans-serif;
   overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
 }
 
 button {
@@ -22,9 +25,9 @@ button {
   background: #18181b;
   color: #e4e4e7;
   border: 1px solid #a1a1aa;
-  border-radius: 6px;
-  min-height: 32px;
-  padding: 4px 8px;
+  border-radius: 999px;
+  min-height: 30px;
+  padding: 0 10px;
   font: inherit;
   font-size: 12px;
 }
@@ -32,74 +35,99 @@ button {
 button[aria-pressed="true"],
 button[aria-selected="true"] {
   background: #27272a;
-  border-color: #e4e4e7;
+  border-color: #f4f4f5;
+  color: #fafafa;
 }
 
 .app {
   display: flex;
   flex-direction: column;
   height: 100%;
+  height: 100dvh;
   padding-top: env(safe-area-inset-top);
-  padding-bottom: env(safe-area-inset-bottom);
 }
 
-.top, .tools {
+.top {
   background: #0a0a0a;
-  padding: 8px 10px 6px;
+  padding: 6px 12px 4px;
 }
 
 .tools {
-  border-top: 1px solid #a1a1aa;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  background: #0a0a0a;
+  border-top: 1px solid #3f3f46;
+  padding: 6px 0 calc(6px + env(safe-area-inset-bottom));
 }
 
-.title-row, .row, .tabs, .chips {
+.title-row, .chips, .tray {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.title-row { min-height: 28px; }
+.title-row {
+  min-height: 28px;
+  touch-action: pan-y;
+}
 
 h1 {
   margin: 0;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
-  color: #f4f4f5;
+  letter-spacing: -0.01em;
+  color: #fafafa;
 }
 
-.chg { font-size: 12px; }
+.chg { font-size: 12px; font-variant-numeric: tabular-nums; }
 
-.meta, .tag, .bucket {
+.meta, .bucket {
   color: #d4d4d8;
   font-size: 11px;
 }
 
-.meta { margin-left: auto; }
-
-.tabs { margin-top: 6px; }
-
-.chips {
-  margin-top: 6px;
-  overflow-x: auto;
-  padding-bottom: 2px;
+.meta {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 
-.chip {
+.chips, .tray {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.chips { margin-top: 4px; padding-bottom: 2px; }
+.chips::-webkit-scrollbar, .tray::-webkit-scrollbar { display: none; }
+
+.tray { padding: 0 12px; }
+
+.chip, .tap {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 5px;
+}
+
+.gap {
+  width: 8px;
   flex: 0 0 auto;
 }
 
-.chip.on {
-  background: #27272a;
-  border-color: #e4e4e7;
+.tap { position: relative; }
+
+.tap-hit {
+  position: absolute;
+  inset: 0;
+  margin: 0;
 }
 
-.row { flex-wrap: wrap; }
+.tap-hit input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0.02;
+}
 
 .chart-wrap {
   flex: 1;
