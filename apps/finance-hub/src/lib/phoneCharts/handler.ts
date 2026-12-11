@@ -4,6 +4,7 @@ import { bearerMatches } from "@/lib/phoneCharts/auth";
 import { chooseCandleSource } from "@/lib/phoneCharts/freshness";
 import { parsePhonePush } from "@/lib/phoneCharts/parsePush";
 import { isPhoneInterval, phoneSymbol, type PhoneInterval, type PhonePush, type PhoneSeries } from "@/lib/phoneCharts/protocol";
+import { acceptSyncRequest, clearSyncRequest, readSyncState, SYNC_REQUEST_KEY } from "@/lib/phoneCharts/syncRequest";
 import { fetchYahooCandles } from "@/lib/phoneCharts/yahoo";
 
 export type PhoneKv = {
@@ -109,6 +110,29 @@ export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: Phon
     return json({ ok: true });
   }
 
+  if (path === "/api/sync-request") {
+    if (request.method !== "POST") return json({ ok: false, error: "method" }, 405);
+    const now = deps.now?.() ?? Date.now();
+    const state = readSyncState(await env.PHONE.get(SYNC_REQUEST_KEY));
+    const next = acceptSyncRequest(state, now);
+    if (next.accepted && next.state !== state) await env.PHONE.put(SYNC_REQUEST_KEY, JSON.stringify(next.state));
+    return json({ ok: true, accepted: next.accepted, requestedAt: next.state.requestedAt });
+  }
+
+  if (path === "/api/push/sync-request") {
+    if (!bearerMatches(request.headers.get("authorization"), env.PHONE_CHARTS_TOKEN)) {
+      return json({ ok: false, error: "unauthorized" }, 401);
+    }
+    const state = readSyncState(await env.PHONE.get(SYNC_REQUEST_KEY));
+    if (request.method === "GET") return json({ ok: true, requestedAt: state.requestedAt });
+    if (request.method === "DELETE") {
+      const cleared = clearSyncRequest(state);
+      await env.PHONE.put(SYNC_REQUEST_KEY, JSON.stringify(cleared));
+      return json({ ok: true, requestedAt: null });
+    }
+    return json({ ok: false, error: "method" }, 405);
+  }
+
   if (path === "/api/snapshot") {
     if (request.method !== "GET") return json({ ok: false, error: "method" }, 405);
     const manifest = await readManifest(env.PHONE);
@@ -132,7 +156,7 @@ export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: Phon
     const manifest = await readManifest(env.PHONE);
     const bridge = manifest ? await readSeries(await env.PHONE.get(candleKey(manifest.id, symbol, interval))) : null;
     const yahoo = await readSeries(await env.PHONE.get(yahooKey(symbol, interval)));
-    const choice = chooseCandleSource({ interval, now, bridge, yahoo });
+    const choice = chooseCandleSource({ interval, now, bridge, yahoo, pushedAt: manifest?.asOf ?? null });
     if (!choice.fetchYahoo) {
       return json({ ok: true, source: choice.source, asOf: choice.asOf, bars: choice.bars });
     }

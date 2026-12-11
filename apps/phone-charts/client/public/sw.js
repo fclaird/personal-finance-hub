@@ -1,4 +1,4 @@
-const CACHE = "phone-charts-static-v1";
+const CACHE = "phone-charts-static-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());

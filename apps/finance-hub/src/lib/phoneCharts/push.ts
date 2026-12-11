@@ -6,7 +6,7 @@ import { logError } from "@/lib/log";
 
 import { loadPhoneCandles } from "@/lib/phoneCharts/candles";
 import { phoneCandleSymbols, loadPhoneSnapshot } from "@/lib/phoneCharts/snapshot";
-import type { PhonePush } from "@/lib/phoneCharts/protocol";
+import { isPhoneInterval, type PhoneCandleBook, type PhoneInterval, type PhonePush, type PhoneSeries } from "@/lib/phoneCharts/protocol";
 
 export type PhonePushEnv = {
   PHONE_CHARTS_URL?: string;
@@ -28,22 +28,37 @@ export function phoneChartsTarget(env: PhonePushEnv = process.env): { url: strin
   return { url: url.replace(/\/$/, ""), token };
 }
 
+/** The push time is the series as-of. The cache fetch time is not, or a just-sent daily history looks stale. */
+export function stampCandleAsOf(candles: PhoneCandleBook, asOf: string): PhoneCandleBook {
+  const out: PhoneCandleBook = {};
+  for (const [symbol, series] of Object.entries(candles)) {
+    const next: Partial<Record<PhoneInterval, PhoneSeries>> = {};
+    for (const [interval, slot] of Object.entries(series ?? {})) {
+      if (!slot || !isPhoneInterval(interval)) continue;
+      next[interval] = { asOf, bars: slot.bars };
+    }
+    if (Object.keys(next).length > 0) out[symbol] = next;
+  }
+  return out;
+}
+
 export function buildPhonePush(
   db: Database.Database,
   opts: { flavor: FlavorId; dataMode: DataMode; asOf: string },
 ): PhonePush {
   const snapshot = loadPhoneSnapshot(db, opts);
-  const candles = loadPhoneCandles(db, phoneCandleSymbols(snapshot));
+  const candles = stampCandleAsOf(loadPhoneCandles(db, phoneCandleSymbols(snapshot)), opts.asOf);
   return { snapshot, candles };
 }
 
 export async function deliverPhonePush(
   body: PhonePush,
-  deps: { env?: PhonePushEnv; fetchImpl?: typeof fetch } = {},
+  deps: { env?: PhonePushEnv; fetchImpl?: typeof fetch; log?: (context: string, err: unknown) => void } = {},
 ): Promise<{ ok: boolean; skipped?: boolean }> {
   const target = phoneChartsTarget(deps.env ?? process.env);
   if (!target) return { ok: true, skipped: true };
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const log = deps.log ?? logError;
   try {
     const response = await fetchImpl(`${target.url}/api/push`, {
       method: "POST",
@@ -54,9 +69,13 @@ export async function deliverPhonePush(
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     });
-    if (!response.ok) return { ok: false };
+    if (!response.ok) {
+      log("phone_charts_push", new Error(`status ${response.status}`));
+      return { ok: false };
+    }
     return { ok: true };
-  } catch {
+  } catch (error) {
+    log("phone_charts_push", error instanceof Error ? new Error(error.message) : new Error("network"));
     return { ok: false };
   }
 }
