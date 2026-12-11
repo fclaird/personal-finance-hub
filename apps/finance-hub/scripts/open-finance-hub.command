@@ -6,22 +6,25 @@
 # This script does not rewrite .env.local.
 # Leave FINANCE_HUB_ALLOW_BROKER_ORDERS unset. Do not bind off loopback.
 #
-# If that origin's /api/health is already 200, only the browser opens.
+# If that origin's /api/health is already 200, open the single Financial Bridge window.
+# Prefer the Intel Node at /usr/local/bin. This file does not open a browser tab.
 
 set -eu
+
+if [[ -x /usr/local/bin/node ]]; then
+  export PATH="/usr/local/bin:${PATH}"
+fi
 
 SCRIPT_DIR="${0:A:h}"
 APP_ROOT="${SCRIPT_DIR:h}"
 ORIGIN="$(node "$APP_ROOT/scripts/print-listen-origin.mjs")"
 HEALTH_URL="${ORIGIN}/api/health"
-OPEN_URL="${ORIGIN}/"
 LOG_DIR="${HOME}/Library/Logs/finance-hub"
 LOG_FILE="${LOG_DIR}/server.log"
 MAX_BYTES=$((20 * 1024 * 1024))
 
 if curl -fsS -k --max-time 2 "$HEALTH_URL" >/dev/null 2>&1; then
-  open "$OPEN_URL"
-  exit 0
+  exec "$SCRIPT_DIR/open-bridge-window.sh"
 fi
 
 mkdir -p "$LOG_DIR"
@@ -37,8 +40,7 @@ nohup npm run start >>"$LOG_FILE" 2>&1 &
 
 for attempt in {1..40}; do
   if curl -fsS -k --max-time 2 "$HEALTH_URL" >/dev/null 2>&1; then
-    open "$OPEN_URL"
-    exit 0
+    exec "$SCRIPT_DIR/open-bridge-window.sh"
   fi
   sleep 1
 done
