@@ -19,7 +19,7 @@ That symlinks `~/bin/launch-financial-bridge.sh` at this repo script and reloads
 
 launchd's PATH is `/usr/bin:/bin`. The launcher and the plist put `/usr/local/bin` first so Turbopack's PostCSS worker can spawn `node` during `next build`. If `launchctl bootstrap` fails right after `bootout` (often `EIO`), the installer retries it.
 
-The Dock / Automator icon can keep pointing at `scripts/open-finance-hub.command`. That file execs the same launcher. If the server is already up, it only closes Bridge tabs and opens one full-screen window.
+The Dock / Automator icon can keep pointing at `scripts/open-finance-hub.command`. That file execs the same launcher. If the server is already up, it opens the one Financial Bridge window. Install that app with `./scripts/install-bridge-window.sh` (the login installer also runs it at the end).
 
 ## What it does
 
@@ -27,7 +27,7 @@ The Dock / Automator icon can keep pointing at `scripts/open-finance-hub.command
 2. Runs `next build` with `/usr/local/bin/node` when `HEAD` or `package-lock.json` differs from `.next/finance-hub-build-stamp`. A matching stamp skips the build.
 3. If the build fails and `.next-last-good` has a `BUILD_ID`, the previous build is put back and served. The error is appended to `~/Library/Logs/finance-hub/bridge.log`.
 4. Serves that build. A watchdog in the supervisor restarts the server process when `/api/health` stops answering or `heapUsed` exceeds 1536 MB (`FINANCE_HUB_DEV_WATCHDOG_HEAP_MB`). It only signals the process tree it spawned.
-5. Closes Chrome or Safari tabs whose URL is this hub, leaves every other tab, and opens one full-screen window.
+5. Opens the Financial Bridge window: one fullscreen app, with no browser tabs.
 
 ## Confirm it is the production build
 

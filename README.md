@@ -60,6 +60,8 @@ npm run build && npm start         # same scheme as SCHWAB_REDIRECT_URI, on 127.
 
 Day-to-day, the Mac login item `com.chris.financialbridge` runs a production build (`next build` + `next start`) on `https://127.0.0.1:3000`. Install and verify steps: [apps/finance-hub/docs/production-launcher.md](apps/finance-hub/docs/production-launcher.md). Leave `FINANCE_HUB_ALLOW_BROKER_ORDERS` unset.
 
+The Dock window is `/Applications/Financial Bridge.app`. Install it with `apps/finance-hub/scripts/install-bridge-window.sh`.
+
 Development is manual and is not what launchd starts:
 
 ```bash

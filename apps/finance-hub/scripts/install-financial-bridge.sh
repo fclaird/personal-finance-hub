@@ -45,3 +45,8 @@ launchctl kickstart -k "gui/${UID_NUM}/com.chris.financialbridge" || true
 print "Installed ${LAUNCHER}"
 print "Launch agent ${PLIST}"
 print "Logs: ${LOG_DIR}/bridge.log"
+
+# The window app is a separate install. A failure here does not undo the launch agent.
+if [[ -x "$SCRIPT_DIR/install-bridge-window.sh" ]]; then
+  "$SCRIPT_DIR/install-bridge-window.sh" || print -u2 "Launch agent is installed. The window app was not. Run ./scripts/install-bridge-window.sh"
+fi
