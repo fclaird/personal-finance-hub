@@ -152,7 +152,7 @@ describe("install path and relaunch", () => {
 });
 
 describe("launcher sources", () => {
-  const install = fs.readFileSync(path.join(dir, "install-financial-bridge.sh"), "utf8");
+  const install = fs.readFileSync(path.join(dir, "install-bridge-window.sh"), "utf8");
   const opener = fs.readFileSync(path.join(dir, "open-bridge-window.sh"), "utf8");
   const swift = fs.readFileSync(path.join(dir, "bridge-window/main.swift"), "utf8");
   const plist = fs.readFileSync(path.join(dir, "bridge-window/Info.plist.template"), "utf8");

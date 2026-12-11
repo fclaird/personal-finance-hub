@@ -2,7 +2,8 @@
 # Open the one Financial Bridge window.
 # If that app is already running, macOS delivers the click to it and the app
 # closes its window, then opens one fresh fullscreen window.
-# Does not signal Google Chrome, Safari, node, or launchd.
+# Does not signal the everyday browser, node, or launchd.
+# The origin argument is accepted so launch-financial-bridge.sh can pass it through.
 set -eu
 setopt pipefail
 
@@ -11,7 +12,7 @@ if [[ ! -d "$APP" ]]; then
   APP="${HOME}/Applications/Financial Bridge.app"
 fi
 if [[ ! -d "$APP" ]]; then
-  print -u2 "Financial Bridge.app is not installed. From apps/finance-hub run: ./scripts/install-financial-bridge.sh"
+  print -u2 "Financial Bridge.app is not installed. From apps/finance-hub run: ./scripts/install-bridge-window.sh"
   exit 1
 fi
 
