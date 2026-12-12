@@ -138,10 +138,9 @@ export async function maybePushPhoneCharts(
       return { ok: true, skipped: true, reason: decision.reason };
     }
     const sent = await deliverPhonePush(body, deps);
-    if (sent.ok && !sent.skipped) {
-      clock.lastAt = now;
-      clock.hash = hash;
-    }
+    // Back off on failure too: a refused upload (KV cap, 5xx) must not rebuild and resend every tick.
+    if (!sent.skipped) clock.lastAt = now;
+    if (sent.ok && !sent.skipped) clock.hash = hash;
     return { ok: sent.ok, skipped: sent.skipped, reason: decision.reason };
   } catch (error) {
     (deps.log ?? logError)("phone_charts_push", error);
