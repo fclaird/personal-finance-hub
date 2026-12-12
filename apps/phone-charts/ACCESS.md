@@ -33,4 +33,16 @@ No new variable. Leave these unset and both the push and the sync poll stay off.
 - `PHONE_CHARTS_TOKEN` — the same value as the Pages secret
 - `PHONE_CHARTS_FLAVOR` — optional: `main` (default), `rorie`, or `peyton`
 
-The hub scheduler polls about once a minute. A phone open asks for a sync only when the snapshot is at least 15 minutes old, and another request is ignored for 3 minutes. A disconnected Schwab login is logged and does not fail the hub.
+The hub scheduler polls about once a minute. That poll only reads. A phone open asks for a sync only when the snapshot is at least 15 minutes old, and another request is ignored for 3 minutes. A disconnected Schwab login is logged and does not fail the hub.
+
+The push is one KV write of a gzip bundle, not one key per symbol. It runs at most every 30 minutes during the regular session and every 3 hours otherwise, and it is skipped when the book and candles have not changed. A phone sync-request pushes immediately. Yahoo fallback values are rewritten at most every 6 hours.
+
+## Old keys
+
+Pushes before this layout left `c:`, `snap:`, and `manifest` keys behind. They are unused. Delete them in batches so the free 1,000 writes/deletes/lists per day still has room:
+
+```
+node scripts/delete-legacy-kv.mjs --namespace-id <PHONE id> --budget 400
+```
+
+Run that from `apps/phone-charts` again on later days until it prints `none left`.
