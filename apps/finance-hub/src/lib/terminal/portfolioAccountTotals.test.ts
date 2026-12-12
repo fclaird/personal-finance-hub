@@ -489,3 +489,41 @@ test("Schwab prior-day equity is the day baseline when the prior session was not
   assert.equal(baseline.current, 5_340_000);
   assert.equal(baseline.prior, 5_160_000);
 });
+
+test("a long account-value history does not make the session read scan it", () => {
+  const db = createTestDb();
+  db.prepare(
+    `INSERT INTO institution_connections (id, type, display_name, status) VALUES ('c1', 'schwab', 'S', 'active')`,
+  ).run();
+  db.prepare(
+    `INSERT INTO accounts (id, connection_id, name, account_bucket, type) VALUES ('schwab_a', 'c1', 'Taxable', 'brokerage', 'brokerage')`,
+  ).run();
+  const insert = db.prepare(
+    `INSERT INTO account_value_points (account_id, as_of, equity_value, cash_value, source) VALUES ('schwab_a', ?, 111, 0, 'schwab_balances')`,
+  );
+  db.transaction(() => {
+    for (let i = 0; i < 20_000; i++) {
+      insert.run(new Date(Date.UTC(2024, 0, 2, 14, 0, 0) + i * 60_000).toISOString());
+    }
+  })();
+  db.prepare(
+    `INSERT INTO account_value_points (account_id, as_of, equity_value, cash_value, source) VALUES ('schwab_a', '2026-05-21T21:00:00Z', 1000000, 0, 'schwab_balances')`,
+  ).run();
+  db.prepare(
+    `INSERT INTO account_value_points (account_id, as_of, equity_value, cash_value, source) VALUES ('schwab_a', '2026-05-22T13:30:00Z', 1001000, 0, 'schwab_balances')`,
+  ).run();
+  db.prepare(
+    `INSERT INTO account_value_points (account_id, as_of, equity_value, cash_value, source) VALUES ('schwab_a', '2026-05-22T15:30:00Z', 1001100, 0, 'schwab_balances')`,
+  ).run();
+
+  const started = Date.now();
+  const baseline = resolveStoredSchwabBaseline(db, "2026-05-22", "2026-05-21");
+  const intraday = schwabIntradayTotalsFromDb(db, "2026-05-22");
+  const elapsed = Date.now() - started;
+
+  assert.equal(baseline.current, 1_001_100);
+  assert.equal(baseline.prior, 1_000_000);
+  assert.equal(baseline.status, "prior_session");
+  assert.equal(intraday.length, 2);
+  assert.ok(elapsed < 200, `session reads took ${elapsed}ms`);
+});

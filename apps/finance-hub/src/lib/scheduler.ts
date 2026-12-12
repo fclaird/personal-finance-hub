@@ -151,14 +151,13 @@ async function productionTick(s: SchedulerState): Promise<void> {
     } catch (e) {
       logError("scheduler_schwab_refresh_tick_failed", e);
     }
-    // Await these so a slow glance or dividend snap cannot run beside the next tick.
+    // Await these so a slow dividend snap cannot run beside the next tick.
     await runTracked("book_forward", () => maybeSyncBookForwardSnapsOnSchedulerTick()).catch((e) =>
       logError("scheduler_book_forward_snap_failed", e),
     );
     await runTracked("real_estate", () => maybeSyncRealEstateMonthly()).catch((e) =>
       logError("scheduler_real_estate_failed", e),
     );
-    await runTracked("glance_warm", () => warmGlanceCache()).catch((e) => logError("scheduler_glance_warm_failed", e));
     void runPhoneChartsTick().catch((e) => logError("scheduler_phone_sync_failed", e));
     const now = Date.now();
     if (shouldCheckpointWal(now, s.lastCheckpointAt ?? 0)) {
@@ -173,6 +172,9 @@ async function productionTick(s: SchedulerState): Promise<void> {
       }
     }
   });
+  // Outside the overlap lock. warmGlanceCache yields before its SQLite work,
+  // so this tick can finish and the next minute can run the other jobs.
+  void runTracked("glance_warm", () => warmGlanceCache()).catch((e) => logError("scheduler_glance_warm_failed", e));
 }
 
 export function startSchedulerOnce(opts?: SchedulerStartOptions): { stop: () => void } {
