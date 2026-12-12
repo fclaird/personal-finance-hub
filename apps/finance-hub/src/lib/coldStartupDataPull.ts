@@ -11,6 +11,8 @@ declare global {
         lastSlowRunAt: number;
         lastAccountValueRunAt: number;
         lastTickAt: number;
+        inFlight: boolean;
+        overlapSkips: number;
       }
     | undefined;
 }

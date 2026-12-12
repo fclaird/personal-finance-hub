@@ -138,10 +138,11 @@ export async function maybePushPhoneCharts(
       return { ok: true, skipped: true, reason: decision.reason };
     }
     const sent = await deliverPhonePush(body, deps);
-    if (sent.ok && !sent.skipped) {
-      clock.lastAt = now;
-      clock.hash = hash;
-    }
+    // A refused upload (KV cap, 5xx) still consumed the build. Back off so the
+    // next tick does not rebuild and resend the bundle. The hash stays put
+    // until a delivery actually lands.
+    if (!sent.skipped) clock.lastAt = now;
+    if (sent.ok && !sent.skipped) clock.hash = hash;
     return { ok: sent.ok, skipped: sent.skipped, reason: decision.reason };
   } catch (error) {
     (deps.log ?? logError)("phone_charts_push", error);

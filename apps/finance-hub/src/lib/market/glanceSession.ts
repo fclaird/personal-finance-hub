@@ -8,13 +8,15 @@ import {
 
 const NY_TZ = "America/New_York";
 
+const nyCalendarDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: NY_TZ,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 export function isoDateInUsEastern(ms: number): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: NY_TZ,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date(ms));
+  return nyCalendarDate.format(new Date(ms));
 }
 
 export function subtractNyCalendarDays(from: Date, days: number): Date {

@@ -144,6 +144,10 @@ CREATE TABLE IF NOT EXISTS price_points (
   PRIMARY KEY (provider, symbol, date)
 );
 
+-- Glance fingerprint reads MAX(created_at) for one provider. The primary key is
+-- (provider, symbol, date), which does not serve that lookup.
+CREATE INDEX IF NOT EXISTS idx_price_points_provider_created_at ON price_points(provider, created_at);
+
 -- Account equity/value time series (best-available).
 -- For Schwab this is populated from point-in-time account balances on each sync.
 CREATE TABLE IF NOT EXISTS account_value_points (
@@ -156,6 +160,10 @@ CREATE TABLE IF NOT EXISTS account_value_points (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (account_id, as_of)
 );
+
+-- Newest as_of across accounts (freshness check and the glance fingerprint).
+-- The primary key (account_id, as_of) cannot answer MAX(as_of) without a scan.
+CREATE INDEX IF NOT EXISTS idx_account_value_points_as_of ON account_value_points(as_of);
 
 -- Weekly (or thinned monthly for old periods) portfolio totals + SPY/QQQ closes on the same calendar date.
 -- Buckets match Performance UI: combined | retirement | brokerage. Depth is limited by sync history (no broker NAV time machine).

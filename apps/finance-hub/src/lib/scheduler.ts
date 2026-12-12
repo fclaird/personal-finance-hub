@@ -13,6 +13,8 @@ type SchedulerState = {
   lastSlowRunAt: number;
   lastAccountValueRunAt: number;
   lastTickAt: number;
+  inFlight: boolean;
+  overlapSkips: number;
 };
 
 declare global {
@@ -32,6 +34,8 @@ function state(): SchedulerState {
       lastSlowRunAt: 0,
       lastAccountValueRunAt: 0,
       lastTickAt: 0,
+      inFlight: false,
+      overlapSkips: 0,
     };
   }
   return globalThis.__fhScheduler;
@@ -56,26 +60,33 @@ export function startSchedulerOnce() {
   scheduleColdStartupDataPullOnce();
 
   async function tick() {
-    try {
-      s.lastTickAt = Date.now();
-      const { lastSlowRunAt, lastAccountValueRunAt } = await runSchwabRefreshSchedulerTick({
-        lastSlowRunAt: s.lastSlowRunAt,
-        lastAccountValueRunAt: s.lastAccountValueRunAt,
-        slowIntervalMs: SLOW_MS,
-        accountValueIntervalMs: ACCOUNT_VALUE_RTH_MS,
-      });
-      s.lastSlowRunAt = lastSlowRunAt;
-      s.lastAccountValueRunAt = lastAccountValueRunAt;
-    } catch (e) {
-      logError("scheduler_schwab_refresh_tick_failed", e);
-    }
-    void maybeSyncBookForwardSnapsOnSchedulerTick().catch((e) =>
-      logError("scheduler_book_forward_snap_failed", e),
+    await runSchedulerTickExclusive(
+      s,
+      async () => {
+        try {
+          s.lastTickAt = Date.now();
+          const { lastSlowRunAt, lastAccountValueRunAt } = await runSchwabRefreshSchedulerTick({
+            lastSlowRunAt: s.lastSlowRunAt,
+            lastAccountValueRunAt: s.lastAccountValueRunAt,
+            slowIntervalMs: SLOW_MS,
+            accountValueIntervalMs: ACCOUNT_VALUE_RTH_MS,
+          });
+          s.lastSlowRunAt = lastSlowRunAt;
+          s.lastAccountValueRunAt = lastAccountValueRunAt;
+        } catch (e) {
+          logError("scheduler_schwab_refresh_tick_failed", e);
+        }
+        await Promise.all([
+          maybeSyncBookForwardSnapsOnSchedulerTick().catch((e) => logError("scheduler_book_forward_snap_failed", e)),
+          maybeSyncRealEstateMonthly().catch((e) => logError("scheduler_real_estate_failed", e)),
+          runPhoneChartsTick().catch((e) => logError("scheduler_phone_sync_failed", e)),
+        ]);
+      },
+      () => {
+        // Glance stays outside the overlap lock. A slow warm must not skip the next tick's other jobs.
+        void warmGlanceCache().catch((e) => logError("scheduler_glance_warm_failed", e));
+      },
     );
-    void maybeSyncRealEstateMonthly().catch((e) => logError("scheduler_real_estate_failed", e));
-    // Keep the terminal quick-glance payload warm so page opens are a local cache read.
-    void warmGlanceCache().catch((e) => logError("scheduler_glance_warm_failed", e));
-    void runPhoneChartsTick().catch((e) => logError("scheduler_phone_sync_failed", e));
   }
 
   const jitterMs = () => Math.floor(Math.random() * 5_000);
@@ -83,10 +94,36 @@ export function startSchedulerOnce() {
   s.metaIntervalId = setInterval(() => void tick(), META_MS);
 }
 
+/**
+ * One tick at a time for the jobs inside `work`.
+ * `afterLock` runs only after the flag drops, so a long glance warm cannot
+ * make the next minute skip book, real-estate, phone, or Schwab refresh.
+ */
+export function runSchedulerTickExclusive(
+  stats: { inFlight: boolean; overlapSkips: number },
+  work: () => Promise<void>,
+  afterLock?: () => void,
+): Promise<void> {
+  if (stats.inFlight) {
+    stats.overlapSkips += 1;
+    logLine("scheduler_tick_skipped_overlap");
+    return Promise.resolve();
+  }
+  stats.inFlight = true;
+  return work()
+    .catch((e) => logError("scheduler_tick_failed", e))
+    .finally(() => {
+      stats.inFlight = false;
+      afterLock?.();
+    });
+}
+
 export function schedulerDebugState() {
   const s = state();
   return {
     started: s.started,
+    inFlight: s.inFlight,
+    overlapSkips: s.overlapSkips,
     lastSlowRunAt: s.lastSlowRunAt,
     lastAccountValueRunAt: s.lastAccountValueRunAt,
     lastTickAt: s.lastTickAt,
