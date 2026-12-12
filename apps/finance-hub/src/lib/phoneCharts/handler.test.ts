@@ -5,6 +5,7 @@ import { bearerMatches } from "@/lib/phoneCharts/auth";
 import { handlePhoneApi, type PhoneKv } from "@/lib/phoneCharts/handler";
 import type { PhonePush } from "@/lib/phoneCharts/protocol";
 import { deliverPhonePush } from "@/lib/phoneCharts/push";
+import { pollPhoneSyncRequest } from "@/lib/phoneCharts/syncPoll";
 
 const TOKEN = "test-token";
 const NOW = Date.parse("2026-12-09T15:00:00.000Z");
@@ -66,7 +67,7 @@ describe("phone worker auth", () => {
       { PHONE: kv },
     );
     assert.equal(unset.status, 401);
-    assert.equal(kv.map.has("manifest"), false);
+    assert.equal(kv.map.has("bundle"), false);
     const snapshot = await handlePhoneApi(new Request("https://charts.pages.dev/api/snapshot"), envFor(kv));
     assert.deepEqual(await snapshot.json(), { ok: true, snapshot: null });
   });
@@ -137,6 +138,41 @@ describe("phone stale fallback", () => {
     assert.equal(yahooCalls, 1);
     assert.equal(cachedBody.bars[0].close, 3.5);
   });
+
+  it("does not rewrite a Yahoo KV value that is younger than six hours", async () => {
+    const kv = memoryKv();
+    let writes = 0;
+    const counting = {
+      get: kv.get,
+      put: async (key: string, value: string) => {
+        if (key.startsWith("yahoo:")) writes += 1;
+        await kv.put(key, value);
+      },
+    };
+    const headers = { authorization: `Bearer ${TOKEN}` };
+    const pushedAt = new Date(NOW).toISOString();
+    await handlePhoneApi(
+      new Request("https://charts.pages.dev/api/push", { method: "POST", headers, body: JSON.stringify(pushBody(pushedAt)) }),
+      { PHONE: counting, PHONE_CHARTS_TOKEN: TOKEN },
+    );
+    const fetchYahoo = async () => [{ time: 1_700_000_300, open: 3, high: 4, low: 2, close: 3.5, volume: 8 }];
+    const firstNow = NOW + 20 * 60_000;
+    await handlePhoneApi(new Request("https://charts.pages.dev/api/candles?symbol=TSLA&interval=5m"), { PHONE: counting, PHONE_CHARTS_TOKEN: TOKEN }, {
+      now: () => firstNow,
+      fetchYahoo,
+    });
+    assert.equal(writes, 1);
+    await handlePhoneApi(new Request("https://charts.pages.dev/api/candles?symbol=TSLA&interval=5m"), { PHONE: counting, PHONE_CHARTS_TOKEN: TOKEN }, {
+      now: () => firstNow + 2 * 60 * 60 * 1000,
+      fetchYahoo,
+    });
+    assert.equal(writes, 1);
+    await handlePhoneApi(new Request("https://charts.pages.dev/api/candles?symbol=TSLA&interval=5m"), { PHONE: counting, PHONE_CHARTS_TOKEN: TOKEN }, {
+      now: () => firstNow + 7 * 60 * 60 * 1000,
+      fetchYahoo,
+    });
+    assert.equal(writes, 2);
+  });
 });
 
 describe("phone push delivery", () => {
@@ -153,12 +189,156 @@ describe("phone push delivery", () => {
     assert.equal(skipped.skipped, true);
     assert.equal(called, false);
 
+    const notes: string[] = [];
     const failed = await deliverPhonePush(body, {
-      env: { PHONE_CHARTS_URL: "https://charts.pages.dev", PHONE_CHARTS_TOKEN: TOKEN },
+      env: { PHONE_CHARTS_URL: "https://charts.pages.dev", PHONE_CHARTS_TOKEN: "super-secret-token" },
+      fetchImpl: async () => new Response(null, { status: 503 }),
+      log: (_context, err) => notes.push(err instanceof Error ? err.message : String(err)),
+    });
+    assert.equal(failed.ok, false);
+    assert.match(notes[0] ?? "", /status 503/);
+    assert.equal((notes[0] ?? "").includes("super-secret-token"), false);
+
+    notes.length = 0;
+    const thrown = await deliverPhonePush(body, {
+      env: { PHONE_CHARTS_URL: "https://charts.pages.dev", PHONE_CHARTS_TOKEN: "super-secret-token" },
       fetchImpl: async () => {
         throw new Error("down");
       },
+      log: (_context, err) => notes.push(err instanceof Error ? err.message : String(err)),
     });
-    assert.equal(failed.ok, false);
+    assert.equal(thrown.ok, false);
+    assert.equal(notes[0], "down");
+    assert.equal(notes[0]?.includes("super-secret-token"), false);
+
+    const limited: string[] = [];
+    const lines: string[] = [];
+    const tooMany = await deliverPhonePush(body, {
+      env: { PHONE_CHARTS_URL: "https://charts.pages.dev", PHONE_CHARTS_TOKEN: "super-secret-token" },
+      fetchImpl: async () => new Response(null, { status: 429 }),
+      log: (_context, err) => limited.push(err instanceof Error ? err.message : String(err)),
+      logLine: (message) => lines.push(message),
+    });
+    assert.equal(tooMany.ok, false);
+    assert.equal(limited[0], "status 429");
+    assert.match(lines[0] ?? "", /bytes=\d+ outcome=http_429/);
+    assert.equal(`${limited.join(" ")} ${lines.join(" ")}`.includes("super-secret-token"), false);
+  });
+});
+
+describe("phone sync request", () => {
+  it("queues a request without a bearer, and the Mac poll needs the token", async () => {
+    const kv = memoryKv();
+    const now = Date.parse("2026-12-11T16:47:00.000Z");
+    const queued = await handlePhoneApi(new Request("https://charts.pages.dev/api/sync-request", { method: "POST" }), envFor(kv), {
+      now: () => now,
+    });
+    assert.equal(queued.status, 200);
+    assert.equal((await queued.json()).accepted, true);
+
+    const missing = await handlePhoneApi(new Request("https://charts.pages.dev/api/push/sync-request"), envFor(kv));
+    assert.equal(missing.status, 401);
+    const bad = await handlePhoneApi(
+      new Request("https://charts.pages.dev/api/push/sync-request", { headers: { authorization: "Bearer nope" } }),
+      envFor(kv),
+    );
+    assert.equal(bad.status, 401);
+
+    const seen = await handlePhoneApi(
+      new Request("https://charts.pages.dev/api/push/sync-request", { headers: { authorization: `Bearer ${TOKEN}` } }),
+      envFor(kv),
+    );
+    assert.equal((await seen.json()).requestedAt, new Date(now).toISOString());
+
+    const again = await handlePhoneApi(new Request("https://charts.pages.dev/api/sync-request", { method: "POST" }), envFor(kv), {
+      now: () => now + 30_000,
+    });
+    assert.equal((await again.json()).accepted, true);
+    assert.equal(kv.map.get("sync-request")?.includes(new Date(now).toISOString()), true);
+  });
+
+  it("runs one Schwab sync for a pending flag, clears it, and survives a disconnected broker", async () => {
+    const kv = memoryKv();
+    const env = envFor(kv);
+    await handlePhoneApi(new Request("https://charts.pages.dev/api/sync-request", { method: "POST" }), env, {
+      now: () => Date.parse("2026-12-11T16:41:00.000Z"),
+    });
+    let syncs = 0;
+    const notes: string[] = [];
+    async function fetchImpl(input: RequestInfo | URL, init?: RequestInit) {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const headers = new Headers(init?.headers);
+      return handlePhoneApi(new Request(url, { method: init?.method ?? "GET", headers }), env);
+    }
+    const first = await pollPhoneSyncRequest({
+      env: { PHONE_CHARTS_URL: "https://charts.pages.dev", PHONE_CHARTS_TOKEN: TOKEN },
+      fetchImpl,
+      sync: async () => {
+        syncs += 1;
+        return { ok: false, error: "schwab disconnected" };
+      },
+      log: (_context, err) => notes.push(err instanceof Error ? err.message : String(err)),
+    });
+    assert.equal(first.ran, true);
+    assert.equal(syncs, 1);
+    assert.match(notes.join(" "), /schwab disconnected/);
+    assert.equal(notes.join(" ").includes(TOKEN), false);
+    const after = await handlePhoneApi(
+      new Request("https://charts.pages.dev/api/push/sync-request", { headers: { authorization: `Bearer ${TOKEN}` } }),
+      env,
+    );
+    assert.equal((await after.json()).requestedAt, null);
+
+    const cooled = await handlePhoneApi(new Request("https://charts.pages.dev/api/sync-request", { method: "POST" }), env, {
+      now: () => Date.parse("2026-12-11T16:42:00.000Z"),
+    });
+    assert.equal((await cooled.json()).accepted, false);
+    const second = await pollPhoneSyncRequest({
+      env: { PHONE_CHARTS_URL: "https://charts.pages.dev", PHONE_CHARTS_TOKEN: TOKEN },
+      fetchImpl,
+      sync: async () => {
+        syncs += 1;
+        return { ok: true };
+      },
+    });
+    assert.equal(second.ran, false);
+    assert.equal(syncs, 1);
+  });
+
+  it("serves daily bars from a push six minutes ago when the cache timestamp is old", async () => {
+    const kv = memoryKv();
+    const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+    const pushedAt = "2026-12-11T16:41:00.000Z";
+    const body = pushBody(pushedAt);
+    body.candles = {
+      PLTR: {
+        "1d": {
+          asOf: "2026-12-01T16:41:00.000Z",
+          bars: [{ time: "2026-12-10", open: 170, high: 190, low: 160, close: 179, volume: 1000 }],
+        },
+      },
+    };
+    const stored = await handlePhoneApi(
+      new Request("https://charts.pages.dev/api/push", { method: "POST", headers, body: JSON.stringify(body) }),
+      envFor(kv),
+    );
+    assert.equal(stored.status, 200);
+    let yahooCalls = 0;
+    const response = await handlePhoneApi(
+      new Request("https://charts.pages.dev/api/candles?symbol=PLTR&interval=1d"),
+      envFor(kv),
+      {
+        now: () => Date.parse("2026-12-11T16:47:00.000Z"),
+        fetchYahoo: async () => {
+          yahooCalls += 1;
+          return [{ time: "2026-12-11", open: 1, high: 1, low: 1, close: 1, volume: 1 }];
+        },
+      },
+    );
+    const payload = await response.json();
+    assert.equal(payload.source, "bridge");
+    assert.equal(payload.asOf, pushedAt);
+    assert.equal(payload.bars[0].close, 179);
+    assert.equal(yahooCalls, 0);
   });
 });

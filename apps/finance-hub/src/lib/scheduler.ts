@@ -5,6 +5,7 @@ import { runSchwabRefreshSchedulerTick } from "@/lib/schwab/refreshOrchestrator"
 import { maybeSyncBookForwardSnapsOnSchedulerTick } from "@/lib/dividends/bookForwardSnapScheduler";
 import { maybeSyncRealEstateMonthly } from "@/lib/realEstate/monthly";
 import { warmGlanceCache } from "@/lib/terminal/glanceCache";
+import { runPhoneChartsTick } from "@/lib/phoneCharts/tick";
 
 type SchedulerState = {
   started: boolean;
@@ -74,6 +75,7 @@ export function startSchedulerOnce() {
     void maybeSyncRealEstateMonthly().catch((e) => logError("scheduler_real_estate_failed", e));
     // Keep the terminal quick-glance payload warm so page opens are a local cache read.
     void warmGlanceCache().catch((e) => logError("scheduler_glance_warm_failed", e));
+    void runPhoneChartsTick().catch((e) => logError("scheduler_phone_sync_failed", e));
   }
 
   const jitterMs = () => Math.floor(Math.random() * 5_000);
