@@ -2,7 +2,10 @@ import type Database from "better-sqlite3";
 
 import type { DataMode } from "@/lib/dataMode";
 import { parseFlavor, type FlavorId } from "@/lib/flavor";
-import { logError } from "@/lib/log";
+import { logError, logLine } from "@/lib/log";
+import { isUsEquityRegularSessionOpen } from "@/lib/market/usEquitySession";
+
+import { decidePhonePush, phoneContentHash, type PushClock } from "@/lib/phoneCharts/cadence";
 
 import { loadPhoneCandles } from "@/lib/phoneCharts/candles";
 import { phoneCandleSymbols, loadPhoneSnapshot } from "@/lib/phoneCharts/snapshot";
@@ -51,14 +54,28 @@ export function buildPhonePush(
   return { snapshot, candles };
 }
 
+const pushClock: PushClock = { lastAt: 0, hash: null };
+
+export function resetPushClock(): void {
+  pushClock.lastAt = 0;
+  pushClock.hash = null;
+}
+
 export async function deliverPhonePush(
   body: PhonePush,
-  deps: { env?: PhonePushEnv; fetchImpl?: typeof fetch; log?: (context: string, err: unknown) => void } = {},
-): Promise<{ ok: boolean; skipped?: boolean }> {
+  deps: {
+    env?: PhonePushEnv;
+    fetchImpl?: typeof fetch;
+    log?: (context: string, err: unknown) => void;
+    logLine?: (message: string) => void;
+  } = {},
+): Promise<{ ok: boolean; skipped?: boolean; bytes?: number }> {
   const target = phoneChartsTarget(deps.env ?? process.env);
   if (!target) return { ok: true, skipped: true };
   const fetchImpl = deps.fetchImpl ?? fetch;
   const log = deps.log ?? logError;
+  const line = deps.logLine ?? logLine;
+  const bytes = new TextEncoder().encode(JSON.stringify(body)).length;
   try {
     const response = await fetchImpl(`${target.url}/api/push`, {
       method: "POST",
@@ -70,13 +87,65 @@ export async function deliverPhonePush(
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) {
-      log("phone_charts_push", new Error(`status ${response.status}`));
-      return { ok: false };
+      line(`phone_charts_push bytes=${bytes} outcome=http_${response.status}`);
+      if (response.status === 429) log("phone_charts_kv_429", new Error("status 429"));
+      else log("phone_charts_push", new Error(`status ${response.status}`));
+      return { ok: false, bytes };
     }
-    return { ok: true };
+    line(`phone_charts_push bytes=${bytes} outcome=ok`);
+    return { ok: true, bytes };
   } catch (error) {
-    log("phone_charts_push", error instanceof Error ? new Error(error.message) : new Error("network"));
-    return { ok: false };
+    const message = error instanceof Error ? error.message : "network";
+    line(`phone_charts_push bytes=${bytes} outcome=network`);
+    log("phone_charts_push", new Error(message));
+    return { ok: false, bytes };
+  }
+}
+
+/**
+ * Push on the scheduler clock, not on every holdings sync.
+ * A phone sync-request forces one push. Otherwise the session window and the content hash apply.
+ */
+export async function maybePushPhoneCharts(
+  opts: { flavor: FlavorId; dataMode: DataMode; asOf: string; force?: boolean },
+  deps: {
+    db: Database.Database;
+    env?: PhonePushEnv;
+    fetchImpl?: typeof fetch;
+    log?: (context: string, err: unknown) => void;
+    logLine?: (message: string) => void;
+    now?: number;
+    rth?: boolean;
+    clock?: PushClock;
+  },
+): Promise<{ ok: boolean; skipped?: boolean; reason?: string }> {
+  const line = deps.logLine ?? logLine;
+  try {
+    if (!phoneChartsTarget(deps.env ?? process.env)) return { ok: true, skipped: true, reason: "disabled" };
+    const now = deps.now ?? Date.now();
+    const rth = deps.rth ?? isUsEquityRegularSessionOpen(new Date(now));
+    const clock = deps.clock ?? pushClock;
+    const force = opts.force === true;
+    if (!force) {
+      const early = decidePhonePush({ now, rth, hash: clock.hash ?? "", clock, force: false });
+      if (early.reason === "throttled") return { ok: true, skipped: true, reason: "throttled" };
+    }
+    const body = buildPhonePush(deps.db, opts);
+    const hash = phoneContentHash(body);
+    const decision = decidePhonePush({ now, rth, hash, clock, force });
+    if (!decision.push) {
+      line("phone_charts_push bytes=0 outcome=unchanged");
+      return { ok: true, skipped: true, reason: decision.reason };
+    }
+    const sent = await deliverPhonePush(body, deps);
+    if (sent.ok && !sent.skipped) {
+      clock.lastAt = now;
+      clock.hash = hash;
+    }
+    return { ok: sent.ok, skipped: sent.skipped, reason: decision.reason };
+  } catch (error) {
+    (deps.log ?? logError)("phone_charts_push", error);
+    return { ok: false, reason: "error" };
   }
 }
 

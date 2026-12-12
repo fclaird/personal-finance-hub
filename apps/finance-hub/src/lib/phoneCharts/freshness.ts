@@ -1,6 +1,6 @@
 import type { ChartCandle } from "@/lib/charts/types";
 
-import { PHONE_STALE_MS, YAHOO_CACHE_MS, type PhoneInterval, type PhoneSeries } from "@/lib/phoneCharts/protocol";
+import { PHONE_STALE_MS, YAHOO_CACHE_MS, YAHOO_KV_WRITE_MS, type PhoneInterval, type PhoneSeries } from "@/lib/phoneCharts/protocol";
 
 export function seriesAgeMs(asOf: string, now: number): number | null {
   const parsed = Date.parse(asOf);
@@ -43,6 +43,14 @@ export function yahooCacheFresh(series: PhoneSeries | null, now: number): boolea
   const age = seriesAgeMs(series.asOf, now);
   if (age == null) return false;
   return age < YAHOO_CACHE_MS;
+}
+
+/** Missing, or last written at least six hours ago. A fresher value is served without another put. */
+export function yahooKvNeedsWrite(series: PhoneSeries | null, now: number): boolean {
+  if (!series || series.bars.length === 0) return true;
+  const age = seriesAgeMs(series.asOf, now);
+  if (age == null) return true;
+  return age >= YAHOO_KV_WRITE_MS;
 }
 
 export type CandleChoice =

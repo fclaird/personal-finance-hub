@@ -1,7 +1,8 @@
 import type { ChartCandle } from "@/lib/charts/types";
 
 import { bearerMatches } from "@/lib/phoneCharts/auth";
-import { chooseCandleSource } from "@/lib/phoneCharts/freshness";
+import { decodeBundle, encodeBundle, PHONE_BUNDLE_KEY } from "@/lib/phoneCharts/bundle";
+import { chooseCandleSource, yahooKvNeedsWrite } from "@/lib/phoneCharts/freshness";
 import { parsePhonePush } from "@/lib/phoneCharts/parsePush";
 import { isPhoneInterval, phoneSymbol, type PhoneInterval, type PhonePush, type PhoneSeries } from "@/lib/phoneCharts/protocol";
 import { acceptSyncRequest, clearSyncRequest, readSyncState, SYNC_REQUEST_KEY } from "@/lib/phoneCharts/syncRequest";
@@ -22,8 +23,6 @@ export type PhoneDeps = {
   fetchYahoo?: (symbol: string, interval: PhoneInterval) => Promise<ChartCandle[] | null>;
 };
 
-const MANIFEST = "manifest";
-
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -31,24 +30,35 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function candleKey(id: string, symbol: string, interval: PhoneInterval): string {
-  return `c:${id}:${symbol}:${interval}`;
-}
-
 function yahooKey(symbol: string, interval: PhoneInterval): string {
   return `yahoo:${symbol}:${interval}`;
 }
 
-async function readManifest(kv: PhoneKv): Promise<{ id: string; asOf: string } | null> {
-  const raw = await kv.get(MANIFEST);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as { id?: unknown; asOf?: unknown };
-    if (typeof parsed.id !== "string" || typeof parsed.asOf !== "string") return null;
-    return { id: parsed.id, asOf: parsed.asOf };
-  } catch {
+function isKv429(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const row = error as { status?: number; message?: string };
+  if (row.status === 429) return true;
+  return typeof row.message === "string" && row.message.includes("429");
+}
+
+type BundleCache = { raw: string; bundle: PhonePush };
+let bundleCache: BundleCache | null = null;
+
+/** Test hook. Production isolates keep the cache for the life of the isolate. */
+export function resetBundleCache(): void {
+  bundleCache = null;
+}
+
+async function loadBundle(kv: PhoneKv): Promise<PhonePush | null> {
+  const raw = await kv.get(PHONE_BUNDLE_KEY);
+  if (!raw) {
+    bundleCache = null;
     return null;
   }
+  if (bundleCache && bundleCache.raw === raw) return bundleCache.bundle;
+  const bundle = await decodeBundle(raw);
+  bundleCache = { raw, bundle };
+  return bundle;
 }
 
 async function readSeries(raw: string | null): Promise<PhoneSeries | null> {
@@ -63,19 +73,20 @@ async function readSeries(raw: string | null): Promise<PhoneSeries | null> {
 }
 
 /**
- * Writes candle keys first and the manifest last.
- * A failed push never replaces the manifest, so the previous snapshot stays.
+ * One KV put. A failed write leaves the previous bundle in place.
  */
 export async function storePhonePush(kv: PhoneKv, push: PhonePush): Promise<void> {
-  const id = crypto.randomUUID();
-  for (const [symbol, series] of Object.entries(push.candles)) {
-    for (const [interval, slot] of Object.entries(series ?? {})) {
-      if (!slot || !isPhoneInterval(interval)) continue;
-      await kv.put(candleKey(id, symbol, interval), JSON.stringify(slot));
+  const encoded = await encodeBundle(push);
+  try {
+    await kv.put(PHONE_BUNDLE_KEY, encoded);
+  } catch (error) {
+    if (isKv429(error)) {
+      console.error("phone_charts_kv_429");
+      throw Object.assign(new Error("kv 429"), { status: 429 });
     }
+    throw error;
   }
-  await kv.put(`snap:${id}`, JSON.stringify(push.snapshot));
-  await kv.put(MANIFEST, JSON.stringify({ id, asOf: push.snapshot.asOf }));
+  bundleCache = { raw: encoded, bundle: push };
 }
 
 export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: PhoneDeps = {}): Promise<Response> {
@@ -104,8 +115,10 @@ export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: Phon
     if (!push) return json({ ok: false, error: "bad_push" }, 400);
     try {
       await storePhonePush(env.PHONE, push);
-    } catch {
-      return json({ ok: false, error: "store_failed" }, 500);
+    } catch (error) {
+      const status = isKv429(error) ? 429 : (error as { status?: number }).status === 413 ? 413 : 500;
+      if (status === 429) console.error("phone_charts_kv_429");
+      return json({ ok: false, error: status === 429 ? "kv_429" : status === 413 ? "too_large" : "store_failed" }, status);
     }
     return json({ ok: true });
   }
@@ -135,15 +148,8 @@ export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: Phon
 
   if (path === "/api/snapshot") {
     if (request.method !== "GET") return json({ ok: false, error: "method" }, 405);
-    const manifest = await readManifest(env.PHONE);
-    if (!manifest) return json({ ok: true, snapshot: null });
-    const raw = await env.PHONE.get(`snap:${manifest.id}`);
-    if (!raw) return json({ ok: true, snapshot: null });
-    try {
-      return json({ ok: true, snapshot: JSON.parse(raw) as unknown });
-    } catch {
-      return json({ ok: true, snapshot: null });
-    }
+    const bundle = await loadBundle(env.PHONE);
+    return json({ ok: true, snapshot: bundle?.snapshot ?? null });
   }
 
   if (path === "/api/candles") {
@@ -153,10 +159,10 @@ export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: Phon
     if (!symbol || !isPhoneInterval(intervalRaw)) return json({ ok: false, error: "bad_query" }, 400);
     const interval = intervalRaw;
     const now = deps.now?.() ?? Date.now();
-    const manifest = await readManifest(env.PHONE);
-    const bridge = manifest ? await readSeries(await env.PHONE.get(candleKey(manifest.id, symbol, interval))) : null;
+    const bundle = await loadBundle(env.PHONE);
+    const bridge = bundle?.candles[symbol]?.[interval] ?? null;
     const yahoo = await readSeries(await env.PHONE.get(yahooKey(symbol, interval)));
-    const choice = chooseCandleSource({ interval, now, bridge, yahoo, pushedAt: manifest?.asOf ?? null });
+    const choice = chooseCandleSource({ interval, now, bridge, yahoo, pushedAt: bundle?.snapshot.asOf ?? null });
     if (!choice.fetchYahoo) {
       return json({ ok: true, source: choice.source, asOf: choice.asOf, bars: choice.bars });
     }
@@ -165,7 +171,9 @@ export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: Phon
       const bars = await fetchYahoo(symbol, interval);
       if (bars && bars.length > 0) {
         const asOf = new Date(now).toISOString();
-        await env.PHONE.put(yahooKey(symbol, interval), JSON.stringify({ asOf, bars }));
+        if (yahooKvNeedsWrite(yahoo, now)) {
+          await env.PHONE.put(yahooKey(symbol, interval), JSON.stringify({ asOf, bars }));
+        }
         return json({ ok: true, source: "yahoo", asOf, bars });
       }
     } catch {

@@ -74,6 +74,9 @@ export const PHONE_STALE_MS: Record<PhoneInterval, number> = {
 /** Yahoo responses are reused for a minute and a half, inside the 1–2 minute window. */
 export const YAHOO_CACHE_MS = 90 * 1000;
 
+/** Do not rewrite a Yahoo KV value until it is this old. */
+export const YAHOO_KV_WRITE_MS = 6 * 60 * 60 * 1000;
+
 const SYMBOL_RE = /^[A-Z][A-Z0-9.\-]{0,14}$/;
 
 export function phoneSymbol(raw: string): string | null {

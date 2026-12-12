@@ -67,7 +67,7 @@ describe("phone worker auth", () => {
       { PHONE: kv },
     );
     assert.equal(unset.status, 401);
-    assert.equal(kv.map.has("manifest"), false);
+    assert.equal(kv.map.has("bundle"), false);
     const snapshot = await handlePhoneApi(new Request("https://charts.pages.dev/api/snapshot"), envFor(kv));
     assert.deepEqual(await snapshot.json(), { ok: true, snapshot: null });
   });
@@ -138,6 +138,41 @@ describe("phone stale fallback", () => {
     assert.equal(yahooCalls, 1);
     assert.equal(cachedBody.bars[0].close, 3.5);
   });
+
+  it("does not rewrite a Yahoo KV value that is younger than six hours", async () => {
+    const kv = memoryKv();
+    let writes = 0;
+    const counting = {
+      get: kv.get,
+      put: async (key: string, value: string) => {
+        if (key.startsWith("yahoo:")) writes += 1;
+        await kv.put(key, value);
+      },
+    };
+    const headers = { authorization: `Bearer ${TOKEN}` };
+    const pushedAt = new Date(NOW).toISOString();
+    await handlePhoneApi(
+      new Request("https://charts.pages.dev/api/push", { method: "POST", headers, body: JSON.stringify(pushBody(pushedAt)) }),
+      { PHONE: counting, PHONE_CHARTS_TOKEN: TOKEN },
+    );
+    const fetchYahoo = async () => [{ time: 1_700_000_300, open: 3, high: 4, low: 2, close: 3.5, volume: 8 }];
+    const firstNow = NOW + 20 * 60_000;
+    await handlePhoneApi(new Request("https://charts.pages.dev/api/candles?symbol=TSLA&interval=5m"), { PHONE: counting, PHONE_CHARTS_TOKEN: TOKEN }, {
+      now: () => firstNow,
+      fetchYahoo,
+    });
+    assert.equal(writes, 1);
+    await handlePhoneApi(new Request("https://charts.pages.dev/api/candles?symbol=TSLA&interval=5m"), { PHONE: counting, PHONE_CHARTS_TOKEN: TOKEN }, {
+      now: () => firstNow + 2 * 60 * 60 * 1000,
+      fetchYahoo,
+    });
+    assert.equal(writes, 1);
+    await handlePhoneApi(new Request("https://charts.pages.dev/api/candles?symbol=TSLA&interval=5m"), { PHONE: counting, PHONE_CHARTS_TOKEN: TOKEN }, {
+      now: () => firstNow + 7 * 60 * 60 * 1000,
+      fetchYahoo,
+    });
+    assert.equal(writes, 2);
+  });
 });
 
 describe("phone push delivery", () => {
@@ -175,6 +210,19 @@ describe("phone push delivery", () => {
     assert.equal(thrown.ok, false);
     assert.equal(notes[0], "down");
     assert.equal(notes[0]?.includes("super-secret-token"), false);
+
+    const limited: string[] = [];
+    const lines: string[] = [];
+    const tooMany = await deliverPhonePush(body, {
+      env: { PHONE_CHARTS_URL: "https://charts.pages.dev", PHONE_CHARTS_TOKEN: "super-secret-token" },
+      fetchImpl: async () => new Response(null, { status: 429 }),
+      log: (_context, err) => limited.push(err instanceof Error ? err.message : String(err)),
+      logLine: (message) => lines.push(message),
+    });
+    assert.equal(tooMany.ok, false);
+    assert.equal(limited[0], "status 429");
+    assert.match(lines[0] ?? "", /bytes=\d+ outcome=http_429/);
+    assert.equal(`${limited.join(" ")} ${lines.join(" ")}`.includes("super-secret-token"), false);
   });
 });
 
