@@ -99,11 +99,30 @@ function nextCalendarYmd(ymd: string): string {
   return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
 }
 
+/**
+ * UTC ms of New York midnight for `ymd`.
+ * `nyWallTimeMs(ymd, 0)` is not used: Node 20 reports midnight as hour 24, so that
+ * search never matches and the session window misses the day's points.
+ */
+function nyDateStartMs(ymd: string): number {
+  const noon = nyWallTimeMs(ymd, 12 * 60);
+  let lo = noon - 18 * 60 * 60 * 1000;
+  let hi = noon;
+  if (isoDateInUsEastern(lo) === ymd) lo -= 12 * 60 * 60 * 1000;
+  while (hi - lo > 1000) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (isoDateInUsEastern(mid) === ymd) hi = mid;
+    else lo = mid;
+  }
+  return hi;
+}
+
 /** UTC ISO bounds of one New York calendar date. `endIso` is the next midnight. */
 function nySessionBoundsIso(sessionYmd: string): { startIso: string; endIso: string } {
+  const padMs = 2 * 60 * 1000;
   return {
-    startIso: new Date(nyWallTimeMs(sessionYmd, 0)).toISOString(),
-    endIso: new Date(nyWallTimeMs(nextCalendarYmd(sessionYmd), 0)).toISOString(),
+    startIso: new Date(nyDateStartMs(sessionYmd) - padMs).toISOString(),
+    endIso: new Date(nyDateStartMs(nextCalendarYmd(sessionYmd)) + padMs).toISOString(),
   };
 }
 
@@ -169,8 +188,8 @@ function latestPointBeforeSession(
   `,
   );
   let cursor = startIso;
-  // A timestamp without milliseconds can sort just past the ISO bound. Step back once.
-  for (let i = 0; i < 4; i++) {
+  // The cutoff sits just after midnight, so the newest rows can still be this session.
+  for (let i = 0; i < 8; i++) {
     const row = stmt.get(accountId, cursor) as SchwabValuePoint | undefined;
     if (!row) return null;
     const ts = Date.parse(row.as_of);
@@ -207,10 +226,11 @@ export function schwabLiquidationBeforeYmd(
   sessionYmd: string,
   flavor: FlavorId = "main",
 ): { byAccount: Map<string, { value: number; asOfYmd: string }> } {
-  const { startIso } = nySessionBoundsIso(sessionYmd);
+  // A little past midnight so a timestamp without milliseconds still sorts before the cutoff.
+  const cutoffIso = new Date(nyDateStartMs(sessionYmd) + 2 * 60 * 1000).toISOString();
   const byAccount = new Map<string, { value: number; asOfYmd: string }>();
   for (const accountId of listSchwabAccountIds(db, flavor)) {
-    const row = latestPointBeforeSession(db, accountId, sessionYmd, startIso);
+    const row = latestPointBeforeSession(db, accountId, sessionYmd, cutoffIso);
     if (!row) continue;
     const ts = Date.parse(row.as_of);
     byAccount.set(accountId, { value: row.equity_value, asOfYmd: isoDateInUsEastern(ts) });
