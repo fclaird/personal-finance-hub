@@ -32,12 +32,11 @@ if (!namespaceId || !Number.isFinite(budget) || budget < 1) {
 }
 
 function wrangler(wranglerArgs) {
-  const out = execFileSync("npx", ["wrangler", ...wranglerArgs], {
+  return execFileSync("npx", ["wrangler", ...wranglerArgs, "--remote"], {
     encoding: "utf8",
     cwd: path.resolve(path.dirname(new URL(import.meta.url).pathname), ".."),
     stdio: ["ignore", "pipe", "pipe"],
   });
-  return out;
 }
 
 function listedNames(text) {
@@ -66,6 +65,6 @@ if (keys.length === 0) {
 
 const file = path.join(os.tmpdir(), `phone-charts-legacy-keys-${Date.now()}.json`);
 fs.writeFileSync(file, JSON.stringify(keys));
-wrangler(["kv", "bulk", "delete", `--namespace-id=${namespaceId}`, file]);
+wrangler(["kv", "bulk", "delete", file, `--namespace-id=${namespaceId}`, "--force"]);
 fs.rmSync(file, { force: true });
 console.log(`deleted ${keys.length} legacy keys (budget ${budget}). Run again tomorrow if more remain.`);
