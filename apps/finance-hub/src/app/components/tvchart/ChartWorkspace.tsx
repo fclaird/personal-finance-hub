@@ -97,11 +97,13 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const documentRef = useRef(document);
   const navRef = useRef({ symbols: [] as readonly string[], symbol: "" });
   const routerRef = useRef(router);
-  routerRef.current = router;
   const [settingsReady, setSettingsReady] = useState(false);
   useEffect(() => {
     documentRef.current = document;
   }, [document]);
+  useEffect(() => {
+    routerRef.current = router;
+  }, [router]);
 
   useEffect(() => {
     let tab: ChartListTab = "book";
@@ -335,7 +337,9 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     ...(changes.get(item) ?? { dollars: null, percent: null }),
   }));
   const visibleSymbols = symbolsForChartList(listTab ?? "book", orderedBook, watchlist);
-  navRef.current = { symbols: listTab ? visibleSymbols : [], symbol };
+  useEffect(() => {
+    navRef.current = { symbols: listTab ? visibleSymbols : [], symbol };
+  }, [listTab, visibleSymbols, symbol]);
 
   useEffect(() => {
     setVisibleRange(null);
