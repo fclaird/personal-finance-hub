@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 
 import { formatPx } from "@/lib/charts/format";
-import { MAX_MA_LINES, resetIndicator, type IndicatorSettings, type LineWidthSetting, type MaSetting, type MaType } from "@/lib/charts/indicatorSettings";
+import { maLineLabel, MAX_MA_LINES, resetIndicator, type IndicatorSettings, type LineWidthSetting, type MaBasis, type MaSetting, type MaType } from "@/lib/charts/indicatorSettings";
 import type { LegendValues } from "@/lib/charts/model";
 
 export type ChartGearId = "ma" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile" | null;
@@ -32,7 +32,7 @@ export function ChartLegend({
       <Row
         label="MA ribbon"
         color={settings.ma.find((line) => line.visible)?.color ?? "#FFFFFF"}
-        value={settings.ma.map((line) => `${line.type === "ema" ? "E" : ""}${line.period}`).join(" ") || "None"}
+        value={settings.ma.filter((line) => line.visible).map((line) => maLineLabel(line)).join(" ") || "None"}
         visible={settings.maVisible}
         gearOpen={openGear === "ma"}
         onEye={() => onChange({ ...settings, maVisible: !settings.maVisible })}
@@ -43,7 +43,7 @@ export function ChartLegend({
             <MaLineEditor
               key={index}
               line={line}
-              value={formatPx(values.mas[index] ?? null)}
+              value={line.basis !== "bar" && values.mas[index] == null ? "unavailable" : formatPx(values.mas[index] ?? null)}
               onChange={(patch) => updateMa(settings, onChange, index, patch)}
               onRemove={() => onChange({ ...settings, ma: settings.ma.filter((_, i) => i !== index) })}
             />
@@ -276,7 +276,7 @@ function addMaLine(settings: IndicatorSettings, onChange: (next: IndicatorSettin
   const color = RIBBON_COLORS[settings.ma.length] ?? "#FFFFFF";
   onChange({
     ...settings,
-    ma: [...settings.ma, { period, type: "sma", color, width: 2, visible: true }],
+    ma: [...settings.ma, { period, type: "sma", basis: "bar", color, width: 2, visible: true }],
   });
 }
 
@@ -291,7 +291,7 @@ function MaLineEditor({
   onChange: (patch: Partial<MaSetting>) => void;
   onRemove: () => void;
 }) {
-  const name = `${line.type === "ema" ? "EMA" : "SMA"} ${line.period}`;
+  const name = maLineLabel(line);
   return (
     <div className="flex items-center gap-1">
       <button
@@ -307,11 +307,22 @@ function MaLineEditor({
         aria-label={`${name} type`}
         value={line.type}
         onChange={(event) => onChange({ type: event.target.value as MaType })}
-        className="h-8 w-16 shrink-0 rounded border border-zinc-400 bg-zinc-900 px-1 text-xs text-zinc-100"
+        className="h-8 w-14 shrink-0 rounded border border-zinc-400 bg-zinc-900 px-1 text-xs text-zinc-100"
         style={{ colorScheme: "dark" }}
       >
         <option value="sma">SMA</option>
         <option value="ema">EMA</option>
+      </select>
+      <select
+        aria-label={`${name} basis`}
+        value={line.basis}
+        onChange={(event) => onChange({ basis: event.target.value as MaBasis })}
+        className="h-8 w-16 shrink-0 rounded border border-zinc-400 bg-zinc-900 px-1 text-xs text-zinc-100"
+        style={{ colorScheme: "dark" }}
+      >
+        <option value="day">Days</option>
+        <option value="week">Weeks</option>
+        <option value="bar">Bars</option>
       </select>
       <input
         type="number"

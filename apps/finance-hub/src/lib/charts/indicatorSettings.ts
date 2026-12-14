@@ -7,9 +7,9 @@ import {
   ICHIMOKU_LAGGING,
   ICHIMOKU_SPAN_A,
   ICHIMOKU_SPAN_B,
-  SMA_100,
   SMA_20,
   SMA_200,
+  SMA_200W,
   SMA_50,
   VWAP_COLOR,
   CANDLE_DOWN,
@@ -20,13 +20,34 @@ export type LineWidthSetting = 1 | 2 | 3 | 4;
 
 export type MaType = "sma" | "ema";
 
+/** Bar = the chart's own candles. Day and week use daily history, not intraday bars. */
+export type MaBasis = "bar" | "day" | "week";
+
 export type MaSetting = {
   period: number;
   type: MaType;
+  basis: MaBasis;
   color: string;
   width: LineWidthSetting;
   visible: boolean;
 };
+
+export function defaultMaLines(): MaSetting[] {
+  return [
+    { period: 20, type: "sma", basis: "day", color: SMA_20, width: 2, visible: true },
+    { period: 50, type: "sma", basis: "day", color: SMA_50, width: 2, visible: true },
+    { period: 200, type: "sma", basis: "day", color: SMA_200, width: 2, visible: true },
+    { period: 200, type: "sma", basis: "week", color: SMA_200W, width: 2, visible: false },
+  ];
+}
+
+/** Legend text. Day and week marks are only used when the average is computed on that calendar. */
+export function maLineLabel(line: Pick<MaSetting, "period" | "type" | "basis">): string {
+  const prefix = line.type === "ema" ? "E" : "";
+  if (line.basis === "day") return `${prefix}${line.period}D`;
+  if (line.basis === "week") return `${prefix}${line.period}W`;
+  return `${prefix}${line.period}`;
+}
 
 /** Cap so the chart can keep a fixed pool of line series. */
 export const MAX_MA_LINES = 8;
@@ -96,12 +117,7 @@ export type IndicatorSettings = {
 
 export const DEFAULT_INDICATORS: IndicatorSettings = {
   maVisible: true,
-  ma: [
-    { period: 20, type: "sma", color: SMA_20, width: 2, visible: true },
-    { period: 50, type: "sma", color: SMA_50, width: 2, visible: true },
-    { period: 100, type: "sma", color: SMA_100, width: 2, visible: true },
-    { period: 200, type: "sma", color: SMA_200, width: 2, visible: true },
-  ],
+  ma: defaultMaLines(),
   ichimoku: {
     visible: true,
     conversion: 9,
@@ -330,9 +346,11 @@ function sanitizeMaList(raw: unknown[]): MaSetting[] {
     const row = item as Record<string, unknown>;
     const fallback = DEFAULT_INDICATORS.ma[out.length] ?? DEFAULT_INDICATORS.ma[DEFAULT_INDICATORS.ma.length - 1]!;
     const type: MaType = row.type === "ema" ? "ema" : "sma";
+    const basis: MaBasis = row.basis === "day" || row.basis === "week" || row.basis === "bar" ? row.basis : "bar";
     out.push({
       period: clampInt(row.period, 1, 400, fallback.period),
       type,
+      basis,
       color: colorOr(row.color, fallback.color),
       width: clampWidth(row.width, fallback.width),
       visible: flag(row.visible, true),

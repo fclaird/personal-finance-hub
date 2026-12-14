@@ -6,6 +6,7 @@ import {
   INDICATOR_SETTINGS_KEY,
   MAX_MA_LINES,
   indicatorVisibility,
+  maLineLabel,
   readIndicatorSettings,
   resetIndicator,
   sanitizeIndicatorSettings,
@@ -121,17 +122,22 @@ describe("indicator settings application", () => {
 });
 
 describe("moving-average ribbon", () => {
-  it("defaults to a visible SMA 20/50/100/200 ribbon", () => {
+  it("defaults to 20D 50D 200D on and a 200W line off", () => {
     assert.equal(DEFAULT_INDICATORS.maVisible, true);
     assert.deepEqual(
-      DEFAULT_INDICATORS.ma.map((line) => ({ period: line.period, type: line.type, visible: line.visible })),
+      DEFAULT_INDICATORS.ma.map((line) => ({ period: line.period, type: line.type, basis: line.basis, visible: line.visible })),
       [
-        { period: 20, type: "sma", visible: true },
-        { period: 50, type: "sma", visible: true },
-        { period: 100, type: "sma", visible: true },
-        { period: 200, type: "sma", visible: true },
+        { period: 20, type: "sma", basis: "day", visible: true },
+        { period: 50, type: "sma", basis: "day", visible: true },
+        { period: 200, type: "sma", basis: "day", visible: true },
+        { period: 200, type: "sma", basis: "week", visible: false },
       ],
     );
+    assert.equal(
+      DEFAULT_INDICATORS.ma.filter((line) => line.visible).map((line) => maLineLabel(line)).join(" "),
+      "20D 50D 200D",
+    );
+    assert.equal(maLineLabel(DEFAULT_INDICATORS.ma[3]!), "200W");
   });
 
   it("persists an edited ribbon and restores it", () => {
@@ -199,7 +205,7 @@ describe("moving-average ribbon", () => {
     const missing = sanitizeIndicatorSettings({ bb: { visible: true } });
     assert.deepEqual(
       missing.ma.map((line) => line.period),
-      [20, 50, 100, 200],
+      [20, 50, 200, 200],
     );
     const empty = sanitizeIndicatorSettings({ ma: [] });
     assert.deepEqual(empty.ma, []);
@@ -230,8 +236,13 @@ describe("moving-average ribbon", () => {
     const reset = resetIndicator(edited, "ma");
     assert.equal(reset.maVisible, true);
     assert.deepEqual(
-      reset.ma.map((line) => line.period),
-      [20, 50, 100, 200],
+      reset.ma.map((line) => ({ period: line.period, basis: line.basis, visible: line.visible })),
+      [
+        { period: 20, basis: "day", visible: true },
+        { period: 50, basis: "day", visible: true },
+        { period: 200, basis: "day", visible: true },
+        { period: 200, basis: "week", visible: false },
+      ],
     );
     assert.equal(reset.ma[0]!.type, "sma");
     assert.equal(reset.bb.visible, true);
