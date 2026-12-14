@@ -11,18 +11,13 @@ import { latestSessionBars, regularSessionKey, sessionDate } from "@/lib/charts/
 import { bookTickers, type BookOverlay } from "@/lib/charts/bookOverlay";
 import { DEFAULT_DRAW_STYLE, type DrawingDocument, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import { emptyDrawingDocument, parseDrawingDocument } from "@/lib/charts/drawings";
-import { extendedSessionShades, filterRegularSession, readExtendedHours, writeExtendedHours } from "@/lib/charts/extendedHours";
+import { readChartPrefs, writeChartPrefs } from "@/lib/charts/chartPrefs";
+import { extendedSessionShades, filterRegularSession } from "@/lib/charts/extendedHours";
 import { extendedSessionChange, latestExtendedClose, listExtendedPhase, regularCloseFromDaily } from "@/lib/charts/extendedQuote";
 import { formatChange, formatPx, sessionBadge } from "@/lib/charts/format";
-import {
-  DEFAULT_INDICATORS,
-  indicatorVisibility,
-  readIndicatorSettings,
-  writeIndicatorSettings,
-  type IndicatorSettings,
-} from "@/lib/charts/indicatorSettings";
+import { DEFAULT_INDICATORS, indicatorVisibility, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
 import { buildChartModel, candlesFitInterval } from "@/lib/charts/model";
-import { PICKER_INTERVALS, readStoredInterval, writeStoredInterval } from "@/lib/charts/intervals";
+import { PICKER_INTERVALS } from "@/lib/charts/intervals";
 import { sessionVwap } from "@/lib/charts/indicators";
 import type { ChartTool } from "@/lib/charts/tools";
 import type { ChartCandle, ChartInterval, ChartQuoteMeta } from "@/lib/charts/types";
@@ -31,13 +26,9 @@ import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib
 import {
   dayChange,
   exposureSize,
-  readChangeMode,
-  readChartList,
   sortByExposure,
   stepTicker,
   symbolsForChartList,
-  writeChangeMode,
-  writeChartList,
   type ChangeMode,
   type ChartListTab,
   type DayChange,
@@ -108,14 +99,17 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   useEffect(() => {
     let tab: ChartListTab = "book";
     try {
-      setSettings(readIndicatorSettings(localStorage));
+      const prefs = readChartPrefs(localStorage);
+      setSettings(prefs.indicators);
+      setInterval(prefs.interval);
+      setChangeMode(prefs.changeMode);
+      setExtendedHours(prefs.extendedHours);
+      setMagnet(prefs.magnet);
+      setPen(prefs.pen);
+      setTrendExtend(prefs.trendExtend);
+      tab = prefs.list;
       const savedRecent = localStorage.getItem(RECENT_KEY);
       if (savedRecent) setRecent(JSON.parse(savedRecent) as string[]);
-      setMagnet(localStorage.getItem("fh.chart.magnet") === "1");
-      setInterval(readStoredInterval(localStorage));
-      setChangeMode(readChangeMode(localStorage));
-      setExtendedHours(readExtendedHours(localStorage));
-      tab = readChartList(localStorage);
     } catch {
       /* ignore broken local settings */
     }
@@ -124,13 +118,19 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }, []);
 
   useEffect(() => {
-    if (!settingsReady) return;
-    writeIndicatorSettings(localStorage, settings);
-    writeStoredInterval(localStorage, interval);
-    writeChangeMode(localStorage, changeMode);
-    writeExtendedHours(localStorage, extendedHours);
-    if (listTab) writeChartList(localStorage, listTab);
-  }, [settings, settingsReady, interval, changeMode, extendedHours, listTab]);
+    if (!settingsReady || !listTab) return;
+    writeChartPrefs(localStorage, {
+      version: 1,
+      indicators: settings,
+      interval,
+      extendedHours,
+      list: listTab,
+      changeMode,
+      magnet,
+      pen,
+      trendExtend,
+    });
+  }, [settings, settingsReady, interval, changeMode, extendedHours, listTab, magnet, pen, trendExtend]);
 
   useEffect(() => {
     void fetch("/api/charts/watchlist", { cache: "no-store" })
@@ -479,10 +479,6 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId, updateDocument]);
-
-  useEffect(() => {
-    localStorage.setItem("fh.chart.magnet", magnet ? "1" : "0");
-  }, [magnet]);
 
   function onPen(patch: Partial<DrawStyle>) {
     if (selectedId) {
