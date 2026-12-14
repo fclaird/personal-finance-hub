@@ -412,3 +412,8 @@ export async function warmGlanceCache(now: Date = new Date(), deps: GlanceWarmDe
   if (stored === FLAVOR_IDS.length) clock.fingerprint = fingerprint;
   return { warmed: stored > 0, reason: "changed" };
 }
+
+/** Closed sessions use the same window as the reader so a warm tick does not rebuild a fresh cache. */
+export function glanceWarmFreshMs(now: Date): number {
+  return isUsEquityRegularSessionOpen(now) ? FRESH_MS_OPEN : FRESH_MS_CLOSED;
+}
