@@ -107,8 +107,9 @@ describe("indicator defaults", () => {
     const next = sanitizeIndicatorSettings({ bb: { visible: true, period: "nope" }, ma: [{ period: 21 }] });
     assert.equal(next.bb.visible, true);
     assert.equal(next.bb.period, DEFAULT_INDICATORS.bb.period);
+    assert.equal(next.ma.length, 1);
     assert.equal(next.ma[0]!.period, 21);
-    assert.equal(next.ma[1]!.period, 50);
+    assert.equal(next.ma[0]!.type, "sma");
     assert.equal(next.vwap.visible, false);
   });
 });

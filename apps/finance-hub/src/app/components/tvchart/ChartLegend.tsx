@@ -3,10 +3,12 @@
 import type { ReactNode } from "react";
 
 import { formatPx } from "@/lib/charts/format";
-import { resetIndicator, type IndicatorSettings, type LineWidthSetting } from "@/lib/charts/indicatorSettings";
+import { MAX_MA_LINES, resetIndicator, type IndicatorSettings, type LineWidthSetting, type MaSetting, type MaType } from "@/lib/charts/indicatorSettings";
 import type { LegendValues } from "@/lib/charts/model";
 
-type GearId = "ma0" | "ma1" | "ma2" | "ma3" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile" | null;
+export type ChartGearId = "ma" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile" | null;
+
+const RIBBON_COLORS = ["#FFFFFF", "#2962FF", "#F23645", "#E53935", "#22D3EE", "#E879F9", "#FBBF24", "#34D399"];
 
 export function ChartLegend({
   settings,
@@ -21,29 +23,42 @@ export function ChartLegend({
   values: LegendValues;
   vwapNote: string | null;
   profileBins: number | null;
-  openGear: GearId;
-  onGear: (id: GearId) => void;
+  openGear: ChartGearId;
+  onGear: (id: ChartGearId) => void;
   onChange: (next: IndicatorSettings) => void;
 }) {
   return (
     <div className="pointer-events-auto absolute left-2 top-2 z-20 max-h-[58%] w-[340px] overflow-y-auto rounded-md border border-zinc-700 bg-[#131722]/95 p-2 text-xs text-zinc-100">
-      {settings.ma.map((ma, index) => (
-        <Row
-          key={index}
-          label={`SMA ${ma.period}`}
-          color={ma.color}
-          value={formatPx(values.mas[index] ?? null)}
-          visible={ma.visible}
-          gearOpen={openGear === (`ma${index}` as GearId)}
-          onEye={() => updateMa(settings, onChange, index, { visible: !ma.visible })}
-          onGear={() => onGear(openGear === (`ma${index}` as GearId) ? null : (`ma${index}` as GearId))}
-        >
-          <NumberField label="Period" value={ma.period} min={1} max={400} onChange={(period) => updateMa(settings, onChange, index, { period })} />
-          <ColorField label="Color" value={ma.color} onChange={(color) => updateMa(settings, onChange, index, { color })} />
-          <WidthField value={ma.width} onChange={(width) => updateMa(settings, onChange, index, { width })} />
-          <ResetButton label={`SMA ${ma.period}`} onClick={() => onChange(resetIndicator(settings, "ma", index))} />
-        </Row>
-      ))}
+      <Row
+        label="MA ribbon"
+        color={settings.ma.find((line) => line.visible)?.color ?? "#FFFFFF"}
+        value={settings.ma.map((line) => `${line.type === "ema" ? "E" : ""}${line.period}`).join(" ") || "None"}
+        visible={settings.maVisible}
+        gearOpen={openGear === "ma"}
+        onEye={() => onChange({ ...settings, maVisible: !settings.maVisible })}
+        onGear={() => onGear(openGear === "ma" ? null : "ma")}
+      >
+        <div data-ma-settings className="col-span-2 flex flex-col gap-1.5">
+          {settings.ma.map((line, index) => (
+            <MaLineEditor
+              key={index}
+              line={line}
+              value={formatPx(values.mas[index] ?? null)}
+              onChange={(patch) => updateMa(settings, onChange, index, patch)}
+              onRemove={() => onChange({ ...settings, ma: settings.ma.filter((_, i) => i !== index) })}
+            />
+          ))}
+          <button
+            type="button"
+            disabled={settings.ma.length >= MAX_MA_LINES}
+            onClick={() => addMaLine(settings, onChange)}
+            className="h-8 rounded border border-zinc-400 bg-zinc-900 text-xs text-zinc-100 disabled:cursor-not-allowed disabled:border-zinc-500 disabled:text-zinc-300"
+          >
+            Add line
+          </button>
+          <ResetButton label="MA ribbon" onClick={() => onChange(resetIndicator(settings, "ma"))} />
+        </div>
+      </Row>
       <Row
         label="Ichimoku"
         color={settings.ichimoku.conversionColor}
@@ -250,6 +265,91 @@ export function ChartLegend({
         onEye={() => onChange({ ...settings, book: { visible: !settings.book.visible } })}
         onGear={() => onGear(null)}
       />
+    </div>
+  );
+}
+
+function addMaLine(settings: IndicatorSettings, onChange: (next: IndicatorSettings) => void) {
+  if (settings.ma.length >= MAX_MA_LINES) return;
+  const last = settings.ma[settings.ma.length - 1];
+  const period = last ? Math.min(400, last.period + 10) : 20;
+  const color = RIBBON_COLORS[settings.ma.length] ?? "#FFFFFF";
+  onChange({
+    ...settings,
+    ma: [...settings.ma, { period, type: "sma", color, width: 2, visible: true }],
+  });
+}
+
+function MaLineEditor({
+  line,
+  value,
+  onChange,
+  onRemove,
+}: {
+  line: MaSetting;
+  value: string;
+  onChange: (patch: Partial<MaSetting>) => void;
+  onRemove: () => void;
+}) {
+  const name = `${line.type === "ema" ? "EMA" : "SMA"} ${line.period}`;
+  return (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        aria-pressed={line.visible}
+        aria-label={`${line.visible ? "Hide" : "Show"} ${name}`}
+        onClick={() => onChange({ visible: !line.visible })}
+        className="h-8 w-10 shrink-0 rounded border border-zinc-400 bg-zinc-900 text-[10px] text-zinc-100"
+      >
+        {line.visible ? "On" : "Off"}
+      </button>
+      <select
+        aria-label={`${name} type`}
+        value={line.type}
+        onChange={(event) => onChange({ type: event.target.value as MaType })}
+        className="h-8 w-16 shrink-0 rounded border border-zinc-400 bg-zinc-900 px-1 text-xs text-zinc-100"
+        style={{ colorScheme: "dark" }}
+      >
+        <option value="sma">SMA</option>
+        <option value="ema">EMA</option>
+      </select>
+      <input
+        type="number"
+        aria-label={`${name} length`}
+        min={1}
+        max={400}
+        value={line.period}
+        onChange={(event) => {
+          const next = Number(event.target.value);
+          if (Number.isFinite(next)) onChange({ period: next });
+        }}
+        className="h-8 w-14 shrink-0 rounded border border-zinc-400 bg-zinc-900 px-1 text-sm text-zinc-100"
+        style={{ colorScheme: "dark" }}
+      />
+      <input
+        type="color"
+        aria-label={`${name} color`}
+        value={line.color}
+        onChange={(event) => onChange({ color: event.target.value })}
+        className="h-8 w-9 shrink-0 rounded border border-zinc-400 bg-zinc-900"
+        style={{ colorScheme: "dark" }}
+      />
+      <select
+        aria-label={`${name} width`}
+        value={line.width}
+        onChange={(event) => onChange({ width: Number(event.target.value) as LineWidthSetting })}
+        className="h-8 w-12 shrink-0 rounded border border-zinc-400 bg-zinc-900 px-1 text-xs text-zinc-100"
+        style={{ colorScheme: "dark" }}
+      >
+        <option value={1}>1</option>
+        <option value={2}>2</option>
+        <option value={3}>3</option>
+        <option value={4}>4</option>
+      </select>
+      <span className="min-w-0 flex-1 truncate text-right font-medium tabular-nums text-zinc-100">{value}</span>
+      <button type="button" aria-label={`Remove ${name}`} onClick={onRemove} className="h-8 w-7 shrink-0 rounded border border-zinc-400 bg-zinc-900 text-sm text-zinc-100">
+        ×
+      </button>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   DEFAULT_INDICATORS,
   INDICATOR_SETTINGS_KEY,
+  MAX_MA_LINES,
   indicatorVisibility,
   readIndicatorSettings,
   resetIndicator,
@@ -116,5 +117,124 @@ describe("indicator settings application", () => {
     assert.equal(drawn.volumeDown, false);
     assert.equal(drawn.profileUp, false);
     assert.equal(drawn.profileDown, true);
+  });
+});
+
+describe("moving-average ribbon", () => {
+  it("defaults to a visible SMA 20/50/100/200 ribbon", () => {
+    assert.equal(DEFAULT_INDICATORS.maVisible, true);
+    assert.deepEqual(
+      DEFAULT_INDICATORS.ma.map((line) => ({ period: line.period, type: line.type, visible: line.visible })),
+      [
+        { period: 20, type: "sma", visible: true },
+        { period: 50, type: "sma", visible: true },
+        { period: 100, type: "sma", visible: true },
+        { period: 200, type: "sma", visible: true },
+      ],
+    );
+  });
+
+  it("persists an edited ribbon and restores it", () => {
+    const storage = memoryStorage();
+    const edited = sanitizeIndicatorSettings({
+      ...DEFAULT_INDICATORS,
+      maVisible: false,
+      ma: [
+        { period: 9, type: "ema", color: "#22D3EE", width: 3, visible: false },
+        { period: 21, type: "sma", color: "#FBBF24", width: 1, visible: true },
+      ],
+    });
+    writeIndicatorSettings(storage, edited);
+    const restored = readIndicatorSettings(storage);
+    assert.equal(restored.maVisible, false);
+    assert.equal(restored.ma.length, 2);
+    assert.equal(restored.ma[0]!.type, "ema");
+    assert.equal(restored.ma[0]!.period, 9);
+    assert.equal(restored.ma[0]!.color, "#22D3EE");
+    assert.equal(restored.ma[0]!.width, 3);
+    assert.equal(restored.ma[0]!.visible, false);
+    assert.equal(restored.ma[1]!.type, "sma");
+    assert.equal(restored.ma[1]!.period, 21);
+    assert.equal(restored.ichimoku.visible, true);
+  });
+
+  it("keeps an older four-line save that had no type and no group flag", () => {
+    const restored = sanitizeIndicatorSettings({
+      ma: [
+        { period: 20, color: "#FFFFFF", width: 2, visible: true },
+        { period: 50, color: "#2962FF", width: 2, visible: false },
+        { period: 100, color: "#F23645", width: 2, visible: true },
+        { period: 200, color: "#F23645", width: 2, visible: true },
+      ],
+    });
+    assert.equal(restored.maVisible, true);
+    assert.deepEqual(
+      restored.ma.map((line) => line.type),
+      ["sma", "sma", "sma", "sma"],
+    );
+    assert.equal(restored.ma[1]!.visible, false);
+    assert.equal(restored.ma[1]!.period, 50);
+  });
+
+  it("rejects a bad type, period, and color, and drops lines past the cap", () => {
+    const noisy = Array.from({ length: MAX_MA_LINES + 3 }, (_, i) => ({
+      period: i === 0 ? 0 : 1000,
+      type: i === 1 ? "wma" : "ema",
+      color: "red",
+      visible: "yes",
+    }));
+    const restored = sanitizeIndicatorSettings({ ma: noisy, maVisible: "off" });
+    assert.equal(restored.ma.length, MAX_MA_LINES);
+    assert.equal(restored.maVisible, true);
+    assert.equal(restored.ma[0]!.period, 1);
+    assert.equal(restored.ma[0]!.type, "ema");
+    assert.equal(restored.ma[0]!.color, DEFAULT_INDICATORS.ma[0]!.color);
+    assert.equal(restored.ma[0]!.visible, true);
+    assert.equal(restored.ma[1]!.period, 400);
+    assert.equal(restored.ma[1]!.type, "sma");
+    assert.equal(restored.ma[2]!.type, "ema");
+  });
+
+  it("treats a missing ribbon as the default and an empty list as no lines", () => {
+    const missing = sanitizeIndicatorSettings({ bb: { visible: true } });
+    assert.deepEqual(
+      missing.ma.map((line) => line.period),
+      [20, 50, 100, 200],
+    );
+    const empty = sanitizeIndicatorSettings({ ma: [] });
+    assert.deepEqual(empty.ma, []);
+    assert.equal(empty.maVisible, true);
+  });
+
+  it("hides every line from the group toggle and still honors a hidden line", () => {
+    const hiddenGroup = sanitizeIndicatorSettings({
+      ...DEFAULT_INDICATORS,
+      maVisible: false,
+      ma: DEFAULT_INDICATORS.ma.map((line) => ({ ...line, visible: true })),
+    });
+    assert.deepEqual(indicatorVisibility(hiddenGroup).ma, [false, false, false, false]);
+    const hiddenLine = sanitizeIndicatorSettings({
+      ...DEFAULT_INDICATORS,
+      ma: DEFAULT_INDICATORS.ma.map((line, index) => ({ ...line, visible: index !== 1 })),
+    });
+    assert.deepEqual(indicatorVisibility(hiddenLine).ma, [true, false, true, true]);
+  });
+
+  it("resets the ribbon without clearing the other indicators", () => {
+    const edited = sanitizeIndicatorSettings({
+      ...DEFAULT_INDICATORS,
+      maVisible: false,
+      ma: [{ period: 8, type: "ema", color: "#22D3EE", width: 4, visible: false }],
+      bb: { ...DEFAULT_INDICATORS.bb, visible: true, period: 30 },
+    });
+    const reset = resetIndicator(edited, "ma");
+    assert.equal(reset.maVisible, true);
+    assert.deepEqual(
+      reset.ma.map((line) => line.period),
+      [20, 50, 100, 200],
+    );
+    assert.equal(reset.ma[0]!.type, "sma");
+    assert.equal(reset.bb.visible, true);
+    assert.equal(reset.bb.period, 30);
   });
 });

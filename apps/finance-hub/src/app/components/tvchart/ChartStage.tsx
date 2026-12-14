@@ -11,7 +11,9 @@ import type { ChartTool } from "@/lib/charts/tools";
 import { strikeMark, type BookOverlay } from "@/lib/charts/bookOverlay";
 import type { ProfileBin } from "@/lib/charts/volumeProfile";
 import type { ChartTime } from "@/lib/charts/types";
-import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintProfile, type Projector } from "@/app/components/tvchart/paintOverlay";
+import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
+import type { SessionShade } from "@/lib/charts/extendedHours";
+import { MAX_MA_LINES } from "@/lib/charts/indicatorSettings";
 
 type StageProps = {
   model: ChartModel;
@@ -60,6 +62,7 @@ type StageProps = {
   onHover: (index: number | null) => void;
   onDrawingsChange: (next: Drawing[]) => void;
   onSelect: (id: string | null) => void;
+  sessionShades: SessionShade[];
 };
 
 type Draft =
@@ -139,7 +142,7 @@ export function ChartStage(props: StageProps) {
         chart,
         candles,
         volume,
-        ma: [0, 1, 2, 3].map(() => line("#ffffff", 2)),
+        ma: Array.from({ length: MAX_MA_LINES }, () => line("#ffffff", 2)),
         conversion: line("#2962FF", 2),
         base: line("#E53935", 2),
         spanA: line("#A5D6A7", 2),
@@ -204,15 +207,17 @@ export function ChartStage(props: StageProps) {
       }) as never,
     );
     bag.volume.applyOptions({ visible: settingsVisible.volume });
-    model.mas.forEach((series, i) => {
-      bag.ma[i]!.setData(series as never);
+    for (let i = 0; i < bag.ma.length; i++) {
+      const series = model.mas[i];
+      const show = Boolean(series) && settingsVisible.ma[i] === true;
+      bag.ma[i]!.setData((series ?? []) as never);
       bag.ma[i]!.applyOptions({
         color: colors.ma[i] ?? "#ffffff",
         lineWidth: colors.maWidth[i] ?? 2,
-        visible: settingsVisible.ma[i] !== false,
-        lastValueVisible: settingsVisible.ma[i] !== false,
+        visible: show,
+        lastValueVisible: show,
       });
-    });
+    }
     applyLine(bag.conversion, model.conversion, colors.conversion, colors.conversionWidth, settingsVisible.conversion);
     applyLine(bag.base, model.base, colors.base, colors.baseWidth, settingsVisible.base);
     applyLine(bag.spanA, model.spanA, colors.spanA, colors.spanAWidth, settingsVisible.spanA);
@@ -289,6 +294,24 @@ export function ChartStage(props: StageProps) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
     const current = propsRef.current;
+    if (current.sessionShades.length > 0) {
+      const scale = bag.chart.timeScale();
+      const spacing = scale.options().barSpacing;
+      paintSessionShades(
+        ctx,
+        current.sessionShades,
+        (time) => {
+          try {
+            return scale.timeToCoordinate(time as never);
+          } catch {
+            return null;
+          }
+        },
+        typeof spacing === "number" ? spacing / 2 : 4,
+        scale.width(),
+        height,
+      );
+    }
     const p: Projector = {
       width,
       height,
@@ -503,7 +526,7 @@ export function ChartStage(props: StageProps) {
 
   useEffect(() => {
     paintRef.current();
-  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible]);
+  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.sessionShades]);
 
   return (
     <div ref={hostRef} className="absolute inset-0" data-chart-stage>

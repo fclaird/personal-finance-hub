@@ -1,5 +1,5 @@
 import { futureTimes, isIntradayInterval, regularSessionKey } from "@/lib/charts/bars";
-import { bollinger, bullMarketSupportBand, ichimoku, sessionVwap, sma, type Num } from "@/lib/charts/indicators";
+import { bollinger, bullMarketSupportBand, ema, ichimoku, sessionVwap, sma, type Num } from "@/lib/charts/indicators";
 import type { IndicatorSettings } from "@/lib/charts/indicatorSettings";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
 import type { ChartCandle, ChartInterval, ChartTime } from "@/lib/charts/types";
@@ -113,7 +113,7 @@ export function buildChartModel(
     future,
   );
   const closes = candles.map((bar) => bar.close);
-  const maValues = settings.ma.map((ma) => sma(closes, ma.period));
+  const maValues = settings.ma.map((ma) => (ma.type === "ema" ? ema(closes, ma.period) : sma(closes, ma.period)));
   const ichi = ichimoku(
     candles,
     settings.ichimoku.conversion,

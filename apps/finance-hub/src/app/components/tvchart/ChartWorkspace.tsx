@@ -3,14 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { ChartLegend } from "@/app/components/tvchart/ChartLegend";
+import { ChartLegend, type ChartGearId } from "@/app/components/tvchart/ChartLegend";
 import { ChartSidePanel } from "@/app/components/tvchart/ChartSidePanel";
 import { ChartStage } from "@/app/components/tvchart/ChartStage";
 import { ChartToolbar } from "@/app/components/tvchart/ChartToolbar";
-import { latestSessionBars, regularSessionKey } from "@/lib/charts/bars";
+import { latestSessionBars, regularSessionKey, sessionDate } from "@/lib/charts/bars";
 import { bookTickers, type BookOverlay } from "@/lib/charts/bookOverlay";
 import { DEFAULT_DRAW_STYLE, type DrawingDocument, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import { emptyDrawingDocument, parseDrawingDocument } from "@/lib/charts/drawings";
+import { extendedSessionShades, filterRegularSession, readExtendedHours, writeExtendedHours } from "@/lib/charts/extendedHours";
+import { extendedSessionChange, latestExtendedClose, listExtendedPhase, regularCloseFromDaily } from "@/lib/charts/extendedQuote";
 import { formatChange, formatPx, sessionBadge } from "@/lib/charts/format";
 import {
   DEFAULT_INDICATORS,
@@ -30,12 +32,17 @@ import {
   dayChange,
   exposureSize,
   readChangeMode,
+  readChartList,
   sortByExposure,
+  stepTicker,
+  symbolsForChartList,
   writeChangeMode,
+  writeChartList,
   type ChangeMode,
+  type ChartListTab,
   type DayChange,
 } from "@/lib/charts/symbolList";
-import type { PanelRow } from "@/app/components/tvchart/ChartSidePanel";
+import type { ListExtendedBadge, PanelRow } from "@/app/components/tvchart/ChartSidePanel";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
 
 const RECENT_KEY = "fh.chart.recent.v1";
@@ -71,7 +78,12 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [magnet, setMagnet] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hover, setHover] = useState<number | null>(null);
-  const [gear, setGear] = useState<"ma0" | "ma1" | "ma2" | "ma3" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile" | null>(null);
+  const [gear, setGear] = useState<ChartGearId>(null);
+  const [extendedHours, setExtendedHours] = useState(true);
+  const [listTab, setListTab] = useState<ChartListTab | null>(null);
+  const [extendedPrices, setExtendedPrices] = useState<Map<string, number>>(new Map());
+  const [closes, setCloses] = useState<Map<string, number>>(new Map());
+  const [clock, setClock] = useState(() => Date.now());
   const [book, setBook] = useState<BookOverlay | null>(null);
   const [bookSymbols, setBookSymbols] = useState<string[]>([]);
   const [watchlist, setWatchlist] = useState<string[]>([]);
@@ -83,12 +95,16 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [recent, setRecent] = useState<string[]>([]);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const documentRef = useRef(document);
+  const navRef = useRef({ symbols: [] as readonly string[], symbol: "" });
+  const routerRef = useRef(router);
+  routerRef.current = router;
   const [settingsReady, setSettingsReady] = useState(false);
   useEffect(() => {
     documentRef.current = document;
   }, [document]);
 
   useEffect(() => {
+    let tab: ChartListTab = "book";
     try {
       setSettings(readIndicatorSettings(localStorage));
       const savedRecent = localStorage.getItem(RECENT_KEY);
@@ -96,9 +112,12 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       setMagnet(localStorage.getItem("fh.chart.magnet") === "1");
       setInterval(readStoredInterval(localStorage));
       setChangeMode(readChangeMode(localStorage));
+      setExtendedHours(readExtendedHours(localStorage));
+      tab = readChartList(localStorage);
     } catch {
       /* ignore broken local settings */
     }
+    setListTab(tab);
     setSettingsReady(true);
   }, []);
 
@@ -107,7 +126,9 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     writeIndicatorSettings(localStorage, settings);
     writeStoredInterval(localStorage, interval);
     writeChangeMode(localStorage, changeMode);
-  }, [settings, settingsReady, interval, changeMode]);
+    writeExtendedHours(localStorage, extendedHours);
+    if (listTab) writeChartList(localStorage, listTab);
+  }, [settings, settingsReady, interval, changeMode, extendedHours, listTab]);
 
   useEffect(() => {
     void fetch("/api/charts/watchlist", { cache: "no-store" })
@@ -224,15 +245,30 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ symbols }),
     })
-      .then((response) => response.json() as Promise<{ ok?: boolean; quotes?: Array<{ symbol: string; last: number | null; close: number | null; change: number | null }> }>)
+      .then((response) => response.json() as Promise<{ ok?: boolean; quotes?: Array<{ symbol: string; last: number | null; close: number | null; change: number | null; extendedPrice?: number | null }> }>)
       .then(async (body) => {
         if (cancel) return;
         const next = new Map<string, DayChange>();
+        const nextExtended = new Map<string, number>();
+        const nextCloses = new Map<string, number>();
         for (const quote of body.quotes ?? []) {
           const symbolKey = quote.symbol.trim().toUpperCase();
           const samePrint = quote.last != null && quote.close != null && quote.last === quote.close && quote.change == null;
           next.set(symbolKey, samePrint ? { dollars: null, percent: null } : dayChange(quote.last, quote.close));
+          if (quote.close != null && quote.close > 0) nextCloses.set(symbolKey, quote.close);
+          if (quote.extendedPrice != null && quote.extendedPrice > 0) nextExtended.set(symbolKey, quote.extendedPrice);
         }
+        if (listExtendedPhase(new Date()) !== "regular") {
+          const missingExtended = symbols.filter((item) => !nextExtended.has(item)).slice(0, 8);
+          for (const item of missingExtended) {
+            if (cancel) return;
+            const response = await fetch(`/api/charts/candles?symbol=${encodeURIComponent(item)}&interval=5m`, { cache: "no-store" });
+            const payload = (await response.json()) as CandleResponse;
+            const price = latestExtendedClose(payload.candles ?? []);
+            if (price != null) nextExtended.set(item, price);
+          }
+        }
+        const today = sessionDate(Date.now() / 1000);
         const missing = symbols.filter((item) => next.get(item)?.percent == null).slice(0, 12);
         for (const item of missing) {
           if (cancel) return;
@@ -242,8 +278,16 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
           const last = bars[bars.length - 1];
           const prev = bars[bars.length - 2];
           if (last && prev) next.set(item, dayChange(last.close, prev.close));
+          if (!nextCloses.has(item)) {
+            const close = regularCloseFromDaily(bars, today);
+            if (close != null) nextCloses.set(item, close);
+          }
         }
-        if (!cancel) setChanges(next);
+        if (!cancel) {
+          setExtendedPrices(nextExtended);
+          setCloses(nextCloses);
+          setChanges(next);
+        }
       })
       .catch(() => {
         if (!cancel) setChanges(new Map());
@@ -272,18 +316,51 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }, [bookSymbols]);
 
   const orderedBook = useMemo(() => sortByExposure(bookSymbols, exposure), [bookSymbols, exposure]);
-  const bookRows: PanelRow[] = orderedBook.map((item) => ({ symbol: item, ...(changes.get(item) ?? { dollars: null, percent: null }) }));
-  const watchRows: PanelRow[] = watchlist.map((item) => ({ symbol: item, ...(changes.get(item) ?? { dollars: null, percent: null }) }));
+  const listPhase = listExtendedPhase(new Date(clock));
+  function extendedBadge(item: string): ListExtendedBadge | null {
+    if (listPhase === "regular") return null;
+    const price = extendedPrices.get(item);
+    const move = extendedSessionChange(price ?? null, closes.get(item) ?? null);
+    if (price == null || !move) return null;
+    return { phase: listPhase === "premarket" ? "premarket" : "afterHours", price, percent: move.percent };
+  }
+  const bookRows: PanelRow[] = orderedBook.map((item) => ({
+    symbol: item,
+    extended: extendedBadge(item),
+    ...(changes.get(item) ?? { dollars: null, percent: null }),
+  }));
+  const watchRows: PanelRow[] = watchlist.map((item) => ({
+    symbol: item,
+    extended: extendedBadge(item),
+    ...(changes.get(item) ?? { dollars: null, percent: null }),
+  }));
+  const visibleSymbols = symbolsForChartList(listTab ?? "book", orderedBook, watchlist);
+  navRef.current = { symbols: listTab ? visibleSymbols : [], symbol };
 
   useEffect(() => {
     setVisibleRange(null);
   }, [symbol, interval]);
 
+  useEffect(() => {
+    const id = window.setInterval(() => setClock(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const aligned = candleInterval === interval && candlesFitInterval(candles, interval);
+  const intradayChart = isIntradayInterval(interval);
+  const displayCandles = useMemo(() => {
+    if (!aligned) return [];
+    if (!intradayChart || extendedHours) return candles;
+    return filterRegularSession(candles);
+  }, [aligned, candles, extendedHours, intradayChart]);
+  const sessionShades = useMemo(
+    () => (intradayChart && extendedHours ? extendedSessionShades(displayCandles) : []),
+    [displayCandles, extendedHours, intradayChart],
+  );
   const expiryUntil = book && settings.book.visible ? (book.expiries[book.expiries.length - 1] ?? null) : null;
   const model = useMemo(
-    () => buildChartModel(aligned ? candles : [], interval, settings, aligned ? expiryUntil : null),
-    [aligned, candles, interval, settings, expiryUntil],
+    () => buildChartModel(displayCandles, interval, settings, aligned ? expiryUntil : null),
+    [displayCandles, interval, settings, expiryUntil, aligned],
   );
   const legend = model.valuesAt(hover);
   const headerBar = legend.bar ?? model.valuesAt(null).bar;
@@ -296,9 +373,9 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }, [candles, intraday, interval]);
   const profileBars = useMemo(() => {
     if (!aligned) return [];
-    if (!visibleRange) return candles.slice(Math.max(0, candles.length - 180));
-    return visibleCandleSlice(candles, visibleRange.from, visibleRange.to);
-  }, [aligned, candles, visibleRange]);
+    if (!visibleRange) return displayCandles.slice(Math.max(0, displayCandles.length - 180));
+    return visibleCandleSlice(displayCandles, visibleRange.from, visibleRange.to);
+  }, [aligned, displayCandles, visibleRange]);
   const profile = useMemo(() => {
     if (!settings.profile.visible || profileBars.length === 0) return null;
     return volumeProfile(profileBars, visibleProfileBinCount(visibleRange?.height || 640));
@@ -340,6 +417,13 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       if (target instanceof HTMLElement) {
         const tag = target.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return;
+        if ((event.key === "ArrowUp" || event.key === "ArrowDown") && target.closest("[data-ma-settings]")) return;
+      }
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        const next = stepTicker(navRef.current.symbols, navRef.current.symbol, event.key === "ArrowDown" ? 1 : -1);
+        if (next) routerRef.current.push(`/charts/${encodeURIComponent(next)}`);
+        return;
       }
       if (event.key === "/") {
         event.preventDefault();
@@ -487,6 +571,28 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
               {item.label}
             </button>
           ))}
+          <button
+            type="button"
+            aria-label="Extended hours"
+            aria-pressed={intradayChart ? extendedHours : undefined}
+            disabled={!intradayChart}
+            title={
+              intradayChart
+                ? "Premarket 4:00–9:30 AM ET and after-hours 4:00–8:00 PM ET"
+                : "Extended hours apply to 5-minute, 15-minute, and 1-hour charts"
+            }
+            onClick={() => setExtendedHours((value) => !value)}
+            className={
+              "h-8 rounded border px-2 text-xs font-semibold " +
+              (!intradayChart
+                ? "cursor-not-allowed border-zinc-500 bg-zinc-950 text-zinc-300"
+                : extendedHours
+                  ? "border-zinc-200 bg-zinc-800 text-zinc-100"
+                  : "border-zinc-400 bg-zinc-900 text-zinc-100")
+            }
+          >
+            Ext
+          </button>
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-2">
@@ -553,7 +659,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
           <div className="relative min-h-0 min-w-0 flex-1">
             {aligned && candles.length > 0 ? (
               <ChartStage
-                key={`${symbol}-${interval}`}
+                key={`${symbol}-${interval}-${intradayChart && extendedHours ? "ext" : "rth"}`}
                 model={model}
                 tool={tool}
                 magnet={magnet}
@@ -575,6 +681,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                 onSelect={onSelect}
                 onDrawingsChange={(drawings) => updateDocument({ ...document, drawings })}
                 onVisibleRange={setVisibleRange}
+                sessionShades={sessionShades}
               />
             ) : (
               <div className="flex h-full items-center justify-center text-sm text-zinc-300">{loading ? "Loading candles…" : (error ?? "No candles")}</div>
@@ -593,6 +700,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
             active={symbol}
             book={bookRows}
             watchlist={watchRows}
+            tab={listTab}
+            onTab={setListTab}
             mode={changeMode}
             onToggleMode={() => setChangeMode((current) => (current === "percent" ? "dollars" : "percent"))}
             onPick={(next) => router.push(`/charts/${encodeURIComponent(next)}`)}

@@ -32,6 +32,29 @@ describe("yahoo candles", () => {
     const url = yahooChartUrl("TSLA", "1d");
     assert.match(url, /interval=1d/);
     assert.match(url, /range=10y/);
+    assert.match(url, /includePrePost=false/);
+  });
+
+  it("asks Yahoo for premarket and after-hours bars on intraday charts and keeps them", () => {
+    for (const interval of ["5m", "15m", "60m"] as const) {
+      const url = yahooChartUrl("SPY", interval);
+      assert.match(url, /includePrePost=true/);
+    }
+    const premarket = Date.UTC(2026, 11, 14, 13, 35) / 1000;
+    const candles = candlesFromPayload(
+      {
+        meta: {},
+        timestamp: [premarket, Date.UTC(2026, 11, 14, 14, 30) / 1000],
+        open: [1, 2],
+        high: [1, 2],
+        low: [1, 2],
+        close: [1, 2],
+        volume: [10, 10],
+      },
+      "5m",
+    );
+    assert.equal(candles.length, 2);
+    assert.equal(candles[0]!.time, premarket);
   });
 });
 
