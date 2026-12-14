@@ -8,14 +8,13 @@ import {
   dayChange,
   exposureSize,
   formatListChange,
+  combineBookAndWatchlist,
+  combinedChartSymbols,
   readChangeMode,
+  resolveChartSymbol,
   sortByExposure,
-  CHART_LIST_STORAGE_KEY,
-  readChartList,
   sortBySizeBucket,
   stepTicker,
-  symbolsForChartList,
-  writeChartList,
 } from "@/lib/charts/symbolList";
 import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib/charts/volumeProfile";
 
@@ -101,29 +100,40 @@ describe("ticker list step", () => {
   });
 });
 
-describe("chart list selection", () => {
-  it("keeps the watchlist selected after a remount and a book refresh", () => {
-    const box = new Map<string, string>();
-    const storage = {
-      getItem: (key: string) => box.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        box.set(key, value);
-      },
-    };
-    assert.equal(readChartList(storage), "book");
-    writeChartList(storage, "watchlist");
-    assert.equal(box.get(CHART_LIST_STORAGE_KEY), "watchlist");
-    const watchlist = ["SPY", "QQQ"];
-    const selected = readChartList(storage);
-    assert.equal(selected, "watchlist");
-    assert.deepEqual(symbolsForChartList(selected, ["AAA"], watchlist), watchlist);
-    const refreshed = readChartList(storage);
-    assert.equal(refreshed, "watchlist");
-    assert.deepEqual(symbolsForChartList(refreshed, ["AAA", "TSLA"], watchlist), watchlist);
-    writeChartList(storage, "book");
-    assert.equal(readChartList(storage), "book");
-    box.set(CHART_LIST_STORAGE_KEY, "positions");
-    assert.equal(readChartList(storage), "book");
+describe("default chart symbol", () => {
+  it("opens a blank charts page on QQQ and keeps a ticker from the URL", () => {
+    assert.equal(resolveChartSymbol(""), "QQQ");
+    assert.equal(resolveChartSymbol("   "), "QQQ");
+    assert.equal(resolveChartSymbol("spy"), "SPY");
+    assert.equal(resolveChartSymbol(" Qqq "), "QQQ");
+  });
+});
+
+describe("combined book and watchlist", () => {
+  it("keeps book order, then watchlist names that are not already in the book", () => {
+    const book = [
+      { symbol: "NVDA", bucket: ">15%" },
+      { symbol: "TSLA", bucket: "5-15%" },
+    ];
+    const watchlist = [{ symbol: "tsla" }, { symbol: "QQQ" }, { symbol: "AAPL" }];
+    const rows = combineBookAndWatchlist(book, watchlist);
+    assert.deepEqual(
+      rows.map((row) => ({ section: row.section, symbol: row.symbol, bucket: "bucket" in row.row ? row.row.bucket : null })),
+      [
+        { section: "book", symbol: "NVDA", bucket: ">15%" },
+        { section: "book", symbol: "TSLA", bucket: "5-15%" },
+        { section: "watchlist", symbol: "QQQ", bucket: null },
+        { section: "watchlist", symbol: "AAPL", bucket: null },
+      ],
+    );
+    assert.equal(rows[1]!.row, book[1]);
+    const order = combinedChartSymbols(["NVDA", "TSLA"], ["tsla", "QQQ", "AAPL"]);
+    assert.deepEqual(order, ["NVDA", "TSLA", "QQQ", "AAPL"]);
+    assert.equal(stepTicker(order, "NVDA", 1), "TSLA");
+    assert.equal(stepTicker(order, "TSLA", 1), "QQQ");
+    assert.equal(stepTicker(order, "AAPL", 1), null);
+    assert.equal(stepTicker(order, "QQQ", -1), "TSLA");
+    assert.equal(stepTicker(order, "NVDA", -1), null);
   });
 });
 
