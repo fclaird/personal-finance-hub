@@ -1,19 +1,87 @@
 import type Database from "better-sqlite3";
 
 import { logError } from "@/lib/log";
-import {
-  defaultLiveStartedAtIso,
-  dividendsForHoldingsInRange,
-} from "@/lib/dividends/forwardSnap";
+import { defaultLiveStartedAtIso, dividendsForHoldingsInRange } from "@/lib/dividends/forwardSnap";
 import { addUtcDays, isoDateUtc, iterateUtcDatesInclusive } from "@/lib/dividends/dates";
 import { fetchSchwabQuotesNormalized } from "@/lib/dividends/dividendModelQuotes";
-import { closeOnOrBeforeTs } from "@/lib/dividends/prices";
+import { dividendProducerSymbols } from "@/lib/dividends/dividendProducingFilter";
+import { isSchwabFundLike } from "@/lib/dividends/holdingCategory";
 
-import { buildSchwabDividendBook, dividendBookHoldingQuantities } from "./schwabDividendBook";
+import { aggregateBySymbol, dividendAccountWhereSql, loadLatestSchwabPositionRows } from "./schwabDividendBook";
 
-const BOOK_META_ID = "default";
+/** Keep each synchronous slice under the event-loop budget. */
+const BOOK_FORWARD_SLICE_MS = 50;
 
 type HoldingQty = { symbol: string; shares: number };
+
+const CLOSE_ON_OR_BEFORE_SQL = `
+  SELECT close
+  FROM ohlcv_points
+  WHERE provider='schwab' AND symbol=? AND interval='1d' AND ts_ms <= ?
+  ORDER BY ts_ms DESC
+  LIMIT 1
+`;
+
+function yieldEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
+function createSlicePacer(limitMs = BOOK_FORWARD_SLICE_MS): () => Promise<void> {
+  let start = Date.now();
+  return async () => {
+    if (Date.now() - start < limitMs) return;
+    await yieldEventLoop();
+    start = Date.now();
+  };
+}
+
+/**
+ * Latest in-scope snapshot ids. Changes when a holdings sync writes a new snapshot,
+ * which is the input the forward snap actually depends on.
+ */
+export function bookForwardInputFingerprint(db: Database.Database): string {
+  const rows = db
+    .prepare(
+      `
+      SELECT a.id AS accountId, hs.id AS snapshotId
+      FROM holding_snapshots hs
+      JOIN accounts a ON a.id = hs.account_id
+      JOIN (
+        SELECT account_id, MAX(as_of) AS max_as_of
+        FROM holding_snapshots
+        GROUP BY account_id
+      ) latest ON latest.account_id = hs.account_id AND latest.max_as_of = hs.as_of
+      WHERE ${dividendAccountWhereSql()}
+      ORDER BY a.id ASC, hs.id ASC
+    `,
+    )
+    .all() as Array<{ accountId: string; snapshotId: string }>;
+  if (rows.length === 0) return "none";
+  return rows.map((row) => `${row.accountId}:${row.snapshotId}`).join("|");
+}
+
+/** Share counts for the dividend book, without per-symbol enrichment or cashflow scans. */
+export function loadBookForwardHoldingQuantities(db: Database.Database): HoldingQty[] {
+  const raw = loadLatestSchwabPositionRows(db);
+  if (raw.length === 0) return [];
+  const aggregated = aggregateBySymbol(raw);
+  const producers = dividendProducerSymbols(
+    db,
+    aggregated.map((row) => row.symbol),
+  );
+  const out: HoldingQty[] = [];
+  for (const row of aggregated) {
+    if (!(row.shares > 0)) continue;
+    if (isSchwabFundLike(row.securityType, row.assetType) || producers.has(row.symbol)) {
+      out.push({ symbol: row.symbol, shares: row.shares });
+    }
+  }
+  return out;
+}
+
+const BOOK_META_ID = "default";
 
 export function ensureBookLiveStartedAt(db: Database.Database, now: Date = new Date()): string {
   const row = db
@@ -117,7 +185,11 @@ async function computeBookNavForDate(
   db: Database.Database,
   holdings: HoldingQty[],
   asOf: string,
-  opts?: { fetchLiveQuotes?: boolean },
+  opts?: {
+    fetchLiveQuotes?: boolean;
+    closeStmt?: Database.Statement;
+    pace?: () => Promise<void>;
+  },
 ): Promise<number> {
   if (holdings.length === 0) return 0;
   const endMs = new Date(`${asOf}T23:59:59.999Z`).getTime();
@@ -131,6 +203,7 @@ async function computeBookNavForDate(
         const q = quotes.get(h.symbol);
         const px = q?.last ?? q?.mark ?? q?.close ?? null;
         if (px != null && Number.isFinite(px) && px > 0) nav += h.shares * px;
+        if (opts.pace) await opts.pace();
       }
     } catch (e) {
       logError("book_forward_snap_quotes", e);
@@ -138,9 +211,12 @@ async function computeBookNavForDate(
   }
 
   if (nav <= 0) {
+    const closeStmt = opts?.closeStmt ?? db.prepare(CLOSE_ON_OR_BEFORE_SQL);
     for (const h of holdings) {
-      const px = closeOnOrBeforeTs(db, h.symbol, endMs);
-      if (px != null && Number.isFinite(px) && px > 0) nav += h.shares * px;
+      const row = closeStmt.get(h.symbol.toUpperCase(), endMs) as { close: number | null } | undefined;
+      const px = row?.close;
+      if (typeof px === "number" && Number.isFinite(px) && px > 0) nav += h.shares * px;
+      if (opts?.pace) await opts.pace();
     }
   }
 
@@ -150,12 +226,9 @@ async function computeBookNavForDate(
 export async function captureBookForwardSnap(
   db: Database.Database,
   now: Date = new Date(),
-  opts?: { fetchLiveQuotes?: boolean; asOf?: string },
+  opts?: { fetchLiveQuotes?: boolean; asOf?: string; holdings?: HoldingQty[] },
 ): Promise<{ ok: boolean; asOf: string }> {
-  const { dividendRows } = await buildSchwabDividendBook(db, {
-    fetchLiveData: opts?.fetchLiveQuotes === true,
-  });
-  const withShares = dividendBookHoldingQuantities(dividendRows);
+  const withShares = opts?.holdings ?? loadBookForwardHoldingQuantities(db);
   if (withShares.length === 0) return { ok: false, asOf: "" };
 
   const liveStartedAt = ensureBookLiveStartedAt(db, now);
@@ -180,9 +253,9 @@ export async function captureBookForwardSnap(
 export async function backfillBookForwardSnaps(
   db: Database.Database,
   now: Date = new Date(),
+  holdings?: HoldingQty[],
 ): Promise<{ filled: number }> {
-  const { dividendRows } = await buildSchwabDividendBook(db, { fetchLiveData: false });
-  const withShares = dividendBookHoldingQuantities(dividendRows);
+  const withShares = holdings ?? loadBookForwardHoldingQuantities(db);
   if (withShares.length === 0) return { filled: 0 };
 
   const liveStartedAt = ensureBookLiveStartedAt(db, now);
@@ -198,14 +271,21 @@ export async function backfillBookForwardSnaps(
 
   let filled = 0;
   const computedAt = now.toISOString();
+  const pace = createSlicePacer();
+  const closeStmt = db.prepare(CLOSE_ON_OR_BEFORE_SQL);
 
   for (const asOf of iterateUtcDatesInclusive(start, today)) {
     if (existing.has(asOf)) continue;
-    const nav = await computeBookNavForDate(db, withShares, asOf, { fetchLiveQuotes: false });
+    const nav = await computeBookNavForDate(db, withShares, asOf, {
+      fetchLiveQuotes: false,
+      closeStmt,
+      pace,
+    });
     const periodStart = periodStartExclusive(db, asOf, liveStartedAt);
     const divPeriod = dividendsForHoldingsInRange(db, withShares, periodStart, asOf);
     upsertBookForwardSnapRow(db, asOf, nav > 0 ? nav : null, divPeriod, computedAt, today);
     filled += 1;
+    await pace();
   }
 
   if (filled > 0) alignBookLiveStartedAtToFirstSnap(db);
@@ -218,8 +298,12 @@ export async function syncBookForwardSnaps(
   now: Date = new Date(),
   opts?: { fetchLiveQuotes?: boolean; backfill?: boolean },
 ): Promise<{ ok: boolean; asOf: string; backfilled: number }> {
-  const backfill = opts?.backfill !== false ? await backfillBookForwardSnaps(db, now) : { filled: 0 };
-  const snap = await captureBookForwardSnap(db, now, { fetchLiveQuotes: opts?.fetchLiveQuotes });
+  const holdings = loadBookForwardHoldingQuantities(db);
+  if (holdings.length === 0) return { ok: false, asOf: "", backfilled: 0 };
+  await yieldEventLoop();
+  const backfill =
+    opts?.backfill !== false ? await backfillBookForwardSnaps(db, now, holdings) : { filled: 0 };
+  const snap = await captureBookForwardSnap(db, now, { fetchLiveQuotes: opts?.fetchLiveQuotes, holdings });
   alignBookLiveStartedAtToFirstSnap(db);
   return { ok: snap.ok, asOf: snap.asOf, backfilled: backfill.filled };
 }

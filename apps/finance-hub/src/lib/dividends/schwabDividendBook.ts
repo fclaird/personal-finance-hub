@@ -93,18 +93,20 @@ export function loadLatestSchwabPositionRows(db: Database.Database, flavor?: Fla
         hs.as_of AS snapshotAsOf,
         s.security_type AS securityType,
         p.metadata_json AS metadataJson
-      FROM positions p
-      JOIN holding_snapshots hs ON hs.id = p.snapshot_id
+      FROM holding_snapshots hs
       JOIN accounts a ON a.id = hs.account_id
+      JOIN (
+        SELECT account_id, MAX(as_of) AS max_as_of
+        FROM holding_snapshots
+        GROUP BY account_id
+      ) latest ON latest.account_id = hs.account_id AND latest.max_as_of = hs.as_of
+      JOIN positions p ON p.snapshot_id = hs.id
       JOIN securities s ON s.id = p.security_id
       WHERE ${dividendAccountWhereSql(flavor)}
         AND s.security_type NOT IN ('cash', 'option')
         AND p.quantity > 0
         AND s.symbol IS NOT NULL
         AND TRIM(s.symbol) != ''
-        AND hs.as_of = (
-          SELECT MAX(hs2.as_of) FROM holding_snapshots hs2 WHERE hs2.account_id = a.id
-        )
       ORDER BY symbol ASC, a.name ASC
     `,
     )

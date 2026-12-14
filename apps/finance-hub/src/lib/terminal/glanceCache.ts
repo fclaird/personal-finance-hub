@@ -21,6 +21,11 @@ export function glanceCacheKey(flavor: FlavorId): string {
 const FRESH_MS_OPEN = 30_000;
 const FRESH_MS_CLOSED = 5 * 60_000;
 
+/** Closed sessions use the same window as the reader so a warm tick does not rebuild a fresh cache. */
+export function glanceWarmFreshMs(now: Date): number {
+  return isUsEquityRegularSessionOpen(now) ? FRESH_MS_OPEN : FRESH_MS_CLOSED;
+}
+
 export type GlancePayload = {
   ok: true;
   session: {
@@ -148,7 +153,7 @@ export async function getGlancePayloadCached(now: Date = new Date(), flavor: Fla
   }
 
   const ageMs = now.getTime() - new Date(row!.updated_at).getTime();
-  const freshMs = isUsEquityRegularSessionOpen(now) ? FRESH_MS_OPEN : FRESH_MS_CLOSED;
+  const freshMs = glanceWarmFreshMs(now);
   if (ageMs > freshMs) {
     void rebuildAndStore(now, sessionYmd, flavor).catch((e) => logError("glance_cache_revalidate", e));
   }
@@ -161,7 +166,7 @@ export async function warmGlanceCache(now: Date = new Date()): Promise<void> {
       const sessionYmd = glanceSessionYmd(now);
       const row = readCacheRow(getDb(), glanceCacheKey(flavor), sessionYmd);
       const ageMs = row ? now.getTime() - new Date(row.updated_at).getTime() : Infinity;
-      if (ageMs > FRESH_MS_OPEN) {
+      if (ageMs > glanceWarmFreshMs(now)) {
         await rebuildAndStore(now, sessionYmd, flavor);
       }
     } catch (e) {
