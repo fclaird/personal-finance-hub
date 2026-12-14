@@ -26,6 +26,8 @@ type StageProps = {
   trendExtend: TrendExtend;
   onFinished: () => void;
   onVisibleRange: (range: { from: number; to: number; height: number }) => void;
+  logScale: boolean;
+  onToggleLog: () => void;
   book: BookOverlay | null;
   bookVisible: boolean;
   profile: ProfileBin[] | null;
@@ -111,7 +113,10 @@ export function ChartStage(props: StageProps) {
         layout: { background: { type: lwc.ColorType.Solid, color: CHART_BG }, textColor: CHART_TEXT, fontSize: 12 },
         grid: { vertLines: { color: CHART_GRID }, horzLines: { color: CHART_GRID } },
         crosshair: { mode: lwc.CrosshairMode.Normal },
-        rightPriceScale: { borderColor: CHART_BORDER },
+        rightPriceScale: {
+          borderColor: CHART_BORDER,
+          mode: propsRef.current.logScale ? lwc.PriceScaleMode.Logarithmic : lwc.PriceScaleMode.Normal,
+        },
         timeScale: { borderColor: CHART_BORDER, timeVisible: typeof propsRef.current.model.candles[0]?.time === "number", secondsVisible: false, rightOffset: 6 },
       });
       const line = (color: string, width: 1 | 2 | 3 | 4) =>
@@ -229,8 +234,11 @@ export function ChartStage(props: StageProps) {
     applyLine(bag.bmsbSma, model.bmsbSma, colors.bmsbSma, colors.bmsbSmaWidth, settingsVisible.bmsbSma);
     applyLine(bag.bmsbEma, model.bmsbEma, colors.bmsbEma, colors.bmsbEmaWidth, settingsVisible.bmsbEma);
     applyLine(bag.vwap, model.vwap, colors.vwap, colors.vwapWidth, settingsVisible.vwap);
-    bag.chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.08, bottom: settingsVisible.volume ? 0.22 : 0.08 } });
-    bag.chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+    bag.chart.priceScale("right").applyOptions({
+      scaleMargins: { top: 0.08, bottom: settingsVisible.volume ? 0.22 : 0.08 },
+      mode: props.logScale ? bag.lwc.PriceScaleMode.Logarithmic : bag.lwc.PriceScaleMode.Normal,
+    });
+    bag.chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 }, mode: bag.lwc.PriceScaleMode.Normal });
     for (const line of bag.priceLines) bag.candles.removePriceLine(line);
     bag.priceLines = [];
     if (props.bookVisible && props.book) {
@@ -275,7 +283,7 @@ export function ChartStage(props: StageProps) {
     } catch (error) {
       console.error("chart series", error);
     }
-  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible]);
+  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale]);
 
   paintRef.current = () => {
     const canvas = canvasRef.current;
@@ -531,6 +539,20 @@ export function ChartStage(props: StageProps) {
   return (
     <div ref={hostRef} className="absolute inset-0" data-chart-stage>
       <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-10" />
+      <button
+        type="button"
+        aria-pressed={props.logScale}
+        aria-label="Logarithmic price scale"
+        title={props.logScale ? "Logarithmic price scale" : "Linear price scale"}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={props.onToggleLog}
+        className={
+          "absolute bottom-1 right-1 z-20 h-5 rounded border px-1.5 text-[10px] font-semibold lowercase tracking-wide " +
+          (props.logScale ? "border-zinc-200 bg-zinc-800 text-zinc-100" : "border-zinc-500 bg-zinc-950 text-zinc-300")
+        }
+      >
+        log
+      </button>
       {textAt ? (
         <form
           className="absolute z-20"

@@ -68,6 +68,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [pen, setPen] = useState<DrawStyle>(DEFAULT_DRAW_STYLE);
   const [tool, setTool] = useState<ChartTool>("crosshair");
   const [magnet, setMagnet] = useState(false);
+  const [logScale, setLogScale] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [gear, setGear] = useState<ChartGearId>(null);
@@ -108,6 +109,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       setChangeMode(prefs.changeMode);
       setExtendedHours(prefs.extendedHours);
       setMagnet(prefs.magnet);
+      setLogScale(prefs.logScale);
       setPen(prefs.pen);
       setTrendExtend(prefs.trendExtend);
       const savedRecent = localStorage.getItem(RECENT_KEY);
@@ -127,10 +129,11 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       extendedHours,
       changeMode,
       magnet,
+      logScale,
       pen,
       trendExtend,
     });
-  }, [settings, settingsReady, interval, changeMode, extendedHours, magnet, pen, trendExtend]);
+  }, [settings, settingsReady, interval, changeMode, extendedHours, magnet, logScale, pen, trendExtend]);
 
   useEffect(() => {
     void fetch("/api/charts/watchlist", { cache: "no-store" })
@@ -703,6 +706,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                 onDrawingsChange={(drawings) => updateDocument({ ...document, drawings })}
                 onVisibleRange={setVisibleRange}
                 sessionShades={sessionShades}
+                logScale={logScale}
+                onToggleLog={() => setLogScale((value) => !value)}
               />
             ) : (
               <div className="flex h-full items-center justify-center text-sm text-zinc-300">{loading ? "Loading candles…" : (error ?? "No candles")}</div>

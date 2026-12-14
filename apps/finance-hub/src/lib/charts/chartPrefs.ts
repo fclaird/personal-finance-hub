@@ -20,6 +20,8 @@ export type ChartPrefs = {
   extendedHours: boolean;
   changeMode: ChangeMode;
   magnet: boolean;
+  /** Logarithmic price scale. Missing or anything other than true stays linear. */
+  logScale: boolean;
   pen: DrawStyle;
   trendExtend: TrendExtend;
 };
@@ -37,6 +39,7 @@ export function defaultChartPrefs(): ChartPrefs {
     extendedHours: true,
     changeMode: "percent",
     magnet: false,
+    logScale: false,
     pen: { ...DEFAULT_DRAW_STYLE },
     trendExtend: "none",
   };
@@ -88,6 +91,7 @@ export function sanitizeChartPrefs(raw: unknown): ChartPrefs {
     extendedHours,
     changeMode,
     magnet,
+    logScale: src.logScale === true,
     pen: src.pen === undefined ? base.pen : sanitizePen(src.pen),
     trendExtend: src.trendExtend === undefined ? base.trendExtend : sanitizeExtend(src.trendExtend),
   };

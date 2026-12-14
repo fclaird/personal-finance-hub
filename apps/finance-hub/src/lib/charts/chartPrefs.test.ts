@@ -27,6 +27,7 @@ describe("chart prefs defaults", () => {
     assert.equal(prefs.extendedHours, true);
     assert.equal(prefs.changeMode, "percent");
     assert.equal(prefs.magnet, false);
+    assert.equal(prefs.logScale, false);
     assert.deepEqual(prefs.pen, DEFAULT_DRAW_STYLE);
     assert.equal(prefs.trendExtend, "none");
     assert.equal(prefs.indicators.ichimoku.laggingVisible, true);
@@ -58,6 +59,7 @@ describe("chart prefs round trip", () => {
     edited.extendedHours = false;
     edited.changeMode = "dollars";
     edited.magnet = true;
+    edited.logScale = true;
     edited.pen = { color: "#FBBF24", width: 4, dash: "dashed" };
     edited.trendExtend = "both";
     writeChartPrefs(storage, edited);
@@ -77,8 +79,32 @@ describe("chart prefs round trip", () => {
     assert.equal(restored.extendedHours, false);
     assert.equal(restored.changeMode, "dollars");
     assert.equal(restored.magnet, true);
+    assert.equal(restored.logScale, true);
+    assert.equal(restored.version, 2);
     assert.deepEqual(restored.pen, { color: "#FBBF24", width: 4, dash: "dashed" });
     assert.equal(restored.trendExtend, "both");
+  });
+
+  it("defaults a missing log field to linear without resetting the saved ribbon", () => {
+    const storage = memory();
+    storage.setItem(
+      CHART_PREFS_KEY,
+      JSON.stringify({
+        version: 2,
+        interval: "60m",
+        indicators: {
+          ichimoku: { laggingVisible: false },
+          ma: [{ period: 20, type: "sma", basis: "day", color: "#112233", width: 2, visible: true }],
+        },
+      }),
+    );
+    const restored = readChartPrefs(storage);
+    assert.equal(restored.logScale, false);
+    assert.equal(restored.version, 2);
+    assert.equal(restored.interval, "60m");
+    assert.equal(restored.indicators.ichimoku.laggingVisible, false);
+    assert.equal(restored.indicators.ma[0]!.color, "#112233");
+    assert.equal(restored.indicators.ma.length, 1);
   });
 
   it("drops a bad interval, pen, and extend without clearing the saved ribbon", () => {
