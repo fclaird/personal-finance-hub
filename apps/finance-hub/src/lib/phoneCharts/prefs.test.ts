@@ -41,4 +41,28 @@ describe("phone local settings", () => {
     assert.equal(readPhoneDrawings(storage, "TSLA")[0]?.extend, "both");
     assert.equal(readPhoneDrawings(storage, "AMD").length, 0);
   });
+
+  it("round-trips a trendline whose endpoint is in the future", () => {
+    const storage = memory();
+    const futureUnix = 1_893_456_000;
+    writePhoneDrawings(storage, "QQQ", [
+      {
+        id: "future",
+        type: "trend",
+        a: { time: "2026-12-14", price: 610.25 },
+        b: { time: futureUnix, price: 640 },
+        extend: "right",
+        color: "#E4E4E7",
+        width: 2,
+        dash: "solid",
+      },
+    ]);
+    const loaded = readPhoneDrawings(storage, "QQQ")[0];
+    assert.equal(loaded?.type, "trend");
+    if (loaded?.type !== "trend") return;
+    assert.equal(loaded.a.time, "2026-12-14");
+    assert.equal(loaded.a.price, 610.25);
+    assert.equal(loaded.b.time, futureUnix);
+    assert.equal(loaded.b.price, 640);
+  });
 });

@@ -69,6 +69,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [pen, setPen] = useState<DrawStyle>(DEFAULT_DRAW_STYLE);
   const [tool, setTool] = useState<ChartTool>("crosshair");
   const [magnet, setMagnet] = useState(false);
+  const [logScale, setLogScale] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [gear, setGear] = useState<ChartGearId>(null);
@@ -103,6 +104,17 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     router.replace(`/charts/${symbol}`);
   }, [ticker, symbol, router]);
 
+  function applyPrefs(prefs: ChartPrefs) {
+    setSettings(prefs.indicators);
+    setInterval(prefs.interval);
+    setChangeMode(prefs.changeMode);
+    setExtendedHours(prefs.extendedHours);
+    setMagnet(prefs.magnet);
+    setLogScale(prefs.logScale);
+    setPen(prefs.pen);
+    setTrendExtend(prefs.trendExtend);
+  }
+
   useEffect(() => {
     try {
       const prefs = readChartPrefs(localStorage);
@@ -111,6 +123,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       setChangeMode(prefs.changeMode);
       setExtendedHours(prefs.extendedHours);
       setMagnet(prefs.magnet);
+      setLogScale(prefs.logScale);
       setPen(prefs.pen);
       setTrendExtend(prefs.trendExtend);
       const savedRecent = localStorage.getItem(RECENT_KEY);
@@ -142,16 +155,6 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     };
   }, []);
 
-  function applyPrefs(prefs: ChartPrefs) {
-    setSettings(prefs.indicators);
-    setInterval(prefs.interval);
-    setChangeMode(prefs.changeMode);
-    setExtendedHours(prefs.extendedHours);
-    setMagnet(prefs.magnet);
-    setPen(prefs.pen);
-    setTrendExtend(prefs.trendExtend);
-  }
-
   useEffect(() => {
     if (!settingsReady) return;
     const prefs: ChartPrefs = {
@@ -161,6 +164,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       extendedHours,
       changeMode,
       magnet,
+      logScale,
       pen,
       trendExtend,
     };
@@ -173,7 +177,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         body: JSON.stringify(prefs),
       });
     }, 400);
-  }, [settings, settingsReady, interval, changeMode, extendedHours, magnet, pen, trendExtend]);
+  }, [settings, settingsReady, interval, changeMode, extendedHours, magnet, logScale, pen, trendExtend]);
 
   useEffect(() => {
     void fetch("/api/charts/watchlist", { cache: "no-store" })
@@ -751,6 +755,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
               <ChartStage
                 key={`${symbol}-${interval}-${intradayChart && extendedHours ? "ext" : "rth"}`}
                 model={model}
+                interval={interval}
                 tool={tool}
                 magnet={magnet}
                 locked={document.locked}
@@ -772,6 +777,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                 onDrawingsChange={(drawings) => updateDocument({ ...document, drawings })}
                 onVisibleRange={setVisibleRange}
                 sessionShades={sessionShades}
+                logScale={logScale}
+                onToggleLog={() => setLogScale((value) => !value)}
               />
             ) : (
               <div className="flex h-full items-center justify-center text-sm text-zinc-300">{loading ? "Loading candles…" : (error ?? "No candles")}</div>

@@ -129,3 +129,72 @@ export function alignMaToChart(
 export function maBasisOf(basis: MaBasis | undefined): MaBasis {
   return basis === "day" || basis === "week" ? basis : "bar";
 }
+
+function sortedDaily(daily: readonly DatedClose[]): DatedClose[] {
+  return daily
+    .filter((bar) => /^\d{4}-\d{2}-\d{2}$/.test(bar.time) && Number.isFinite(bar.close))
+    .slice()
+    .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+}
+
+/**
+ * Intraday daily SMA. For a bar on day D the value is the mean of the prior
+ * `period - 1` completed daily closes plus this bar's close as day D.
+ * The last bar of the session matches the true daily SMA when its close is that day's close.
+ * Fewer than `period - 1` completed days stays null.
+ */
+export function blendedDailySma(
+  bars: readonly { time: ChartTime; close: number }[],
+  daily: readonly DatedClose[],
+  period: number,
+): Array<number | null> {
+  if (period < 1) return bars.map(() => null);
+  const completed = sortedDaily(daily);
+  const need = period - 1;
+  let cursor = 0;
+  return bars.map((bar) => {
+    const day = chartBarDate(bar.time);
+    if (!day || !Number.isFinite(bar.close)) return null;
+    while (cursor < completed.length && completed[cursor]!.time < day) cursor += 1;
+    if (cursor < need) return null;
+    let sum = 0;
+    for (let i = cursor - need; i < cursor; i++) sum += completed[i]!.close;
+    return (sum + bar.close) / period;
+  });
+}
+
+function weeklyCloseSeries(daily: readonly DatedClose[]): DatedClose[] {
+  const order: string[] = [];
+  const close = new Map<string, number>();
+  for (const bar of sortedDaily(daily)) {
+    const key = mondayKey(bar.time);
+    if (!close.has(key)) order.push(key);
+    close.set(key, bar.close);
+  }
+  return order.map((time) => ({ time, close: close.get(time)! }));
+}
+
+/**
+ * Weekly SMA on a daily or intraday bar. Prior `period - 1` completed weekly
+ * closes, plus this bar's close standing in for the current week.
+ */
+export function blendedWeeklySma(
+  bars: readonly { time: ChartTime; close: number }[],
+  daily: readonly DatedClose[],
+  period: number,
+): Array<number | null> {
+  if (period < 1) return bars.map(() => null);
+  const weeks = weeklyCloseSeries(daily);
+  const need = period - 1;
+  let cursor = 0;
+  return bars.map((bar) => {
+    const day = chartBarDate(bar.time);
+    if (!day || !Number.isFinite(bar.close)) return null;
+    const week = mondayKey(day);
+    while (cursor < weeks.length && weeks[cursor]!.time < week) cursor += 1;
+    if (cursor < need) return null;
+    let sum = 0;
+    for (let i = cursor - need; i < cursor; i++) sum += weeks[i]!.close;
+    return (sum + bar.close) / period;
+  });
+}
