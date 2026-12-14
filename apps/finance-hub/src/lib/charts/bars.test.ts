@@ -85,4 +85,22 @@ describe("chart model displacement", () => {
     assert.ok(plotted);
     assert.equal(plotted!.value, model.valuesAt(source).leadingA);
   });
+
+  it("seeds an EMA ribbon line from the first period instead of an SMA", () => {
+    const candles: ChartCandle[] = Array.from({ length: 5 }, (_, i) => ({
+      time: addBusinessDays("2024-01-02", i),
+      open: 1,
+      high: 1,
+      low: 1,
+      close: i + 1,
+      volume: 1,
+    }));
+    const settings = {
+      ...DEFAULT_INDICATORS,
+      ma: [{ period: 3, type: "ema" as const, color: "#FFFFFF", width: 2 as const, visible: true }],
+    };
+    const model = buildChartModel(candles, "1d", settings, null);
+    assert.equal(model.mas.length, 1);
+    assert.equal(model.mas[0]![0]!.value, 2);
+  });
 });

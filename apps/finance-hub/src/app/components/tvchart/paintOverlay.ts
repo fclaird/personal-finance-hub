@@ -1,4 +1,5 @@
-import { CLOUD_BEAR, CLOUD_BULL } from "@/lib/charts/palette";
+import { sessionShadeRects, type SessionShade } from "@/lib/charts/extendedHours";
+import { CLOUD_BEAR, CLOUD_BULL, SESSION_AFTER_HOURS, SESSION_PREMARKET } from "@/lib/charts/palette";
 import { distToSegment, fibPrices, hexToRgba, type Drawing, type DrawPoint } from "@/lib/charts/drawings";
 import type { BandPoint, CloudPoint } from "@/lib/charts/model";
 import type { ProfileBin } from "@/lib/charts/volumeProfile";
@@ -63,6 +64,24 @@ function fillQuad(
   ctx.lineTo(x1, y1b);
   ctx.closePath();
   ctx.fill();
+}
+
+export function paintSessionShades(
+  ctx: CanvasRenderingContext2D,
+  shades: readonly SessionShade[],
+  xOf: (time: number) => number | null,
+  halfBar: number,
+  plotWidth: number,
+  plotHeight: number,
+) {
+  const rects = sessionShadeRects(shades, xOf, halfBar, plotWidth, plotHeight);
+  if (rects.length === 0) return;
+  ctx.save();
+  for (const rect of rects) {
+    ctx.fillStyle = rect.kind === "premarket" ? SESSION_PREMARKET : SESSION_AFTER_HOURS;
+    ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+  }
+  ctx.restore();
 }
 
 export function paintBands(

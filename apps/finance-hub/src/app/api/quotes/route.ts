@@ -8,6 +8,7 @@ import { normalizeSchwabQuoteSymbol } from "@/lib/market/schwabSymbol";
 import { schwabCompanyNameFromQuoteEntry } from "@/lib/schwab/quoteCompanyName";
 import { fetchSchwabQuotesResponse } from "@/lib/schwab/quotesFetch";
 import { schwabQuoteObjectFromEntry } from "@/lib/schwab/quoteEntry";
+import { extendedPriceFromSchwabEntry } from "@/lib/charts/extendedQuote";
 
 function asNumber(v: unknown): number | null {
   if (typeof v === "number" && Number.isFinite(v)) return v;
@@ -42,6 +43,8 @@ export type NormalizedQuote = {
   week52High: number | null;
   week52Low: number | null;
   companyName?: string | null;
+  /** Schwab `extended.lastPrice` / `mark`, when that layer is present. Does not replace `last`. */
+  extendedPrice?: number | null;
   updatedAt: string;
 };
 
@@ -76,6 +79,7 @@ export async function POST(req: Request) {
             week52High: null,
             week52Low: null,
             companyName,
+            extendedPrice: null,
             updatedAt: nowIso,
           });
           continue;
@@ -123,6 +127,7 @@ export async function POST(req: Request) {
           week52High,
           week52Low,
           companyName,
+          extendedPrice: extendedPriceFromSchwabEntry(entry),
           updatedAt: nowIso,
         });
     }

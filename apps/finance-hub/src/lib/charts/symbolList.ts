@@ -81,6 +81,39 @@ const SIZE_BUCKET_RANK: Record<SizeBucket, number> = {
  * Biggest size bucket first. Rows that share a bucket keep the order they arrived in,
  * so a caller can pass largest-exposure-first and not attach the dollar size.
  */
+export type ChartListTab = "book" | "watchlist";
+
+export const CHART_LIST_STORAGE_KEY = "fh.chart.list.v1";
+
+/** Book unless the user has explicitly chosen the watchlist. */
+export function readChartList(storage: { getItem(key: string): string | null }): ChartListTab {
+  return storage.getItem(CHART_LIST_STORAGE_KEY) === "watchlist" ? "watchlist" : "book";
+}
+
+export function writeChartList(storage: { setItem(key: string, value: string): void }, tab: ChartListTab): void {
+  storage.setItem(CHART_LIST_STORAGE_KEY, tab);
+}
+
+/** The rows Up/Down should walk. A book refresh does not change a watchlist choice. */
+export function symbolsForChartList(tab: ChartListTab, book: readonly string[], watchlist: readonly string[]): readonly string[] {
+  return tab === "watchlist" ? watchlist : book;
+}
+
+/**
+ * Previous (-1) or next (+1) ticker in the list that is on screen.
+ * Stops at the ends. An empty list stays put. A ticker that is not in the list
+ * enters at the first row when moving down, and at the last row when moving up.
+ */
+export function stepTicker(symbols: readonly string[], current: string, direction: -1 | 1): string | null {
+  if (symbols.length === 0) return null;
+  const needle = current.trim().toUpperCase();
+  const index = symbols.findIndex((item) => item.trim().toUpperCase() === needle);
+  if (index < 0) return direction > 0 ? symbols[0]! : symbols[symbols.length - 1]!;
+  const next = index + direction;
+  if (next < 0 || next >= symbols.length) return null;
+  return symbols[next]!;
+}
+
 export function sortBySizeBucket<T extends { bucket: SizeBucket }>(rows: readonly T[]): T[] {
   return rows
     .map((row, index) => ({ row, index }))

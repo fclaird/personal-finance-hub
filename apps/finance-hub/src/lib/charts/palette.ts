@@ -27,6 +27,10 @@ export const BMSB_SMA = "#FFB300";
 export const BMSB_EMA = "#00E676";
 export const VWAP_COLOR = "#FFEB3B";
 
+/** Extended-session washes. Light enough that candles stay readable on #131722. */
+export const SESSION_PREMARKET = "rgba(176, 206, 240, 0.16)";
+export const SESSION_AFTER_HOURS = "rgba(232, 196, 140, 0.14)";
+
 export const CALL_STRIKE = "#26C6DA";
 export const PUT_STRIKE = "#CE93D8";
 export const EXPIRY_MARK = "#E4E4E7";

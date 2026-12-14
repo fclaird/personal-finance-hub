@@ -10,7 +10,12 @@ import {
   formatListChange,
   readChangeMode,
   sortByExposure,
+  CHART_LIST_STORAGE_KEY,
+  readChartList,
   sortBySizeBucket,
+  stepTicker,
+  symbolsForChartList,
+  writeChartList,
 } from "@/lib/charts/symbolList";
 import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib/charts/volumeProfile";
 
@@ -74,6 +79,51 @@ describe("book sort and day change", () => {
     assert.equal(formatListChange(down, "dollars"), "-10.00");
     assert.equal(formatListChange(missing, "percent"), "—");
     assert.equal(readChangeMode({ getItem: () => null }), "percent");
+  });
+});
+
+describe("ticker list step", () => {
+  const symbols = ["NVDA", "TSLA", "AAPL"];
+
+  it("moves to the next and previous row and stops at the ends", () => {
+    assert.equal(stepTicker(symbols, "NVDA", 1), "TSLA");
+    assert.equal(stepTicker(symbols, "TSLA", 1), "AAPL");
+    assert.equal(stepTicker(symbols, "AAPL", 1), null);
+    assert.equal(stepTicker(symbols, "AAPL", -1), "TSLA");
+    assert.equal(stepTicker(symbols, "NVDA", -1), null);
+    assert.equal(stepTicker([], "NVDA", 1), null);
+  });
+
+  it("matches tickers ignoring case and enters a list that does not contain the current symbol", () => {
+    assert.equal(stepTicker(symbols, "tsla", 1), "AAPL");
+    assert.equal(stepTicker(symbols, "SPY", 1), "NVDA");
+    assert.equal(stepTicker(symbols, "SPY", -1), "AAPL");
+  });
+});
+
+describe("chart list selection", () => {
+  it("keeps the watchlist selected after a remount and a book refresh", () => {
+    const box = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => box.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        box.set(key, value);
+      },
+    };
+    assert.equal(readChartList(storage), "book");
+    writeChartList(storage, "watchlist");
+    assert.equal(box.get(CHART_LIST_STORAGE_KEY), "watchlist");
+    const watchlist = ["SPY", "QQQ"];
+    const selected = readChartList(storage);
+    assert.equal(selected, "watchlist");
+    assert.deepEqual(symbolsForChartList(selected, ["AAA"], watchlist), watchlist);
+    const refreshed = readChartList(storage);
+    assert.equal(refreshed, "watchlist");
+    assert.deepEqual(symbolsForChartList(refreshed, ["AAA", "TSLA"], watchlist), watchlist);
+    writeChartList(storage, "book");
+    assert.equal(readChartList(storage), "book");
+    box.set(CHART_LIST_STORAGE_KEY, "positions");
+    assert.equal(readChartList(storage), "book");
   });
 });
 

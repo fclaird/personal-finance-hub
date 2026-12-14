@@ -18,14 +18,22 @@ import {
 
 export type LineWidthSetting = 1 | 2 | 3 | 4;
 
+export type MaType = "sma" | "ema";
+
 export type MaSetting = {
   period: number;
+  type: MaType;
   color: string;
   width: LineWidthSetting;
   visible: boolean;
 };
 
+/** Cap so the chart can keep a fixed pool of line series. */
+export const MAX_MA_LINES = 8;
+
 export type IndicatorSettings = {
+  /** Master switch for the moving-average ribbon. Per-line `visible` still applies when this is on. */
+  maVisible: boolean;
   ma: MaSetting[];
   ichimoku: {
     visible: boolean;
@@ -87,11 +95,12 @@ export type IndicatorSettings = {
 };
 
 export const DEFAULT_INDICATORS: IndicatorSettings = {
+  maVisible: true,
   ma: [
-    { period: 20, color: SMA_20, width: 2, visible: true },
-    { period: 50, color: SMA_50, width: 2, visible: true },
-    { period: 100, color: SMA_100, width: 2, visible: true },
-    { period: 200, color: SMA_200, width: 2, visible: true },
+    { period: 20, type: "sma", color: SMA_20, width: 2, visible: true },
+    { period: 50, type: "sma", color: SMA_50, width: 2, visible: true },
+    { period: 100, type: "sma", color: SMA_100, width: 2, visible: true },
+    { period: 200, type: "sma", color: SMA_200, width: 2, visible: true },
   ],
   ichimoku: {
     visible: true,
@@ -181,16 +190,8 @@ function flag(value: unknown, fallback: boolean): boolean {
 export function sanitizeIndicatorSettings(raw: unknown): IndicatorSettings {
   const base = DEFAULT_INDICATORS;
   const src = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const maRaw = Array.isArray(src.ma) ? src.ma : [];
-  const ma = base.ma.map((item, i) => {
-    const row = maRaw[i] && typeof maRaw[i] === "object" ? (maRaw[i] as Record<string, unknown>) : {};
-    return {
-      period: clampInt(row.period, 1, 400, item.period),
-      color: colorOr(row.color, item.color),
-      width: clampWidth(row.width, item.width),
-      visible: flag(row.visible, item.visible),
-    };
-  });
+  const ma = Array.isArray(src.ma) ? sanitizeMaList(src.ma) : base.ma.map((row) => ({ ...row }));
+  const maVisible = flag(src.maVisible, true);
   const ich = src.ichimoku && typeof src.ichimoku === "object" ? (src.ichimoku as Record<string, unknown>) : {};
   const bb = src.bb && typeof src.bb === "object" ? (src.bb as Record<string, unknown>) : {};
   const bmsb = src.bmsb && typeof src.bmsb === "object" ? (src.bmsb as Record<string, unknown>) : {};
@@ -199,6 +200,7 @@ export function sanitizeIndicatorSettings(raw: unknown): IndicatorSettings {
   const profile = src.profile && typeof src.profile === "object" ? (src.profile as Record<string, unknown>) : {};
   const book = src.book && typeof src.book === "object" ? (src.book as Record<string, unknown>) : {};
   return {
+    maVisible,
     ma,
     ichimoku: {
       visible: flag(ich.visible, base.ichimoku.visible),
@@ -302,10 +304,14 @@ export type IndicatorResetKey = "ma" | "ichimoku" | "bb" | "bmsb" | "vwap" | "vo
 
 export function resetIndicator(settings: IndicatorSettings, key: IndicatorResetKey, maIndex?: number): IndicatorSettings {
   if (key === "ma") {
-    const index = maIndex ?? 0;
+    if (maIndex == null) {
+      return { ...settings, maVisible: true, ma: DEFAULT_INDICATORS.ma.map((row) => ({ ...row })) };
+    }
+    const fallback = DEFAULT_INDICATORS.ma[maIndex];
+    if (!fallback) return settings;
     return {
       ...settings,
-      ma: settings.ma.map((row, i) => (i === index ? { ...DEFAULT_INDICATORS.ma[i]! } : row)),
+      ma: settings.ma.map((row, i) => (i === maIndex ? { ...fallback } : row)),
     };
   }
   if (key === "ichimoku") return { ...settings, ichimoku: { ...DEFAULT_INDICATORS.ichimoku } };
@@ -314,6 +320,25 @@ export function resetIndicator(settings: IndicatorSettings, key: IndicatorResetK
   if (key === "vwap") return { ...settings, vwap: { ...DEFAULT_INDICATORS.vwap } };
   if (key === "volume") return { ...settings, volume: { ...DEFAULT_INDICATORS.volume } };
   return { ...settings, profile: { ...DEFAULT_INDICATORS.profile } };
+}
+
+function sanitizeMaList(raw: unknown[]): MaSetting[] {
+  const out: MaSetting[] = [];
+  for (const item of raw) {
+    if (out.length >= MAX_MA_LINES) break;
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const fallback = DEFAULT_INDICATORS.ma[out.length] ?? DEFAULT_INDICATORS.ma[DEFAULT_INDICATORS.ma.length - 1]!;
+    const type: MaType = row.type === "ema" ? "ema" : "sma";
+    out.push({
+      period: clampInt(row.period, 1, 400, fallback.period),
+      type,
+      color: colorOr(row.color, fallback.color),
+      width: clampWidth(row.width, fallback.width),
+      visible: flag(row.visible, true),
+    });
+  }
+  return out;
 }
 
 function shown(master: boolean, part: boolean): boolean {
@@ -326,7 +351,7 @@ export function indicatorVisibility(settings: IndicatorSettings) {
   const bb = settings.bb;
   const band = settings.bmsb;
   return {
-    ma: settings.ma.map((row) => row.visible),
+    ma: settings.ma.map((row) => settings.maVisible && row.visible),
     conversion: shown(ich.visible, ich.conversionVisible),
     base: shown(ich.visible, ich.baseVisible),
     spanA: shown(ich.visible, ich.spanAVisible),
