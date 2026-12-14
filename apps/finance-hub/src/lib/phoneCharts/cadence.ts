@@ -3,8 +3,12 @@ import { createHash } from "node:crypto";
 import { stableDrawingBook } from "@/lib/phoneCharts/drawings";
 import type { PhoneMaRibbon, PhonePush } from "@/lib/phoneCharts/protocol";
 
-/** At most one push per half hour while the cash session is open. */
-export const PHONE_PUSH_RTH_MS = 30 * 60 * 1000;
+/**
+ * At most one push per five minutes while the cash session is open.
+ * 6.5h × 12 = 78 bundle writes if every window changes, plus about 6 off-hours
+ * writes. With sync-on-open that stays under 150 KV writes a day, one `bundle` key.
+ */
+export const PHONE_PUSH_RTH_MS = 5 * 60 * 1000;
 
 /** At most one push per three hours when the cash session is closed. */
 export const PHONE_PUSH_OFF_MS = 3 * 60 * 60 * 1000;
@@ -23,9 +27,16 @@ export function phoneContentHash(push: PhonePush): string {
     }
     bars[symbol] = next;
   }
+  const quotes: Record<string, unknown> = {};
+  for (const symbol of Object.keys(push.snapshot.quotes ?? {}).sort()) {
+    const quote = push.snapshot.quotes?.[symbol];
+    if (!quote) continue;
+    quotes[symbol] = [quote.mark, quote.last, quote.close, quote.change, quote.changePercent, quote.extendedPrice];
+  }
   const payload: Record<string, unknown> = {
     book: push.snapshot.book,
     watchlist: push.snapshot.watchlist,
+    quotes,
     bars,
     drawings: stableDrawingBook(push.drawings),
   };

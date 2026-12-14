@@ -18,11 +18,27 @@ export type PhoneBookRow = {
   lines: PhoneLine[];
 };
 
-/** Book, watchlist, and strike sides. No dollars, counts, quantities, or account ids. */
+/**
+ * Live quote for one symbol. `mark` is the Schwab mark (last when mark is absent).
+ * `changePercent` is the broker fraction (0.01 = 1%), matching POST /api/quotes.
+ * No counts, quantities, or account ids.
+ */
+export type PhoneQuote = {
+  mark: number | null;
+  last: number | null;
+  close: number | null;
+  change: number | null;
+  changePercent: number | null;
+  extendedPrice: number | null;
+  updatedAt: string;
+};
+
+/** Book, watchlist, strike sides, and live quotes. No counts, quantities, or account ids. */
 export type PhoneSnapshot = {
   asOf: string;
   book: PhoneBookRow[];
   watchlist: string[];
+  quotes?: Record<string, PhoneQuote>;
 };
 
 export type PhoneSeries = {

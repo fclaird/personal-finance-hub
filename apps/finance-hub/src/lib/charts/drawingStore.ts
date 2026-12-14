@@ -26,6 +26,8 @@ export function writeDrawingDocument(db: Database.Database, symbol: string, docu
 /** Drawings for the phone bundle. Empty documents are left out. Symbols keep the caller's order. */
 export function listPhoneDrawings(db: Database.Database, symbols: readonly string[]): Record<string, Drawing[]> {
   const out: Record<string, Drawing[]> = {};
+  const table = db.prepare(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'chart_drawings'`).get();
+  if (!table) return out;
   const stmt = db.prepare(`SELECT document_json FROM chart_drawings WHERE symbol = ?`);
   const seen = new Set<string>();
   for (const raw of symbols) {

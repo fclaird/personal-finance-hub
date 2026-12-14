@@ -110,7 +110,29 @@ describe("phone bundle drawings", () => {
       ma: DEFAULT_INDICATORS.ma.map((line, index) => (index === 0 ? { ...line, period: 21, type: "ema" as const } : line)),
     };
     writeStoredChartPrefs(db, { ...defaultChartPrefs(), indicators: settings });
-    const push = buildPhonePush(db, { flavor: "main", dataMode: "auto", asOf: "2026-12-09T15:00:00.000Z" });
+    const push = await buildPhonePush(
+      db,
+      { flavor: "main", dataMode: "auto", asOf: "2026-12-09T15:00:00.000Z" },
+      {
+        fetchQuotes: async () => ({}),
+        source: {
+          fetchSchwab: async () => [],
+          fetchYahoo: async () => ({
+            candles: [],
+            meta: {
+              name: null,
+              exchange: null,
+              currency: null,
+              marketState: null,
+              previousClose: null,
+              postMarket: null,
+              preMarket: null,
+              timezone: null,
+            },
+          }),
+        },
+      },
+    );
     assert.equal(push.drawings?.TSLA?.length, 2);
     assert.equal(push.drawings?.AMD, undefined);
     assert.equal(push.ma?.lines[0]?.period, 21);

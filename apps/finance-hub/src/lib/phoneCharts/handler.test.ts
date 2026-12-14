@@ -305,15 +305,16 @@ describe("phone sync request", () => {
     assert.equal(syncs, 1);
   });
 
-  it("serves daily bars from a push six minutes ago when the cache timestamp is old", async () => {
+  it("serves daily bars at their data time when the push is newer", async () => {
     const kv = memoryKv();
     const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
     const pushedAt = "2026-12-11T16:41:00.000Z";
+    const dataAsOf = "2026-12-10T21:00:00.000Z";
     const body = pushBody(pushedAt);
     body.candles = {
       PLTR: {
         "1d": {
-          asOf: "2026-12-01T16:41:00.000Z",
+          asOf: dataAsOf,
           bars: [{ time: "2026-12-10", open: 170, high: 190, low: 160, close: 179, volume: 1000 }],
         },
       },
@@ -337,8 +338,39 @@ describe("phone sync request", () => {
     );
     const payload = await response.json();
     assert.equal(payload.source, "bridge");
-    assert.equal(payload.asOf, pushedAt);
+    assert.equal(payload.asOf, dataAsOf);
+    assert.notEqual(payload.asOf, pushedAt);
     assert.equal(payload.bars[0].close, 179);
     assert.equal(yahooCalls, 0);
+  });
+
+  it("asks Yahoo when a recent push still carries a ten-day-old daily series", async () => {
+    const kv = memoryKv();
+    const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+    const body = pushBody("2026-12-11T16:41:00.000Z");
+    body.candles = {
+      PLTR: {
+        "1d": {
+          asOf: "2026-12-01T21:00:00.000Z",
+          bars: [{ time: "2026-12-01", open: 170, high: 190, low: 160, close: 179, volume: 1000 }],
+        },
+      },
+    };
+    await handlePhoneApi(
+      new Request("https://charts.pages.dev/api/push", { method: "POST", headers, body: JSON.stringify(body) }),
+      envFor(kv),
+    );
+    let yahooCalls = 0;
+    const response = await handlePhoneApi(new Request("https://charts.pages.dev/api/candles?symbol=PLTR&interval=1d"), envFor(kv), {
+      now: () => Date.parse("2026-12-11T16:47:00.000Z"),
+      fetchYahoo: async () => {
+        yahooCalls += 1;
+        return [{ time: "2026-12-11", open: 1, high: 1, low: 1, close: 180, volume: 1 }];
+      },
+    });
+    const payload = await response.json();
+    assert.equal(payload.source, "yahoo");
+    assert.equal(payload.bars[0].close, 180);
+    assert.equal(yahooCalls, 1);
   });
 });

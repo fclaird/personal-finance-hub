@@ -34,21 +34,38 @@ describe("phone candle source", () => {
     assert.equal(choice.bars[0]!.close, 9);
   });
 
-  it("treats a just-pushed daily series as bridge even when the cache timestamp is old", () => {
+  it("keeps a recent daily series and reports its own data time, not the push clock", () => {
+    const dataAsOf = new Date(NOW - 2 * 60 * 60 * 1000).toISOString();
     const pushedAt = new Date(NOW - 6 * 60_000).toISOString();
     const choice = chooseCandleSource({
       interval: "1d",
       now: NOW,
       pushedAt,
       bridge: {
-        asOf: new Date(NOW - 10 * 24 * 60 * 60 * 1000).toISOString(),
-        bars: [{ time: "2026-12-10", open: 1, high: 2, low: 1, close: 2, volume: 10 }],
+        asOf: dataAsOf,
+        bars: [{ time: "2026-12-09", open: 1, high: 2, low: 1, close: 2, volume: 10 }],
       },
       yahoo: null,
     });
     assert.equal(choice.source, "bridge");
     assert.equal(choice.fetchYahoo, false);
-    assert.equal(choice.asOf, pushedAt);
+    assert.equal(choice.asOf, dataAsOf);
+    assert.notEqual(choice.asOf, pushedAt);
+  });
+
+  it("does not let a fresh push hide a stale intraday series", () => {
+    const choice = chooseCandleSource({
+      interval: "5m",
+      now: NOW,
+      pushedAt: new Date(NOW).toISOString(),
+      bridge: {
+        asOf: new Date(NOW - 10 * 24 * 60 * 60 * 1000).toISOString(),
+        bars: [{ time: 1, open: 1, high: 1, low: 1, close: 132.26, volume: 1 }],
+      },
+      yahoo: null,
+    });
+    assert.equal(choice.fetchYahoo, true);
+    assert.equal(choice.source, "miss");
   });
 
   it("asks Yahoo when the push itself is older than the daily window", () => {

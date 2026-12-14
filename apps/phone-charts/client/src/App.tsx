@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { formatPx } from "@/lib/charts/format";
 import { changeTone, CHANGE_TONE_COLOR, dayChange, formatListChange, sortBySizeBucket } from "@/lib/charts/symbolList";
-import { DEFAULT_INDICATORS } from "@/lib/charts/indicatorSettings";
+import { DEFAULT_INDICATORS, maLineLabel } from "@/lib/charts/indicatorSettings";
 import { PICKER_INTERVALS } from "@/lib/charts/intervals";
 import type { Drawing, TrendExtend } from "@/lib/charts/drawings";
 import type { ChartCandle } from "@/lib/charts/types";
@@ -23,6 +24,7 @@ import {
   writePhoneSymbol,
 } from "@/lib/phoneCharts/prefs";
 import { isPhoneInterval, type PhoneDrawingBook, type PhoneInterval, type PhoneMaRibbon, type PhoneSnapshot } from "@/lib/phoneCharts/protocol";
+import { phoneReadout } from "@/lib/phoneCharts/readout";
 import { snapshotNeedsSync } from "@/lib/phoneCharts/syncRequest";
 
 import { ChartPane } from "./ChartPane";
@@ -89,6 +91,7 @@ export function App() {
   const [tool, setTool] = useState<Tool>("crosshair");
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [chart, setChart] = useState<ChartLoad | null>(null);
+  const [dailyBars, setDailyBars] = useState<ChartCandle[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const refreshGen = useRef(0);
   const swipe = useRef<{ x: number; y: number } | null>(null);
@@ -159,6 +162,31 @@ export function App() {
     };
   }, [symbol, interval, snapshot?.asOf]);
 
+  useEffect(() => {
+    const lines = ma?.lines.length ? ma.lines : DEFAULT_INDICATORS.ma;
+    const needsDaily = lines.some((line) => line.basis === "day" || line.basis === "week");
+    if (!symbol || !needsDaily || interval === "1d") {
+      if (!needsDaily) setDailyBars([]);
+      return;
+    }
+    let dead = false;
+    const query = new URLSearchParams({ symbol, interval: "1d" });
+    void fetch(`/api/candles?${query.toString()}`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        return response.json() as Promise<ChartLoad>;
+      })
+      .then((body) => {
+        if (!dead) setDailyBars(body.bars ?? []);
+      })
+      .catch(() => {
+        if (!dead) setDailyBars([]);
+      });
+    return () => {
+      dead = true;
+    };
+  }, [symbol, interval, ma, snapshot?.asOf]);
+
   const askSync = useCallback(async (asOf: string | null | undefined) => {
     if (!snapshotNeedsSync(asOf, Date.now())) return;
     const gen = ++refreshGen.current;
@@ -216,8 +244,14 @@ export function App() {
   const bars = chart?.bars ?? [];
   const last = bars[bars.length - 1];
   const prev = bars[bars.length - 2];
-  const move = dayChange(last?.close ?? null, prev?.close ?? null);
-  const tone = changeTone(move.percent);
+  const now = new Date();
+  const readout = phoneReadout({
+    quote: symbol ? snapshot?.quotes?.[symbol] : null,
+    now,
+    seriesAsOf: chart?.asOf ?? null,
+    fallback: { price: last?.close ?? null, change: dayChange(last?.close ?? null, prev?.close ?? null) },
+  });
+  const tone = changeTone(readout.change.percent);
 
   function pickSymbol(next: string) {
     setSymbol(next);
@@ -291,12 +325,27 @@ export function App() {
           }}
         >
           <h1>{symbol ?? "Charts"}</h1>
-          {bars.length > 1 ? (
-            <span className="chg" style={{ color: CHANGE_TONE_COLOR[tone] }}>
-              {formatListChange(move, "percent")}
+          {readout.price != null ? (
+            <span className="px" data-testid="header-price">
+              {formatPx(readout.price)}
             </span>
           ) : null}
-          <span className="meta" data-testid="source">
+          {readout.change.percent != null ? (
+            <span className="chg" style={{ color: CHANGE_TONE_COLOR[tone] }}>
+              {formatListChange(readout.change, "percent")}
+            </span>
+          ) : null}
+          {readout.extended ? (
+            <span className="ext" title={readout.extended.phase === "premarket" ? "Premarket" : "After hours"}>
+              {readout.extended.phase === "premarket" ? "☀" : "☾"} {formatPx(readout.extended.price)}{" "}
+              {formatListChange({ dollars: null, percent: readout.extended.percent }, "percent")}
+            </span>
+          ) : null}
+          <span
+            className={readout.stale ? "meta stale" : "meta"}
+            data-testid="source"
+            title={readout.stale ? "Chart data is more than 15 minutes old" : undefined}
+          >
             {refreshing
               ? "refreshing…"
               : !ready
@@ -320,6 +369,8 @@ export function App() {
           ) : (
             names.map((name) => {
               const bucket = book.find((item) => item.symbol === name)?.bucket;
+              const item = phoneReadout({ quote: snapshot?.quotes?.[name], now });
+              const itemTone = changeTone(item.change.percent);
               return (
                 <button
                   key={name}
@@ -330,6 +381,17 @@ export function App() {
                 >
                   <span>{name}</span>
                   {tab === "book" && bucket ? <span className="bucket">{bucket}</span> : null}
+                  {item.price != null ? <span className="px">{formatPx(item.price)}</span> : null}
+                  {item.change.percent != null ? (
+                    <span className="chg" style={{ color: CHANGE_TONE_COLOR[itemTone] }}>
+                      {formatListChange(item.change, "percent")}
+                    </span>
+                  ) : null}
+                  {item.extended ? (
+                    <span className="ext" title={item.extended.phase === "premarket" ? "Premarket" : "After hours"}>
+                      {item.extended.phase === "premarket" ? "☀" : "☾"} {formatPx(item.extended.price)}
+                    </span>
+                  ) : null}
                 </button>
               );
             })
@@ -349,6 +411,8 @@ export function App() {
           <ChartPane
             key={`${symbol}:${interval}`}
             bars={bars}
+            interval={interval}
+            dailyBars={interval === "1d" ? bars : dailyBars}
             smaOn={smaOn}
             lines={row?.lines ?? []}
             drawings={drawings}
@@ -379,7 +443,7 @@ export function App() {
                 testId={`sma-${setting.period}`}
                 onClick={() => toggleSma(index)}
               >
-                {setting.type === "ema" ? `E${setting.period}` : setting.period}
+                {maLineLabel(setting)}
               </Tap>
             ) : null,
           )}

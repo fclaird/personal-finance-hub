@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import { drawingBarIndex } from "@/lib/charts/drawingAlign";
 import { DEFAULT_DRAW_STYLE, type Drawing, type DrawPoint, type TrendExtend } from "@/lib/charts/drawings";
 import { ema, sma } from "@/lib/charts/indicators";
-import { DEFAULT_INDICATORS, MAX_MA_LINES } from "@/lib/charts/indicatorSettings";
+import { DEFAULT_INDICATORS, MAX_MA_LINES, type MaBasis, type MaType } from "@/lib/charts/indicatorSettings";
+import { alignMaToChart, dailyMaByDate, weeklyMaByDate } from "@/lib/charts/maBasis";
 import type { PhoneMaRibbon } from "@/lib/phoneCharts/protocol";
 import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT } from "@/lib/charts/palette";
 import { strikeMark } from "@/lib/charts/strikeMark";
-import type { ChartCandle, ChartTime } from "@/lib/charts/types";
+import type { ChartCandle, ChartInterval, ChartTime } from "@/lib/charts/types";
 import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib/charts/volumeProfile";
 import { paintDrawings, paintProfile, type Projector } from "@/app/components/tvchart/paintOverlay";
 import type { PhoneLine } from "@/lib/phoneCharts/protocol";
@@ -18,6 +19,8 @@ type Draft = { a: DrawPoint; cursor: DrawPoint | null };
 
 export function ChartPane({
   bars,
+  interval,
+  dailyBars,
   smaOn,
   lines,
   drawings,
@@ -29,6 +32,8 @@ export function ChartPane({
   onTool,
 }: {
   bars: ChartCandle[];
+  interval: ChartInterval;
+  dailyBars: readonly ChartCandle[];
   smaOn: readonly boolean[];
   lines: readonly PhoneLine[];
   drawings: Drawing[];
@@ -164,7 +169,7 @@ export function ChartPane({
         line.applyOptions({ visible: false });
         continue;
       }
-      const values = setting.type === "ema" ? ema(closes, setting.period) : sma(closes, setting.period);
+      const values = ribbonValues(setting, closes, bars, dailyBars, interval);
       const data: Array<{ time: ChartTime; value: number }> = [];
       for (let i = 0; i < bars.length; i++) {
         const value = values[i];
@@ -198,7 +203,7 @@ export function ChartPane({
       bag.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, count - 120), to: count + 4 });
     }
     paintRef.current();
-  }, [ready, bars, smaOn, lines, ma]);
+  }, [ready, bars, dailyBars, interval, smaOn, lines, ma]);
 
   function paint() {
     const canvas = canvasRef.current;
@@ -321,6 +326,27 @@ type Bag = {
   ma: Array<import("lightweight-charts").ISeriesApi<"Line">>;
   priceLines: import("lightweight-charts").IPriceLine[];
 };
+
+function ribbonValues(
+  setting: { period: number; type: MaType; basis?: MaBasis },
+  closes: number[],
+  bars: readonly ChartCandle[],
+  dailyBars: readonly ChartCandle[],
+  interval: ChartInterval,
+): Array<number | null> {
+  const basis = setting.basis === "day" || setting.basis === "week" ? setting.basis : "bar";
+  if (basis === "bar") return setting.type === "ema" ? ema(closes, setting.period) : sma(closes, setting.period);
+  const dated = dailyBars
+    .filter((bar): bar is ChartCandle & { time: string } => typeof bar.time === "string")
+    .map((bar) => ({ time: bar.time, close: bar.close }));
+  if (dated.length === 0) return bars.map(() => null);
+  const byDate = basis === "week" ? weeklyMaByDate(dated, setting.period, setting.type) : dailyMaByDate(dated, setting.period, setting.type);
+  return alignMaToChart(
+    bars.map((bar) => bar.time),
+    interval,
+    byDate,
+  );
+}
 
 function makeProjector(bag: Bag, width: number, height: number, bars: readonly ChartCandle[]): Projector {
   return {

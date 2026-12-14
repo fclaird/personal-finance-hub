@@ -6,6 +6,8 @@ const KEY = "prefs";
 
 /** The Charts prefs blob, mirrored so the phone push can read the MA ribbon. */
 export function readStoredChartPrefs(db: Database.Database): ChartPrefs | null {
+  const table = db.prepare(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'chart_ui_prefs'`).get();
+  if (!table) return null;
   const row = db.prepare(`SELECT value_json FROM chart_ui_prefs WHERE key = ?`).get(KEY) as { value_json: string } | undefined;
   if (!row) return null;
   try {
