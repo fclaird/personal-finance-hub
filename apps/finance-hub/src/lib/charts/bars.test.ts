@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { addBusinessDays, aggregateCandles, futureTimes, nextRegularBar, sessionDate, zonedUtcSeconds } from "@/lib/charts/bars";
+import { futureWhitespaceBars } from "@/lib/charts/futureDraw";
 import { DEFAULT_INDICATORS } from "@/lib/charts/indicatorSettings";
-import { buildChartModel } from "@/lib/charts/model";
+import { buildChartModel, seriesProblems } from "@/lib/charts/model";
 import type { ChartCandle } from "@/lib/charts/types";
 import { volumeProfile } from "@/lib/charts/volumeProfile";
 
@@ -78,12 +79,39 @@ describe("chart model displacement", () => {
       return { time: day, open: 10, high: 12 + (i % 3), low: 8, close: 11, volume: 1000 };
     });
     const model = buildChartModel(candles, "1d", DEFAULT_INDICATORS, null);
-    assert.equal(model.times.length, candles.length + 26);
-    assert.equal(model.times[60 + 25], futureTimes(String(candles[59]!.time), "1d", 26)[25]);
+    const horizon = futureWhitespaceBars("1d");
+    assert.equal(model.times.length, candles.length + horizon);
+    assert.equal(model.candles.length, candles.length);
+    assert.deepEqual(seriesProblems(model, "1d"), []);
+    const last = String(candles[59]!.time);
+    const displaced = futureTimes(last, "1d", 26)[25];
+    assert.equal(model.times[candles.length + 25], displaced);
+    const slot = model.candleData[candles.length + 25]!;
+    assert.equal(slot.time, displaced);
+    assert.equal(slot.open, undefined);
+    assert.equal(slot.close, undefined);
+    assert.equal(model.cloud[model.cloud.length - 1]!.time, displaced);
+    assert.notEqual(displaced, model.times[model.times.length - 1]);
+    for (const series of model.mas) {
+      const tail = series[series.length - 1];
+      if (tail) assert.ok(String(tail.time) <= String(candles[candles.length - 1]!.time));
+    }
     const source = 30;
     const plotted = model.spanA.find((point) => point.time === candles[source + 26]!.time);
     assert.ok(plotted);
     assert.equal(plotted!.value, model.valuesAt(source).leadingA);
+  });
+
+  it("fills intraday future space with session times and no prices", () => {
+    const friday = zonedUtcSeconds(2024, 1, 5, 15, 55);
+    const candles: ChartCandle[] = [{ time: friday, open: 10, high: 11, low: 9, close: 10, volume: 1 }];
+    const model = buildChartModel(candles, "5m", DEFAULT_INDICATORS, null);
+    assert.equal(model.times.length, 1 + futureWhitespaceBars("5m"));
+    assert.equal(model.times[1], futureTimes(friday, "5m", 1)[0]);
+    assert.equal(model.candleData[1]!.open, undefined);
+    assert.equal(model.candles.length, 1);
+    assert.equal(model.volume.length, 1);
+    assert.deepEqual(seriesProblems(model, "5m"), []);
   });
 
   it("seeds an EMA ribbon line from the first period instead of an SMA", () => {

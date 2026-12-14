@@ -10,7 +10,7 @@ import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT,
 import type { ChartTool } from "@/lib/charts/tools";
 import { strikeMark, type BookOverlay } from "@/lib/charts/bookOverlay";
 import type { ProfileBin } from "@/lib/charts/volumeProfile";
-import { barsAfterOrigin, drawTimeFromLogical, futureWhitespaceBars, shiftDrawTime } from "@/lib/charts/futureDraw";
+import { barsAfterOrigin, drawTimeFromLogical, shiftDrawTime } from "@/lib/charts/futureDraw";
 import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
 import type { SessionShade } from "@/lib/charts/extendedHours";
@@ -114,8 +114,9 @@ export function ChartStage(props: StageProps) {
           borderColor: CHART_BORDER,
           timeVisible: typeof propsRef.current.model.candles[0]?.time === "number",
           secondsVisible: false,
-          rightOffset: futureWhitespaceBars(propsRef.current.interval),
+          rightOffset: 0,
           fixRightEdge: false,
+          ignoreWhitespaceIndices: false,
         },
       });
       const line = (color: string, width: 1 | 2 | 3 | 4) =>
@@ -134,6 +135,7 @@ export function ChartStage(props: StageProps) {
         wickUpColor: CANDLE_UP,
         wickDownColor: CANDLE_DOWN,
         priceLineVisible: true,
+        priceLineSource: lwc.PriceLineSource.LastBar,
       });
       const volume = chart.addSeries(lwc.HistogramSeries, {
         priceFormat: { type: "volume" },
@@ -356,10 +358,15 @@ export function ChartStage(props: StageProps) {
     const bag = bagRef.current;
     const current = propsRef.current;
     if (!bag) return null;
-    const logical = bag.chart.timeScale().coordinateToLogical(x);
     const price = bag.candles.coordinateToPrice(y);
-    if (logical == null || price == null || !Number.isFinite(logical)) return null;
-    const best = drawTimeFromLogical(current.model.times, logical, current.interval);
+    if (price == null || !Number.isFinite(price)) return null;
+    const fromScale = scaleTime(bag.chart.timeScale().coordinateToTime(x));
+    let best = fromScale == null ? null : nearestSeriesTime(current.model.times, fromScale);
+    if (best == null) {
+      const logical = bag.chart.timeScale().coordinateToLogical(x);
+      if (logical == null || !Number.isFinite(logical)) return null;
+      best = drawTimeFromLogical(current.model.times, logical, current.interval);
+    }
     if (best == null) return null;
     let next = Number(price);
     if (current.magnet) {
@@ -593,6 +600,38 @@ type ChartBag = {
 
 function nearestBar(model: ChartModel, time: ChartTime) {
   return model.candles.find((bar) => bar.time === time) ?? null;
+}
+
+function scaleTime(raw: unknown): ChartTime | null {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  if (raw && typeof raw === "object" && "year" in raw && "month" in raw && "day" in raw) {
+    const row = raw as { year: number; month: number; day: number };
+    return `${row.year}-${String(row.month).padStart(2, "0")}-${String(row.day).padStart(2, "0")}`;
+  }
+  return null;
+}
+
+function timeOrder(time: ChartTime): number {
+  if (typeof time === "number") return time;
+  const [y, m, d] = time.split("-").map(Number);
+  return Date.UTC(y!, (m ?? 1) - 1, d ?? 1) / 1000;
+}
+
+function nearestSeriesTime(times: readonly ChartTime[], target: ChartTime): ChartTime | null {
+  if (times.length === 0) return null;
+  if (times.includes(target)) return target;
+  let best = times[0]!;
+  let bestDist = Math.abs(timeOrder(best) - timeOrder(target));
+  for (const time of times) {
+    if (typeof time !== typeof target) continue;
+    const dist = Math.abs(timeOrder(time) - timeOrder(target));
+    if (dist < bestDist) {
+      best = time;
+      bestDist = dist;
+    }
+  }
+  return best;
 }
 
 function previewDrawing(draft: Draft | null, pen: DrawStyle): Drawing | null {

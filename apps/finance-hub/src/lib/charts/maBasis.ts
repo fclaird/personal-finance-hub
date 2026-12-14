@@ -1,4 +1,5 @@
 import { sessionDate } from "@/lib/charts/bars";
+import { equitySession } from "@/lib/charts/extendedHours";
 import { ema, sma } from "@/lib/charts/indicators";
 import type { MaBasis, MaType } from "@/lib/charts/indicatorSettings";
 import type { ChartInterval, ChartTime } from "@/lib/charts/types";
@@ -137,30 +138,124 @@ function sortedDaily(daily: readonly DatedClose[]): DatedClose[] {
     .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
 }
 
+function barInstant(time: ChartTime): number | null {
+  if (typeof time === "number" && Number.isFinite(time)) return time;
+  if (typeof time === "string" && /^\d{4}-\d{2}-\d{2}$/.test(time)) {
+    const [y, m, d] = time.split("-").map(Number);
+    return Date.UTC(y!, (m ?? 1) - 1, d ?? 1) / 1000;
+  }
+  return null;
+}
+
+function groupIndexes(bars: readonly { time: ChartTime }[], keyOf: (time: ChartTime) => string | null): Array<{ key: string; indexes: number[] }> {
+  const groups: Array<{ key: string; indexes: number[] }> = [];
+  for (let i = 0; i < bars.length; i++) {
+    const key = keyOf(bars[i]!.time);
+    if (!key) continue;
+    const last = groups[groups.length - 1];
+    if (last && last.key === key) last.indexes.push(i);
+    else groups.push({ key, indexes: [i] });
+  }
+  return groups;
+}
+
+/** Last regular-session bar in the group. Calendar bars use the last one. */
+function closeIndex(indexes: readonly number[], bars: readonly { time: ChartTime }[]): number {
+  let chosen = indexes[indexes.length - 1]!;
+  let sawClose = false;
+  for (const index of indexes) {
+    const time = bars[index]!.time;
+    if (typeof time !== "number") {
+      chosen = index;
+      sawClose = true;
+      continue;
+    }
+    if (equitySession(time) === "regular") {
+      chosen = index;
+      sawClose = true;
+    }
+  }
+  return sawClose ? chosen : indexes[indexes.length - 1]!;
+}
+
+type SmaAnchor = { t: number; v: number };
+
+function sampleAnchors(bars: readonly { time: ChartTime }[], anchors: readonly SmaAnchor[]): Array<number | null> {
+  const out: Array<number | null> = bars.map(() => null);
+  if (anchors.length === 0) return out;
+  let cursor = 0;
+  for (let n = 0; n < bars.length; n++) {
+    const t = barInstant(bars[n]!.time);
+    if (t == null) continue;
+    while (cursor + 1 < anchors.length && anchors[cursor + 1]!.t < t) cursor += 1;
+    const left = anchors[cursor]!;
+    const right = anchors[cursor + 1];
+    if (t < left.t) continue;
+    if (!right) {
+      if (t === left.t) out[n] = left.v;
+      continue;
+    }
+    if (t > right.t) continue;
+    if (right.t === left.t || t === left.t) {
+      out[n] = left.v;
+      continue;
+    }
+    if (t === right.t) {
+      out[n] = right.v;
+      continue;
+    }
+    const span = (t - left.t) / (right.t - left.t);
+    out[n] = left.v + (right.v - left.v) * span;
+  }
+  return out;
+}
+
+function windowMean(closes: readonly number[], end: number, period: number): number | null {
+  if (period < 1 || end < period - 1 || end >= closes.length) return null;
+  let sum = 0;
+  for (let i = end - period + 1; i <= end; i++) sum += closes[i]!;
+  return sum / period;
+}
+
 /**
- * Intraday daily SMA. For a bar on day D the value is the mean of the prior
- * `period - 1` completed daily closes plus this bar's close as day D.
- * The last bar of the session matches the true daily SMA when its close is that day's close.
- * Fewer than `period - 1` completed days stays null.
+ * Intraday daily SMA drawn as straight lines between session-close anchors.
+ * A finished session runs from the previous close's SMA to that session's true daily SMA.
+ * The current session runs from yesterday's SMA to the rolling value at the latest bar.
+ * Bars before the first full window stay null.
  */
-export function blendedDailySma(
+export function interpolatedDailySma(
   bars: readonly { time: ChartTime; close: number }[],
   daily: readonly DatedClose[],
   period: number,
 ): Array<number | null> {
-  if (period < 1) return bars.map(() => null);
-  const completed = sortedDaily(daily);
-  const need = period - 1;
-  let cursor = 0;
-  return bars.map((bar) => {
-    const day = chartBarDate(bar.time);
-    if (!day || !Number.isFinite(bar.close)) return null;
-    while (cursor < completed.length && completed[cursor]!.time < day) cursor += 1;
-    if (cursor < need) return null;
-    let sum = 0;
-    for (let i = cursor - need; i < cursor; i++) sum += completed[i]!.close;
-    return (sum + bar.close) / period;
-  });
+  if (period < 1 || bars.length === 0) return bars.map(() => null);
+  const days = sortedDaily(daily);
+  const closes = days.map((bar) => bar.close);
+  const groups = groupIndexes(bars, chartBarDate);
+  if (groups.length === 0) return bars.map(() => null);
+  const current = groups[groups.length - 1]!.key;
+  const anchors: SmaAnchor[] = [];
+  for (const group of groups) {
+    if (group.key === current) {
+      const latest = bars[group.indexes[group.indexes.length - 1]!]!;
+      const t = barInstant(latest.time);
+      if (t == null || !Number.isFinite(latest.close)) break;
+      let prior = 0;
+      while (prior < days.length && days[prior]!.time < current) prior += 1;
+      if (prior < period - 1) break;
+      let sum = 0;
+      for (let i = prior - (period - 1); i < prior; i++) sum += closes[i]!;
+      anchors.push({ t, v: (sum + latest.close) / period });
+      break;
+    }
+    const dayIndex = days.findIndex((bar) => bar.time === group.key);
+    const sma = windowMean(closes, dayIndex, period);
+    if (sma == null) continue;
+    const t = barInstant(bars[closeIndex(group.indexes, bars)]!.time);
+    if (t == null) continue;
+    anchors.push({ t, v: sma });
+  }
+  return sampleAnchors(bars, anchors);
 }
 
 function weeklyCloseSeries(daily: readonly DatedClose[]): DatedClose[] {
@@ -175,26 +270,44 @@ function weeklyCloseSeries(daily: readonly DatedClose[]): DatedClose[] {
 }
 
 /**
- * Weekly SMA on a daily or intraday bar. Prior `period - 1` completed weekly
- * closes, plus this bar's close standing in for the current week.
+ * Weekly SMA drawn as straight lines between week-close anchors.
+ * A finished week runs from the previous week's SMA to that week's true SMA.
+ * The current week runs from the last finished week's SMA to the rolling value at the latest bar.
  */
-export function blendedWeeklySma(
+export function interpolatedWeeklySma(
   bars: readonly { time: ChartTime; close: number }[],
   daily: readonly DatedClose[],
   period: number,
 ): Array<number | null> {
-  if (period < 1) return bars.map(() => null);
+  if (period < 1 || bars.length === 0) return bars.map(() => null);
   const weeks = weeklyCloseSeries(daily);
-  const need = period - 1;
-  let cursor = 0;
-  return bars.map((bar) => {
-    const day = chartBarDate(bar.time);
-    if (!day || !Number.isFinite(bar.close)) return null;
-    const week = mondayKey(day);
-    while (cursor < weeks.length && weeks[cursor]!.time < week) cursor += 1;
-    if (cursor < need) return null;
-    let sum = 0;
-    for (let i = cursor - need; i < cursor; i++) sum += weeks[i]!.close;
-    return (sum + bar.close) / period;
+  const closes = weeks.map((bar) => bar.close);
+  const groups = groupIndexes(bars, (time) => {
+    const day = chartBarDate(time);
+    return day ? mondayKey(day) : null;
   });
+  if (groups.length === 0) return bars.map(() => null);
+  const current = groups[groups.length - 1]!.key;
+  const anchors: SmaAnchor[] = [];
+  for (const group of groups) {
+    if (group.key === current) {
+      const latest = bars[group.indexes[group.indexes.length - 1]!]!;
+      const t = barInstant(latest.time);
+      if (t == null || !Number.isFinite(latest.close)) break;
+      let prior = 0;
+      while (prior < weeks.length && weeks[prior]!.time < current) prior += 1;
+      if (prior < period - 1) break;
+      let sum = 0;
+      for (let i = prior - (period - 1); i < prior; i++) sum += closes[i]!;
+      anchors.push({ t, v: (sum + latest.close) / period });
+      break;
+    }
+    const weekIndex = weeks.findIndex((bar) => bar.time === group.key);
+    const sma = windowMean(closes, weekIndex, period);
+    if (sma == null) continue;
+    const t = barInstant(bars[closeIndex(group.indexes, bars)]!.time);
+    if (t == null) continue;
+    anchors.push({ t, v: sma });
+  }
+  return sampleAnchors(bars, anchors);
 }

@@ -1,6 +1,7 @@
 import { futureTimes, isIntradayInterval, regularSessionKey } from "@/lib/charts/bars";
+import { futureWhitespaceBars } from "@/lib/charts/futureDraw";
 import { bollinger, bullMarketSupportBand, ema, ichimoku, sessionVwap, sma, type Num } from "@/lib/charts/indicators";
-import { alignMaToChart, blendedDailySma, blendedWeeklySma, dailyMaByDate, maBasisOf, weeklyMaByDate, type DatedClose } from "@/lib/charts/maBasis";
+import { alignMaToChart, dailyMaByDate, interpolatedDailySma, interpolatedWeeklySma, maBasisOf, weeklyMaByDate, type DatedClose } from "@/lib/charts/maBasis";
 import type { IndicatorSettings, MaSetting } from "@/lib/charts/indicatorSettings";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
 import type { ChartCandle, ChartInterval, ChartTime } from "@/lib/charts/types";
@@ -86,8 +87,8 @@ function pointsFrom(values: readonly Num[], times: readonly ChartTime[]): LinePo
   return out;
 }
 
-function extendFuture(last: ChartTime, interval: ChartInterval, displacement: number, until: string | null): ChartTime[] {
-  const future: ChartTime[] = displacement > 0 ? futureTimes(last, interval, displacement) : [];
+function extendFuture(last: ChartTime, interval: ChartInterval, count: number, until: string | null): ChartTime[] {
+  const future: ChartTime[] = count > 0 ? futureTimes(last, interval, count) : [];
   if (!until || isIntradayInterval(interval)) return future;
   let guard = 0;
   while ((future.length === 0 || String(future[future.length - 1]) < until) && guard < 400) {
@@ -121,10 +122,10 @@ function maSeries(
   if (dated.length === 0) return candles.map(() => null);
   const chartBars = candles.map((bar) => ({ time: bar.time, close: bar.close }));
   if (line.type === "sma" && basis === "day" && isIntradayInterval(interval)) {
-    return blendedDailySma(chartBars, dated, line.period);
+    return interpolatedDailySma(chartBars, dated, line.period);
   }
   if (line.type === "sma" && basis === "week" && (isIntradayInterval(interval) || interval === "1d")) {
-    return blendedWeeklySma(chartBars, dated, line.period);
+    return interpolatedWeeklySma(chartBars, dated, line.period);
   }
   const byDate = basis === "week" ? weeklyMaByDate(dated, line.period, line.type) : dailyMaByDate(dated, line.period, line.type);
   return alignMaToChart(times.slice(0, candles.length), interval, byDate);
@@ -139,7 +140,8 @@ export function buildChartModel(
 ): ChartModel {
   const displacement = settings.ichimoku.displacement;
   const last = candles.length ? candles[candles.length - 1]!.time : null;
-  const future = last == null ? [] : extendFuture(last, interval, displacement, settings.book.visible ? expiryUntil : null);
+  const horizon = Math.max(displacement, futureWhitespaceBars(interval));
+  const future = last == null ? [] : extendFuture(last, interval, horizon, settings.book.visible ? expiryUntil : null);
   const times = appendIncreasing(
     candles.map((bar) => bar.time),
     future,
