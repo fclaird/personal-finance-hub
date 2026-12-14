@@ -11,6 +11,7 @@ import {
   type PhoneInterval,
   type PhoneLine,
   type PhonePush,
+  type PhoneQuote,
   type PhoneSnapshot,
 } from "@/lib/phoneCharts/protocol";
 
@@ -74,6 +75,32 @@ function parseBar(raw: unknown, interval: PhoneInterval): ChartCandle | null {
   return { time: row.time, open, high, low, close, volume };
 }
 
+function price(value: unknown): number | null {
+  const n = num(value);
+  return n != null && n > 0 ? n : null;
+}
+
+function parseQuotes(raw: unknown): Record<string, PhoneQuote> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, PhoneQuote> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const symbol = phoneSymbol(key);
+    if (!symbol || !value || typeof value !== "object" || Array.isArray(value)) continue;
+    const row = value as Record<string, unknown>;
+    if (typeof row.updatedAt !== "string" || !Number.isFinite(Date.parse(row.updatedAt))) continue;
+    out[symbol] = {
+      mark: price(row.mark),
+      last: price(row.last),
+      close: price(row.close),
+      change: num(row.change),
+      changePercent: num(row.changePercent),
+      extendedPrice: price(row.extendedPrice),
+      updatedAt: row.updatedAt,
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export function parsePhonePush(raw: unknown): PhonePush | null {
   if (findSensitiveKey(raw)) return null;
   if (!raw || typeof raw !== "object") return null;
@@ -112,6 +139,8 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
   }
 
   const snapshot: PhoneSnapshot = { asOf: snapshotRaw.asOf, book, watchlist };
+  const quotes = parseQuotes(snapshotRaw.quotes);
+  if (quotes) snapshot.quotes = quotes;
   const candles: PhoneCandleBook = {};
   const candleRaw = body.candles && typeof body.candles === "object" ? (body.candles as Record<string, unknown>) : {};
   const symbols = Object.keys(candleRaw).slice(0, PHONE_SYMBOL_CAP);

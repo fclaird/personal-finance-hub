@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { formatPx } from "@/lib/charts/format";
 import { changeTone, CHANGE_TONE_COLOR, dayChange, formatListChange, sortBySizeBucket } from "@/lib/charts/symbolList";
 import { DEFAULT_INDICATORS } from "@/lib/charts/indicatorSettings";
 import { PICKER_INTERVALS } from "@/lib/charts/intervals";
@@ -20,6 +21,7 @@ import {
   writePhoneSymbol,
 } from "@/lib/phoneCharts/prefs";
 import { isPhoneInterval, type PhoneInterval, type PhoneSnapshot } from "@/lib/phoneCharts/protocol";
+import { phoneReadout } from "@/lib/phoneCharts/readout";
 import { snapshotNeedsSync } from "@/lib/phoneCharts/syncRequest";
 
 import { ChartPane } from "./ChartPane";
@@ -197,8 +199,14 @@ export function App() {
   const bars = chart?.bars ?? [];
   const last = bars[bars.length - 1];
   const prev = bars[bars.length - 2];
-  const move = dayChange(last?.close ?? null, prev?.close ?? null);
-  const tone = changeTone(move.percent);
+  const now = new Date();
+  const readout = phoneReadout({
+    quote: symbol ? snapshot?.quotes?.[symbol] : null,
+    now,
+    seriesAsOf: chart?.asOf ?? null,
+    fallback: { price: last?.close ?? null, change: dayChange(last?.close ?? null, prev?.close ?? null) },
+  });
+  const tone = changeTone(readout.change.percent);
 
   function pickSymbol(next: string) {
     setSymbol(next);
@@ -264,12 +272,27 @@ export function App() {
           }}
         >
           <h1>{symbol ?? "Charts"}</h1>
-          {bars.length > 1 ? (
-            <span className="chg" style={{ color: CHANGE_TONE_COLOR[tone] }}>
-              {formatListChange(move, "percent")}
+          {readout.price != null ? (
+            <span className="px" data-testid="header-price">
+              {formatPx(readout.price)}
             </span>
           ) : null}
-          <span className="meta" data-testid="source">
+          {readout.change.percent != null ? (
+            <span className="chg" style={{ color: CHANGE_TONE_COLOR[tone] }}>
+              {formatListChange(readout.change, "percent")}
+            </span>
+          ) : null}
+          {readout.extended ? (
+            <span className="ext" title={readout.extended.phase === "premarket" ? "Premarket" : "After hours"}>
+              {readout.extended.phase === "premarket" ? "☀" : "☾"} {formatPx(readout.extended.price)}{" "}
+              {formatListChange({ dollars: null, percent: readout.extended.percent }, "percent")}
+            </span>
+          ) : null}
+          <span
+            className={readout.stale ? "meta stale" : "meta"}
+            data-testid="source"
+            title={readout.stale ? "Chart data is more than 15 minutes old" : undefined}
+          >
             {refreshing
               ? "refreshing…"
               : !ready
@@ -293,6 +316,8 @@ export function App() {
           ) : (
             names.map((name) => {
               const bucket = book.find((item) => item.symbol === name)?.bucket;
+              const item = phoneReadout({ quote: snapshot?.quotes?.[name], now });
+              const itemTone = changeTone(item.change.percent);
               return (
                 <button
                   key={name}
@@ -303,6 +328,17 @@ export function App() {
                 >
                   <span>{name}</span>
                   {tab === "book" && bucket ? <span className="bucket">{bucket}</span> : null}
+                  {item.price != null ? <span className="px">{formatPx(item.price)}</span> : null}
+                  {item.change.percent != null ? (
+                    <span className="chg" style={{ color: CHANGE_TONE_COLOR[itemTone] }}>
+                      {formatListChange(item.change, "percent")}
+                    </span>
+                  ) : null}
+                  {item.extended ? (
+                    <span className="ext" title={item.extended.phase === "premarket" ? "Premarket" : "After hours"}>
+                      {item.extended.phase === "premarket" ? "☀" : "☾"} {formatPx(item.extended.price)}
+                    </span>
+                  ) : null}
                 </button>
               );
             })

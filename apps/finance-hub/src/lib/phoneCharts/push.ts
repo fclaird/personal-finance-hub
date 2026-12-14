@@ -5,11 +5,14 @@ import { parseFlavor, type FlavorId } from "@/lib/flavor";
 import { logError, logLine } from "@/lib/log";
 import { isUsEquityRegularSessionOpen } from "@/lib/market/usEquitySession";
 
+import type { ChartCandleSource } from "@/lib/charts/loadCandles";
+
 import { decidePhonePush, phoneContentHash, type PushClock } from "@/lib/phoneCharts/cadence";
 
 import { loadPhoneCandles } from "@/lib/phoneCharts/candles";
+import { fetchPhoneQuotes } from "@/lib/phoneCharts/quotes";
 import { phoneCandleSymbols, loadPhoneSnapshot } from "@/lib/phoneCharts/snapshot";
-import { isPhoneInterval, type PhoneCandleBook, type PhoneInterval, type PhonePush, type PhoneSeries } from "@/lib/phoneCharts/protocol";
+import type { PhonePush, PhoneQuote, PhoneSnapshot } from "@/lib/phoneCharts/protocol";
 
 export type PhonePushEnv = {
   PHONE_CHARTS_URL?: string;
@@ -31,34 +34,41 @@ export function phoneChartsTarget(env: PhonePushEnv = process.env): { url: strin
   return { url: url.replace(/\/$/, ""), token };
 }
 
-/** The push time is the series as-of. The cache fetch time is not, or a just-sent daily history looks stale. */
-export function stampCandleAsOf(candles: PhoneCandleBook, asOf: string): PhoneCandleBook {
-  const out: PhoneCandleBook = {};
-  for (const [symbol, series] of Object.entries(candles)) {
-    const next: Partial<Record<PhoneInterval, PhoneSeries>> = {};
-    for (const [interval, slot] of Object.entries(series ?? {})) {
-      if (!slot || !isPhoneInterval(interval)) continue;
-      next[interval] = { asOf, bars: slot.bars };
-    }
-    if (Object.keys(next).length > 0) out[symbol] = next;
-  }
-  return out;
-}
+export type PhoneBuildDeps = {
+  now?: number;
+  loadSnapshot?: (
+    db: Database.Database,
+    opts: { flavor: FlavorId; dataMode: DataMode; asOf: string },
+  ) => PhoneSnapshot;
+  fetchQuotes?: (symbols: string[]) => Promise<Record<string, PhoneQuote>>;
+  source?: ChartCandleSource;
+};
 
-export function buildPhonePush(
+export async function buildPhonePush(
   db: Database.Database,
   opts: { flavor: FlavorId; dataMode: DataMode; asOf: string },
-): PhonePush {
-  const snapshot = loadPhoneSnapshot(db, opts);
-  const candles = stampCandleAsOf(loadPhoneCandles(db, phoneCandleSymbols(snapshot)), opts.asOf);
-  return { snapshot, candles };
+  deps: PhoneBuildDeps = {},
+): Promise<PhonePush> {
+  const now = deps.now ?? (Number.isFinite(Date.parse(opts.asOf)) ? Date.parse(opts.asOf) : Date.now());
+  const snapshot = (deps.loadSnapshot ?? loadPhoneSnapshot)(db, opts);
+  const symbols = phoneCandleSymbols(snapshot);
+  let quotes: Record<string, PhoneQuote> = {};
+  try {
+    quotes = await (deps.fetchQuotes ?? fetchPhoneQuotes)(symbols);
+  } catch (error) {
+    logError("phone_charts_quotes", error);
+  }
+  const candles = await loadPhoneCandles(db, symbols, { now, quotes, source: deps.source });
+  return { snapshot: { ...snapshot, quotes }, candles };
 }
 
 const pushClock: PushClock = { lastAt: 0, hash: null };
+let pushInFlight = false;
 
 export function resetPushClock(): void {
   pushClock.lastAt = 0;
   pushClock.hash = null;
+  pushInFlight = false;
 }
 
 export async function deliverPhonePush(
@@ -117,11 +127,16 @@ export async function maybePushPhoneCharts(
     now?: number;
     rth?: boolean;
     clock?: PushClock;
+    loadSnapshot?: PhoneBuildDeps["loadSnapshot"];
+    fetchQuotes?: PhoneBuildDeps["fetchQuotes"];
+    source?: ChartCandleSource;
   },
 ): Promise<{ ok: boolean; skipped?: boolean; reason?: string }> {
   const line = deps.logLine ?? logLine;
+  let owned = false;
   try {
     if (!phoneChartsTarget(deps.env ?? process.env)) return { ok: true, skipped: true, reason: "disabled" };
+    if (pushInFlight) return { ok: true, skipped: true, reason: "in_flight" };
     const now = deps.now ?? Date.now();
     const rth = deps.rth ?? isUsEquityRegularSessionOpen(new Date(now));
     const clock = deps.clock ?? pushClock;
@@ -130,7 +145,14 @@ export async function maybePushPhoneCharts(
       const early = decidePhonePush({ now, rth, hash: clock.hash ?? "", clock, force: false });
       if (early.reason === "throttled") return { ok: true, skipped: true, reason: "throttled" };
     }
-    const body = buildPhonePush(deps.db, opts);
+    owned = true;
+    pushInFlight = true;
+    const body = await buildPhonePush(deps.db, opts, {
+      now,
+      loadSnapshot: deps.loadSnapshot,
+      fetchQuotes: deps.fetchQuotes,
+      source: deps.source,
+    });
     const hash = phoneContentHash(body);
     const decision = decidePhonePush({ now, rth, hash, clock, force });
     if (!decision.push) {
@@ -145,6 +167,8 @@ export async function maybePushPhoneCharts(
   } catch (error) {
     (deps.log ?? logError)("phone_charts_push", error);
     return { ok: false, reason: "error" };
+  } finally {
+    if (owned) pushInFlight = false;
   }
 }
 
@@ -159,7 +183,7 @@ export async function pushPhoneCharts(
 ): Promise<{ ok: boolean; skipped?: boolean }> {
   try {
     if (!phoneChartsTarget(deps.env ?? process.env)) return { ok: true, skipped: true };
-    const body = buildPhonePush(db, opts);
+    const body = await buildPhonePush(db, opts);
     return await deliverPhonePush(body, deps);
   } catch (error) {
     logError("phone_charts_push", error);
