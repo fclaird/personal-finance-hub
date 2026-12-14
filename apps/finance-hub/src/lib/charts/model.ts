@@ -1,6 +1,7 @@
 import { futureTimes, isIntradayInterval, regularSessionKey } from "@/lib/charts/bars";
 import { bollinger, bullMarketSupportBand, ema, ichimoku, sessionVwap, sma, type Num } from "@/lib/charts/indicators";
-import type { IndicatorSettings } from "@/lib/charts/indicatorSettings";
+import { alignMaToChart, dailyMaByDate, maBasisOf, weeklyMaByDate, type DatedClose } from "@/lib/charts/maBasis";
+import type { IndicatorSettings, MaSetting } from "@/lib/charts/indicatorSettings";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
 import type { ChartCandle, ChartInterval, ChartTime } from "@/lib/charts/types";
 
@@ -99,11 +100,35 @@ function extendFuture(last: ChartTime, interval: ChartInterval, displacement: nu
   return future;
 }
 
+function datedCloses(bars: readonly ChartCandle[]): DatedClose[] {
+  return bars
+    .filter((bar): bar is ChartCandle & { time: string } => typeof bar.time === "string" && bar.close > 0)
+    .map((bar) => ({ time: bar.time, close: bar.close }));
+}
+
+function maSeries(
+  line: MaSetting,
+  candles: readonly ChartCandle[],
+  times: readonly ChartTime[],
+  interval: ChartInterval,
+  daily: readonly ChartCandle[] | null,
+): Num[] {
+  const closes = candles.map((bar) => bar.close);
+  const basis = maBasisOf(line.basis);
+  if (basis === "bar") return line.type === "ema" ? ema(closes, line.period) : sma(closes, line.period);
+  const source = daily && daily.length > 0 ? daily : interval === "1d" ? candles : [];
+  const dated = datedCloses(source);
+  if (dated.length === 0) return candles.map(() => null);
+  const byDate = basis === "week" ? weeklyMaByDate(dated, line.period, line.type) : dailyMaByDate(dated, line.period, line.type);
+  return alignMaToChart(times.slice(0, candles.length), interval, byDate);
+}
+
 export function buildChartModel(
   candles: readonly ChartCandle[],
   interval: ChartInterval,
   settings: IndicatorSettings,
   expiryUntil: string | null = null,
+  dailyBars: readonly ChartCandle[] | null = null,
 ): ChartModel {
   const displacement = settings.ichimoku.displacement;
   const last = candles.length ? candles[candles.length - 1]!.time : null;
@@ -113,7 +138,7 @@ export function buildChartModel(
     future,
   );
   const closes = candles.map((bar) => bar.close);
-  const maValues = settings.ma.map((ma) => (ma.type === "ema" ? ema(closes, ma.period) : sma(closes, ma.period)));
+  const maValues = settings.ma.map((ma) => maSeries(ma, candles, times, interval, dailyBars));
   const ichi = ichimoku(
     candles,
     settings.ichimoku.conversion,

@@ -9,6 +9,7 @@ export function toPhoneMaRibbon(settings: IndicatorSettings): PhoneMaRibbon {
     lines: settings.ma.map((line) => ({
       period: line.period,
       type: line.type,
+      basis: line.basis,
       color: line.color,
       width: line.width,
       visible: line.visible,

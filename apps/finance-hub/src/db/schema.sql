@@ -791,7 +791,7 @@ CREATE TABLE IF NOT EXISTS chart_watchlist (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- Chart page indicator settings. Local only. The phone bundle copies the MA ribbon from this row.
+-- Chart page prefs blob. Local only. The phone bundle copies the MA ribbon from this row.
 CREATE TABLE IF NOT EXISTS chart_ui_prefs (
   key TEXT PRIMARY KEY,
   value_json TEXT NOT NULL,

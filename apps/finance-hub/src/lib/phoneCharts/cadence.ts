@@ -41,6 +41,7 @@ function stableMa(ma: PhoneMaRibbon | undefined): PhoneMaRibbon | null {
     lines: ma.lines.map((line) => ({
       period: line.period,
       type: line.type,
+      basis: line.basis,
       color: line.color.toUpperCase(),
       width: line.width,
       visible: line.visible,

@@ -38,6 +38,7 @@ export type PhoneDrawingBook = Record<string, Drawing[]>;
 export type PhoneMaLine = {
   period: number;
   type: "sma" | "ema";
+  basis: "bar" | "day" | "week";
   color: string;
   width: 1 | 2 | 3 | 4;
   visible: boolean;

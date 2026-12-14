@@ -8,7 +8,8 @@ import { drawingBarIndex } from "@/lib/charts/drawingAlign";
 import { listPhoneDrawings, readDrawingDocument, writeDrawingDocument } from "@/lib/charts/drawingStore";
 import type { Drawing, DrawingDocument } from "@/lib/charts/drawings";
 import { zonedUtcSeconds } from "@/lib/charts/bars";
-import { writeChartIndicatorSettings } from "@/lib/charts/indicatorSettingsStore";
+import { defaultChartPrefs } from "@/lib/charts/chartPrefs";
+import { writeStoredChartPrefs } from "@/lib/charts/chartPrefsStore";
 import { DEFAULT_INDICATORS } from "@/lib/charts/indicatorSettings";
 import { addWatchlistSymbol } from "@/lib/charts/watchlistStore";
 import { decodeBundle, encodeBundle } from "@/lib/phoneCharts/bundle";
@@ -108,7 +109,7 @@ describe("phone bundle drawings", () => {
       maVisible: true,
       ma: DEFAULT_INDICATORS.ma.map((line, index) => (index === 0 ? { ...line, period: 21, type: "ema" as const } : line)),
     };
-    writeChartIndicatorSettings(db, settings);
+    writeStoredChartPrefs(db, { ...defaultChartPrefs(), indicators: settings });
     const push = buildPhonePush(db, { flavor: "main", dataMode: "auto", asOf: "2026-12-09T15:00:00.000Z" });
     assert.equal(push.drawings?.TSLA?.length, 2);
     assert.equal(push.drawings?.AMD, undefined);
@@ -198,7 +199,7 @@ describe("phone drawing hash", () => {
     assert.equal(without, phoneContentHash({ ...first, drawings: undefined }));
     const ribbon = {
       visible: true,
-      lines: [{ period: 21, type: "ema" as const, color: "#ffffff", width: 2 as const, visible: true }],
+      lines: [{ period: 21, type: "ema" as const, basis: "day" as const, color: "#ffffff", width: 2 as const, visible: true }],
     };
     const withRibbon = phoneContentHash({ ...first, ma: ribbon });
     assert.equal(withRibbon, phoneContentHash({ ...same, ma: { ...ribbon, lines: [{ ...ribbon.lines[0]!, color: "#FFFFFF" }] } }));

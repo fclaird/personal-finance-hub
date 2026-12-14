@@ -7,8 +7,8 @@ import { isUsEquityRegularSessionOpen } from "@/lib/market/usEquitySession";
 
 import { decidePhonePush, phoneContentHash, type PushClock } from "@/lib/phoneCharts/cadence";
 
+import { readStoredChartPrefs } from "@/lib/charts/chartPrefsStore";
 import { listPhoneDrawings } from "@/lib/charts/drawingStore";
-import { readChartIndicatorSettings } from "@/lib/charts/indicatorSettingsStore";
 import { loadPhoneCandles } from "@/lib/phoneCharts/candles";
 import { toPhoneMaRibbon } from "@/lib/phoneCharts/ma";
 import { phoneCandleSymbols, loadPhoneSnapshot } from "@/lib/phoneCharts/snapshot";
@@ -56,8 +56,8 @@ export function buildPhonePush(
   const symbols = phoneCandleSymbols(snapshot);
   const candles = stampCandleAsOf(loadPhoneCandles(db, symbols), opts.asOf);
   const drawings = listPhoneDrawings(db, symbols);
-  const stored = readChartIndicatorSettings(db);
-  const ma = stored ? toPhoneMaRibbon(stored) : undefined;
+  const stored = readStoredChartPrefs(db);
+  const ma = stored ? toPhoneMaRibbon(stored.indicators) : undefined;
   return { snapshot, candles, drawings, ...(ma ? { ma } : {}) };
 }
 

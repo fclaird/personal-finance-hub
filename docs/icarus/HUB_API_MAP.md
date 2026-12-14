@@ -31,7 +31,7 @@ Base: `https://127.0.0.1:3000` (or Electron `3049`). When `FINANCE_HUB_API_KEY` 
 | `/api/charts/candles` | Daily or intraday OHLCV for one ticker (`?symbol=&interval=1d\|1wk\|1mo\|5m\|15m\|60m`). Yahoo chart, cached in SQLite. Read only. Not on the MCP allowlist |
 | `/api/charts/overlay` | Open option strikes and expiries for one underlying (`?symbol=`). Read only. Not on the MCP allowlist |
 | `/api/charts/drawings` | Saved chart drawings for one ticker (`?symbol=`). Local SQLite only. Not on the MCP allowlist |
-| `/api/charts/indicators` | Saved chart indicator settings, including the MA ribbon. Local SQLite only. Not on the MCP allowlist |
+| `/api/charts/prefs` | Saved Charts prefs blob (indicators, interval, list, and the other chart controls). Local SQLite only. Not on the MCP allowlist |
 
 Other `GET /api/*` pages (terminal, dividends, earnings, taxonomy, …) are also read-only.
 
@@ -59,7 +59,7 @@ These change **local** data or pull **reads** from Schwab. They do **not** place
 | `DELETE /api/strategy-lab/snapshots?id=` | Delete one snapshot by its stable id |
 | `POST /api/screener` | Local Screener writes only: refresh cited figures, add a ticker, save a screen, or edit a war-exposure rating and its source URL. No broker orders |
 | `PUT /api/charts/drawings` | Replace the drawing document for one ticker. Local SQLite only. No broker orders |
-| `PUT /api/charts/indicators` | Replace the chart indicator settings. Local SQLite only. No broker orders |
+| `PUT /api/charts/prefs` | Replace the Charts prefs blob. Local SQLite only. No broker orders |
 | `GET /api/charts/watchlist` | Symbols on the chart watchlist. Local SQLite only. Not on the MCP allowlist |
 | `POST /api/charts/watchlist` | Add one symbol to the chart watchlist. Local SQLite only. No broker orders |
 | `DELETE /api/charts/watchlist?symbol=` | Remove one symbol from the chart watchlist. Local SQLite only |

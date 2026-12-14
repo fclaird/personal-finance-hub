@@ -173,9 +173,10 @@ function parseMa(raw: unknown): PhoneMaRibbon | null {
     const width = line.width === 1 || line.width === 2 || line.width === 3 || line.width === 4 ? line.width : null;
     const color = typeof line.color === "string" && /^#[0-9a-fA-F]{6}$/.test(line.color) ? line.color : null;
     const type = line.type === "ema" || line.type === "sma" ? line.type : null;
+    const basis = line.basis === "day" || line.basis === "week" || line.basis === "bar" ? line.basis : "bar";
     if (period == null || !Number.isInteger(period) || period < 1 || period > 400) continue;
     if (width == null || !color || !type || typeof line.visible !== "boolean") continue;
-    lines.push({ period, type, color, width, visible: line.visible });
+    lines.push({ period, type, basis, color, width, visible: line.visible });
   }
   if (lines.length === 0) return null;
   return { visible: row.visible, lines };

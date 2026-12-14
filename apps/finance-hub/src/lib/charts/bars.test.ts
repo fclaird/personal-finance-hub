@@ -97,7 +97,7 @@ describe("chart model displacement", () => {
     }));
     const settings = {
       ...DEFAULT_INDICATORS,
-      ma: [{ period: 3, type: "ema" as const, color: "#FFFFFF", width: 2 as const, visible: true }],
+      ma: [{ period: 3, type: "ema" as const, basis: "bar" as const, color: "#FFFFFF", width: 2 as const, visible: true }],
     };
     const model = buildChartModel(candles, "1d", settings, null);
     assert.equal(model.mas.length, 1);

@@ -10,21 +10,15 @@ import { ChartToolbar } from "@/app/components/tvchart/ChartToolbar";
 import { latestSessionBars, regularSessionKey, sessionDate } from "@/lib/charts/bars";
 import { bookTickers, type BookOverlay } from "@/lib/charts/bookOverlay";
 import { DEFAULT_DRAW_STYLE, type DrawingDocument, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
+import { CHART_PREFS_KEY, CHART_PREFS_VERSION, readChartPrefs, writeChartPrefs, type ChartPrefs } from "@/lib/charts/chartPrefs";
 import { emptyDrawingDocument, parseDrawingDocument } from "@/lib/charts/drawings";
 import { forgetLocalDrawings, localDrawingsFor, mergeLocalDrawings } from "@/lib/charts/localDrawings";
-import { extendedSessionShades, filterRegularSession, readExtendedHours, writeExtendedHours } from "@/lib/charts/extendedHours";
+import { extendedSessionShades, filterRegularSession } from "@/lib/charts/extendedHours";
 import { extendedSessionChange, latestExtendedClose, listExtendedPhase, regularCloseFromDaily } from "@/lib/charts/extendedQuote";
 import { formatChange, formatPx, sessionBadge } from "@/lib/charts/format";
-import {
-  DEFAULT_INDICATORS,
-  indicatorVisibility,
-  readIndicatorSettings,
-  sanitizeIndicatorSettings,
-  writeIndicatorSettings,
-  type IndicatorSettings,
-} from "@/lib/charts/indicatorSettings";
+import { INDICATOR_SETTINGS_KEY, DEFAULT_INDICATORS, indicatorVisibility, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
 import { buildChartModel, candlesFitInterval } from "@/lib/charts/model";
-import { PICKER_INTERVALS, readStoredInterval, writeStoredInterval } from "@/lib/charts/intervals";
+import { PICKER_INTERVALS } from "@/lib/charts/intervals";
 import { sessionVwap } from "@/lib/charts/indicators";
 import type { ChartTool } from "@/lib/charts/tools";
 import type { ChartCandle, ChartInterval, ChartQuoteMeta } from "@/lib/charts/types";
@@ -33,13 +27,9 @@ import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib
 import {
   dayChange,
   exposureSize,
-  readChangeMode,
-  readChartList,
   sortByExposure,
   stepTicker,
   symbolsForChartList,
-  writeChangeMode,
-  writeChartList,
   type ChangeMode,
   type ChartListTab,
   type DayChange,
@@ -72,6 +62,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [intraday, setIntraday] = useState<ChartCandle[] | null>(null);
+  const [dailyCandles, setDailyCandles] = useState<ChartCandle[] | null>(null);
   const [intradayError, setIntradayError] = useState(false);
   const [settings, setSettings] = useState<IndicatorSettings>(DEFAULT_INDICATORS);
   const [document, setDocument] = useState<DrawingDocument>(emptyDrawingDocument());
@@ -96,8 +87,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [visibleRange, setVisibleRange] = useState<{ from: number; to: number; height: number } | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const indicatorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const settingsTouched = useRef(false);
+  const prefsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prefsTouched = useRef(false);
   const documentRef = useRef(document);
   const navRef = useRef({ symbols: [] as readonly string[], symbol: "" });
   const routerRef = useRef(router);
@@ -112,54 +103,79 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   useEffect(() => {
     let tab: ChartListTab = "book";
     try {
-      setSettings(readIndicatorSettings(localStorage));
+      const prefs = readChartPrefs(localStorage);
+      setSettings(prefs.indicators);
+      setInterval(prefs.interval);
+      setChangeMode(prefs.changeMode);
+      setExtendedHours(prefs.extendedHours);
+      setMagnet(prefs.magnet);
+      setPen(prefs.pen);
+      setTrendExtend(prefs.trendExtend);
+      tab = prefs.list;
       const savedRecent = localStorage.getItem(RECENT_KEY);
       if (savedRecent) setRecent(JSON.parse(savedRecent) as string[]);
-      setMagnet(localStorage.getItem("fh.chart.magnet") === "1");
-      setInterval(readStoredInterval(localStorage));
-      setChangeMode(readChangeMode(localStorage));
-      setExtendedHours(readExtendedHours(localStorage));
-      tab = readChartList(localStorage);
     } catch {
       /* ignore broken local settings */
     }
     setListTab(tab);
     setSettingsReady(true);
+    const localBlob = (() => {
+      try {
+        return localStorage.getItem(CHART_PREFS_KEY) != null || localStorage.getItem(INDICATOR_SETTINGS_KEY) != null;
+      } catch {
+        return false;
+      }
+    })();
+    if (localBlob) return;
     let cancel = false;
-    void fetch("/api/charts/indicators", { cache: "no-store" })
-      .then((response) => response.json() as Promise<{ ok?: boolean; settings?: unknown }>)
+    void fetch("/api/charts/prefs", { cache: "no-store" })
+      .then((response) => response.json() as Promise<{ ok?: boolean; prefs?: unknown }>)
       .then((body) => {
-        if (cancel || settingsTouched.current || !body.ok || body.settings == null) return;
-        setSettings(sanitizeIndicatorSettings(body.settings));
+        if (cancel || prefsTouched.current || !body.ok || body.prefs == null) return;
+        applyPrefs(readChartPrefs({ getItem: () => JSON.stringify(body.prefs) }));
       })
       .catch(() => {
-        /* local settings still drive the chart */
+        /* the local blob still drives the chart */
       });
     return () => {
       cancel = true;
     };
   }, []);
 
-  useEffect(() => {
-    if (!settingsReady) return;
-    writeIndicatorSettings(localStorage, settings);
-    if (indicatorTimer.current) clearTimeout(indicatorTimer.current);
-    indicatorTimer.current = setTimeout(() => {
-      void fetch("/api/charts/indicators", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(settings),
-      });
-    }, 400);
-  }, [settings, settingsReady]);
+  function applyPrefs(prefs: ChartPrefs) {
+    setSettings(prefs.indicators);
+    setInterval(prefs.interval);
+    setChangeMode(prefs.changeMode);
+    setExtendedHours(prefs.extendedHours);
+    setMagnet(prefs.magnet);
+    setPen(prefs.pen);
+    setTrendExtend(prefs.trendExtend);
+    setListTab(prefs.list);
+  }
 
   useEffect(() => {
-    if (!settingsReady) return;
-    writeStoredInterval(localStorage, interval);
-    writeChangeMode(localStorage, changeMode);
-    writeExtendedHours(localStorage, extendedHours);
-    if (listTab) writeChartList(localStorage, listTab);
-  }, [settingsReady, interval, changeMode, extendedHours, listTab]);
+    if (!settingsReady || !listTab) return;
+    const prefs: ChartPrefs = {
+      version: CHART_PREFS_VERSION,
+      indicators: settings,
+      interval,
+      extendedHours,
+      list: listTab,
+      changeMode,
+      magnet,
+      pen,
+      trendExtend,
+    };
+    writeChartPrefs(localStorage, prefs);
+    if (prefsTimer.current) clearTimeout(prefsTimer.current);
+    prefsTimer.current = setTimeout(() => {
+      void fetch("/api/charts/prefs", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(prefs),
+      });
+    }, 400);
+  }, [settings, settingsReady, interval, changeMode, extendedHours, listTab, magnet, pen, trendExtend]);
 
   useEffect(() => {
     void fetch("/api/charts/watchlist", { cache: "no-store" })
@@ -267,7 +283,28 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     };
   }, [symbol]);
 
+  const needsDailyMa =
+    settings.maVisible && settings.ma.some((line) => line.visible && (line.basis === "day" || line.basis === "week"));
   const needsIntraday = settings.vwap.visible && !isIntradayInterval(interval);
+  useEffect(() => {
+    if (!symbol || !needsDailyMa || interval === "1d") {
+      setDailyCandles(null);
+      return;
+    }
+    let cancel = false;
+    setDailyCandles(null);
+    void fetch(`/api/charts/candles?symbol=${encodeURIComponent(symbol)}&interval=1d`, { cache: "no-store" })
+      .then((response) => response.json() as Promise<CandleResponse>)
+      .then((body) => {
+        if (!cancel) setDailyCandles(body.ok && body.candles ? body.candles : []);
+      })
+      .catch(() => {
+        if (!cancel) setDailyCandles([]);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [symbol, needsDailyMa, interval]);
   useEffect(() => {
     if (!symbol || !needsIntraday) return;
     let cancel = false;
@@ -414,8 +451,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   );
   const expiryUntil = book && settings.book.visible ? (book.expiries[book.expiries.length - 1] ?? null) : null;
   const model = useMemo(
-    () => buildChartModel(displayCandles, interval, settings, aligned ? expiryUntil : null),
-    [displayCandles, interval, settings, expiryUntil, aligned],
+    () => buildChartModel(displayCandles, interval, settings, aligned ? expiryUntil : null, interval === "1d" ? null : dailyCandles),
+    [displayCandles, interval, settings, expiryUntil, aligned, dailyCandles],
   );
   const legend = model.valuesAt(hover);
   const headerBar = legend.bar ?? model.valuesAt(null).bar;
@@ -466,7 +503,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
 
   const onSelect = useCallback((id: string | null) => setSelectedId(id), []);
   const changeSettings = useCallback((next: IndicatorSettings) => {
-    settingsTouched.current = true;
+    prefsTouched.current = true;
     setSettings(next);
   }, []);
 
@@ -534,10 +571,6 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId, updateDocument]);
-
-  useEffect(() => {
-    localStorage.setItem("fh.chart.magnet", magnet ? "1" : "0");
-  }, [magnet]);
 
   function onPen(patch: Partial<DrawStyle>) {
     if (selectedId) {

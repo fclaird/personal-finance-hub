@@ -89,11 +89,11 @@ describe("drawing geometry", () => {
 
 describe("indicator defaults", () => {
   it("shows the moving-average ribbon and Ichimoku, and hides the rest", () => {
-    assert.equal(DEFAULT_INDICATORS.ma.every((ma) => ma.visible), true);
     assert.deepEqual(
-      DEFAULT_INDICATORS.ma.map((ma) => ma.period),
-      [20, 50, 100, 200],
+      DEFAULT_INDICATORS.ma.filter((ma) => ma.visible).map((ma) => ma.period),
+      [20, 50, 200],
     );
+    assert.equal(DEFAULT_INDICATORS.ma.some((ma) => ma.basis === "week" && !ma.visible), true);
     assert.equal(DEFAULT_INDICATORS.ichimoku.visible, true);
     assert.equal(DEFAULT_INDICATORS.ichimoku.displacement, 26);
     assert.equal(DEFAULT_INDICATORS.bb.visible, false);
