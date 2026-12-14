@@ -25,7 +25,6 @@ describe("chart prefs defaults", () => {
     assert.equal(prefs.version, 2);
     assert.equal(prefs.interval, "1d");
     assert.equal(prefs.extendedHours, true);
-    assert.equal(prefs.list, "book");
     assert.equal(prefs.changeMode, "percent");
     assert.equal(prefs.magnet, false);
     assert.deepEqual(prefs.pen, DEFAULT_DRAW_STYLE);
@@ -57,7 +56,6 @@ describe("chart prefs round trip", () => {
     };
     edited.interval = "15m";
     edited.extendedHours = false;
-    edited.list = "watchlist";
     edited.changeMode = "dollars";
     edited.magnet = true;
     edited.pen = { color: "#FBBF24", width: 4, dash: "dashed" };
@@ -77,7 +75,6 @@ describe("chart prefs round trip", () => {
     assert.equal(restored.indicators.book.visible, false);
     assert.equal(restored.interval, "15m");
     assert.equal(restored.extendedHours, false);
-    assert.equal(restored.list, "watchlist");
     assert.equal(restored.changeMode, "dollars");
     assert.equal(restored.magnet, true);
     assert.deepEqual(restored.pen, { color: "#FBBF24", width: 4, dash: "dashed" });
@@ -103,7 +100,6 @@ describe("chart prefs round trip", () => {
     const restored = readChartPrefs(storage);
     assert.equal(restored.interval, "1d");
     assert.equal(restored.extendedHours, true);
-    assert.equal(restored.list, "book");
     assert.equal(restored.changeMode, "percent");
     assert.equal(restored.magnet, false);
     assert.deepEqual(restored.pen, DEFAULT_DRAW_STYLE);
@@ -135,7 +131,6 @@ describe("chart prefs migration", () => {
     assert.equal(once.version, 2);
     assert.equal(once.interval, "15m");
     assert.equal(once.extendedHours, false);
-    assert.equal(once.list, "watchlist");
     assert.equal(once.changeMode, "dollars");
     assert.equal(once.indicators.ichimoku.laggingVisible, false);
     assert.deepEqual(
@@ -149,6 +144,8 @@ describe("chart prefs migration", () => {
     );
     once.indicators.ma[0]!.color = "#112233";
     writeChartPrefs(storage, once);
+    const saved = JSON.parse(storage.box.get(CHART_PREFS_KEY)!) as { list?: string };
+    assert.equal(saved.list, undefined);
     const twice = readChartPrefs(storage);
     assert.equal(twice.indicators.ma[0]!.color, "#112233");
     assert.equal(twice.indicators.ma[0]!.basis, "day");
@@ -178,7 +175,6 @@ describe("chart prefs migration", () => {
     assert.equal(restored.indicators.ma[3]!.visible, false);
     assert.equal(restored.interval, "60m");
     assert.equal(restored.extendedHours, false);
-    assert.equal(restored.list, "watchlist");
     assert.equal(restored.changeMode, "dollars");
     assert.equal(restored.magnet, true);
     assert.equal(restored.pen.color, DEFAULT_DRAW_STYLE.color);

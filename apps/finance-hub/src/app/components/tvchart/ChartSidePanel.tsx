@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 
-import { changeTone, CHANGE_TONE_COLOR, formatListChange, type ChangeMode, type DayChange } from "@/lib/charts/symbolList";
-import type { ChartListTab } from "@/lib/charts/symbolList";
+import { changeTone, CHANGE_TONE_COLOR, combineBookAndWatchlist, formatListChange, type ChangeMode, type DayChange } from "@/lib/charts/symbolList";
 import { formatPx } from "@/lib/charts/format";
 
 export type ListExtendedBadge = {
@@ -18,8 +17,6 @@ export function ChartSidePanel({
   active,
   book,
   watchlist,
-  tab,
-  onTab,
   mode,
   onToggleMode,
   onPick,
@@ -29,8 +26,6 @@ export function ChartSidePanel({
   active: string;
   book: PanelRow[];
   watchlist: PanelRow[];
-  tab: ChartListTab | null;
-  onTab: (tab: ChartListTab) => void;
   mode: ChangeMode;
   onToggleMode: () => void;
   onPick: (symbol: string) => void;
@@ -39,43 +34,17 @@ export function ChartSidePanel({
 }) {
   const [draft, setDraft] = useState("");
   const activeRef = useRef<HTMLButtonElement | null>(null);
-  const rows = tab === "watchlist" ? watchlist : tab === "book" ? book : [];
-  const rowKey = rows.map((row) => row.symbol).join("\n");
+  const rows = combineBookAndWatchlist(book, watchlist);
+  const rowKey = rows.map((row) => `${row.section}:${row.symbol}`).join("\n");
+  const bookRows = rows.filter((row) => row.section === "book");
+  const watchRows = rows.filter((row) => row.section === "watchlist");
 
   useEffect(() => {
     activeRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [active, tab, rowKey]);
+  }, [active, rowKey]);
 
   return (
     <aside className="flex w-full shrink-0 flex-col border-t border-zinc-700 bg-zinc-950 md:w-[260px] md:border-l md:border-t-0">
-      <div className="flex border-b border-zinc-700">
-        <TabButton active={tab === "book"} label="Book" onClick={() => onTab("book")} />
-        <TabButton active={tab === "watchlist"} label="Watchlist" onClick={() => onTab("watchlist")} />
-      </div>
-      {tab === "watchlist" ? (
-        <form
-          className="flex gap-1 border-b border-zinc-800 p-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const symbol = draft.trim().toUpperCase();
-            if (!symbol) return;
-            onAdd(symbol);
-            setDraft("");
-          }}
-        >
-          <input
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            aria-label="Add ticker"
-            placeholder="Add"
-            className="h-8 min-w-0 flex-1 rounded border border-zinc-400 bg-zinc-900 px-2 text-sm text-zinc-100"
-            style={{ colorScheme: "dark" }}
-          />
-          <button type="submit" className="h-8 rounded border border-zinc-400 bg-zinc-900 px-2 text-sm text-zinc-100">
-            Add
-          </button>
-        </form>
-      ) : null}
       <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-1">
         <span className="text-[10px] font-medium uppercase tracking-wide text-zinc-300">Ticker</span>
         <button
@@ -88,46 +57,115 @@ export function ChartSidePanel({
         </button>
       </div>
       <ul className="max-h-48 overflow-y-auto md:max-h-none md:flex-1">
-        {tab == null ? null : rows.length === 0 ? (
-          <li className="px-3 py-3 text-sm text-zinc-300">{tab === "book" ? "No positions" : "Watchlist is empty"}</li>
+        <SectionLabel>Book</SectionLabel>
+        {bookRows.length === 0 ? (
+          <li className="px-3 py-2 text-sm text-zinc-300">No positions</li>
         ) : (
-          rows.map((row) => {
-            const value = mode === "percent" ? row.percent : row.dollars;
-            const tone = changeTone(value);
-            const selected = row.symbol === active;
-            return (
-              <li key={row.symbol} className="flex items-center border-b border-zinc-800">
-                <button
-                  ref={selected ? activeRef : undefined}
-                  type="button"
-                  onClick={() => onPick(row.symbol)}
-                  className={
-                    "flex h-9 min-w-0 flex-1 items-center gap-1 px-2 text-left text-sm " +
-                    (selected ? "bg-zinc-800 font-semibold text-zinc-100" : "text-zinc-100 hover:bg-zinc-900")
-                  }
-                >
-                  <span className="min-w-0 flex-1 truncate">{row.symbol}</span>
-                  {row.extended ? <ExtendedChip badge={row.extended} /> : null}
-                  <span className="shrink-0 tabular-nums" style={{ color: CHANGE_TONE_COLOR[tone] }}>
-                    {formatListChange(row, mode)}
-                  </span>
-                </button>
-                {tab === "watchlist" ? (
-                  <button
-                    type="button"
-                    aria-label={`Remove ${row.symbol}`}
-                    onClick={() => onRemove(row.symbol)}
-                    className="h-9 w-8 text-sm text-zinc-300 hover:text-zinc-100"
-                  >
-                    ×
-                  </button>
-                ) : null}
-              </li>
-            );
-          })
+          bookRows.map((entry) => (
+            <TickerRow
+              key={`book:${entry.symbol}`}
+              row={entry.row}
+              active={active}
+              mode={mode}
+              buttonRef={entry.symbol === active.trim().toUpperCase() ? activeRef : undefined}
+              onPick={onPick}
+            />
+          ))
+        )}
+        <SectionLabel>Watchlist</SectionLabel>
+        <li className="border-b border-zinc-800 p-2">
+          <form
+            className="flex gap-1"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const next = draft.trim().toUpperCase();
+              if (!next) return;
+              onAdd(next);
+              setDraft("");
+            }}
+          >
+            <input
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              aria-label="Add ticker"
+              placeholder="Add"
+              className="h-8 min-w-0 flex-1 rounded border border-zinc-400 bg-zinc-900 px-2 text-sm text-zinc-100"
+              style={{ colorScheme: "dark" }}
+            />
+            <button type="submit" className="h-8 rounded border border-zinc-400 bg-zinc-900 px-2 text-sm text-zinc-100">
+              Add
+            </button>
+          </form>
+        </li>
+        {watchRows.length === 0 ? (
+          <li className="px-3 py-2 text-sm text-zinc-300">Watchlist is empty</li>
+        ) : (
+          watchRows.map((entry) => (
+            <TickerRow
+              key={`watch:${entry.symbol}`}
+              row={entry.row}
+              active={active}
+              mode={mode}
+              buttonRef={entry.symbol === active.trim().toUpperCase() ? activeRef : undefined}
+              onPick={onPick}
+              onRemove={() => onRemove(entry.symbol)}
+            />
+          ))
         )}
       </ul>
     </aside>
+  );
+}
+
+function SectionLabel({ children }: { children: string }) {
+  return (
+    <li className="border-b border-zinc-700 bg-zinc-950 px-3 py-1 text-[10px] font-medium uppercase tracking-wide text-zinc-300">
+      {children}
+    </li>
+  );
+}
+
+function TickerRow({
+  row,
+  active,
+  mode,
+  buttonRef,
+  onPick,
+  onRemove,
+}: {
+  row: PanelRow;
+  active: string;
+  mode: ChangeMode;
+  buttonRef?: Ref<HTMLButtonElement>;
+  onPick: (symbol: string) => void;
+  onRemove?: () => void;
+}) {
+  const value = mode === "percent" ? row.percent : row.dollars;
+  const tone = changeTone(value);
+  const selected = row.symbol.trim().toUpperCase() === active.trim().toUpperCase();
+  return (
+    <li className="flex items-center border-b border-zinc-800">
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => onPick(row.symbol)}
+        className={
+          "flex h-9 min-w-0 flex-1 items-center gap-1 px-2 text-left text-sm " +
+          (selected ? "bg-zinc-800 font-semibold text-zinc-100" : "text-zinc-100 hover:bg-zinc-900")
+        }
+      >
+        <span className="min-w-0 flex-1 truncate">{row.symbol}</span>
+        {row.extended ? <ExtendedChip badge={row.extended} /> : null}
+        <span className="shrink-0 tabular-nums" style={{ color: CHANGE_TONE_COLOR[tone] }}>
+          {formatListChange(row, mode)}
+        </span>
+      </button>
+      {onRemove ? (
+        <button type="button" aria-label={`Remove ${row.symbol}`} onClick={onRemove} className="h-9 w-8 text-sm text-zinc-300 hover:text-zinc-100">
+          ×
+        </button>
+      ) : null}
+    </li>
   );
 }
 
@@ -166,18 +204,5 @@ function MoonIcon() {
     <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3 w-3 shrink-0 text-zinc-200">
       <path fill="currentColor" d="M9.2 1.6a5.6 5.6 0 1 0 5.2 7.6 4.4 4.4 0 0 1-5.2-7.6z" />
     </svg>
-  );
-}
-
-function TabButton({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={"h-9 flex-1 text-sm " + (active ? "border-b-2 border-zinc-200 font-semibold text-zinc-100" : "text-zinc-300 hover:text-zinc-100")}
-    >
-      {label}
-    </button>
   );
 }

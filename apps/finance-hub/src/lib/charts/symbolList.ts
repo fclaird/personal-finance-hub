@@ -77,26 +77,55 @@ const SIZE_BUCKET_RANK: Record<SizeBucket, number> = {
   "<2%": 3,
 };
 
-/**
- * Biggest size bucket first. Rows that share a bucket keep the order they arrived in,
- * so a caller can pass largest-exposure-first and not attach the dollar size.
- */
-export type ChartListTab = "book" | "watchlist";
-
+/** Used only to recognize an older saved key. The chart no longer switches lists. */
 export const CHART_LIST_STORAGE_KEY = "fh.chart.list.v1";
 
-/** Book unless the user has explicitly chosen the watchlist. */
-export function readChartList(storage: { getItem(key: string): string | null }): ChartListTab {
-  return storage.getItem(CHART_LIST_STORAGE_KEY) === "watchlist" ? "watchlist" : "book";
+export const DEFAULT_CHART_SYMBOL = "QQQ";
+
+/** A ticker in the URL wins. A blank charts page opens on QQQ. */
+export function resolveChartSymbol(raw: string): string {
+  const symbol = raw.trim().toUpperCase();
+  return symbol || DEFAULT_CHART_SYMBOL;
 }
 
-export function writeChartList(storage: { setItem(key: string, value: string): void }, tab: ChartListTab): void {
-  storage.setItem(CHART_LIST_STORAGE_KEY, tab);
+export type ChartListSection = "book" | "watchlist";
+
+export type CombinedChartRow<T> = {
+  section: ChartListSection;
+  symbol: string;
+  row: T;
+};
+
+/**
+ * Book rows first, in the order given, then watchlist names that are not already in the book.
+ * Comparison is case-insensitive. The book copy is the one that stays.
+ */
+export function combineBookAndWatchlist<T extends { symbol: string }>(
+  book: readonly T[],
+  watchlist: readonly T[],
+): CombinedChartRow<T>[] {
+  const seen = new Set<string>();
+  const out: CombinedChartRow<T>[] = [];
+  for (const row of book) {
+    const symbol = row.symbol.trim().toUpperCase();
+    if (!symbol || seen.has(symbol)) continue;
+    seen.add(symbol);
+    out.push({ section: "book", symbol, row });
+  }
+  for (const row of watchlist) {
+    const symbol = row.symbol.trim().toUpperCase();
+    if (!symbol || seen.has(symbol)) continue;
+    seen.add(symbol);
+    out.push({ section: "watchlist", symbol, row });
+  }
+  return out;
 }
 
-/** The rows Up/Down should walk. A book refresh does not change a watchlist choice. */
-export function symbolsForChartList(tab: ChartListTab, book: readonly string[], watchlist: readonly string[]): readonly string[] {
-  return tab === "watchlist" ? watchlist : book;
+export function combinedChartSymbols(book: readonly string[], watchlist: readonly string[]): string[] {
+  return combineBookAndWatchlist(
+    book.map((symbol) => ({ symbol })),
+    watchlist.map((symbol) => ({ symbol })),
+  ).map((row) => row.symbol);
 }
 
 /**
@@ -114,6 +143,10 @@ export function stepTicker(symbols: readonly string[], current: string, directio
   return symbols[next]!;
 }
 
+/**
+ * Biggest size bucket first. Rows that share a bucket keep the order they arrived in,
+ * so a caller can pass largest-exposure-first and not attach the dollar size.
+ */
 export function sortBySizeBucket<T extends { bucket: SizeBucket }>(rows: readonly T[]): T[] {
   return rows
     .map((row, index) => ({ row, index }))

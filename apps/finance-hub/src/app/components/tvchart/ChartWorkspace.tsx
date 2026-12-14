@@ -26,11 +26,11 @@ import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib
 import {
   dayChange,
   exposureSize,
+  combinedChartSymbols,
+  resolveChartSymbol,
   sortByExposure,
   stepTicker,
-  symbolsForChartList,
   type ChangeMode,
-  type ChartListTab,
   type DayChange,
 } from "@/lib/charts/symbolList";
 import type { ListExtendedBadge, PanelRow } from "@/app/components/tvchart/ChartSidePanel";
@@ -50,7 +50,7 @@ type CandleResponse = {
 
 export function ChartWorkspace({ ticker }: { ticker: string }) {
   const router = useRouter();
-  const symbol = ticker.trim().toUpperCase();
+  const symbol = resolveChartSymbol(ticker);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState(symbol);
   const [interval, setInterval] = useState<ChartInterval>("1d");
@@ -72,7 +72,6 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [hover, setHover] = useState<number | null>(null);
   const [gear, setGear] = useState<ChartGearId>(null);
   const [extendedHours, setExtendedHours] = useState(true);
-  const [listTab, setListTab] = useState<ChartListTab | null>(null);
   const [extendedPrices, setExtendedPrices] = useState<Map<string, number>>(new Map());
   const [closes, setCloses] = useState<Map<string, number>>(new Map());
   const [clock, setClock] = useState(() => Date.now());
@@ -96,9 +95,12 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   useEffect(() => {
     routerRef.current = router;
   }, [router]);
+  useEffect(() => {
+    if (ticker.trim()) return;
+    router.replace(`/charts/${symbol}`);
+  }, [ticker, symbol, router]);
 
   useEffect(() => {
-    let tab: ChartListTab = "book";
     try {
       const prefs = readChartPrefs(localStorage);
       setSettings(prefs.indicators);
@@ -108,30 +110,27 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       setMagnet(prefs.magnet);
       setPen(prefs.pen);
       setTrendExtend(prefs.trendExtend);
-      tab = prefs.list;
       const savedRecent = localStorage.getItem(RECENT_KEY);
       if (savedRecent) setRecent(JSON.parse(savedRecent) as string[]);
     } catch {
       /* ignore broken local settings */
     }
-    setListTab(tab);
     setSettingsReady(true);
   }, []);
 
   useEffect(() => {
-    if (!settingsReady || !listTab) return;
+    if (!settingsReady) return;
     writeChartPrefs(localStorage, {
-      version: 1,
+      version: 2,
       indicators: settings,
       interval,
       extendedHours,
-      list: listTab,
       changeMode,
       magnet,
       pen,
       trendExtend,
     });
-  }, [settings, settingsReady, interval, changeMode, extendedHours, listTab, magnet, pen, trendExtend]);
+  }, [settings, settingsReady, interval, changeMode, extendedHours, magnet, pen, trendExtend]);
 
   useEffect(() => {
     void fetch("/api/charts/watchlist", { cache: "no-store" })
@@ -358,10 +357,10 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     extended: extendedBadge(item),
     ...(changes.get(item) ?? { dollars: null, percent: null }),
   }));
-  const visibleSymbols = symbolsForChartList(listTab ?? "book", orderedBook, watchlist);
+  const visibleSymbols = combinedChartSymbols(orderedBook, watchlist);
   useEffect(() => {
-    navRef.current = { symbols: listTab ? visibleSymbols : [], symbol };
-  }, [listTab, visibleSymbols, symbol]);
+    navRef.current = { symbols: visibleSymbols, symbol };
+  }, [visibleSymbols, symbol]);
 
   useEffect(() => {
     setVisibleRange(null);
@@ -722,8 +721,6 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
             active={symbol}
             book={bookRows}
             watchlist={watchRows}
-            tab={listTab}
-            onTab={setListTab}
             mode={changeMode}
             onToggleMode={() => setChangeMode((current) => (current === "percent" ? "dollars" : "percent"))}
             onPick={(next) => router.push(`/charts/${encodeURIComponent(next)}`)}
