@@ -22,7 +22,7 @@ function memory() {
 describe("chart prefs defaults", () => {
   it("returns the chart defaults when nothing is saved", () => {
     const prefs = readChartPrefs(memory());
-    assert.equal(prefs.version, 1);
+    assert.equal(prefs.version, 2);
     assert.equal(prefs.interval, "1d");
     assert.equal(prefs.extendedHours, true);
     assert.equal(prefs.list, "book");
@@ -89,7 +89,7 @@ describe("chart prefs round trip", () => {
     storage.setItem(
       CHART_PREFS_KEY,
       JSON.stringify({
-        version: 1,
+        version: 2,
         interval: "30m",
         extendedHours: "nope",
         list: "positions",
@@ -115,6 +115,47 @@ describe("chart prefs round trip", () => {
 });
 
 describe("chart prefs migration", () => {
+  it("applies the 20D 50D 200D ribbon once and keeps every other saved choice", () => {
+    const storage = memory();
+    storage.setItem(
+      CHART_PREFS_KEY,
+      JSON.stringify({
+        version: 1,
+        interval: "15m",
+        extendedHours: false,
+        list: "watchlist",
+        changeMode: "dollars",
+        indicators: {
+          ichimoku: { laggingVisible: false },
+          ma: [{ period: 100, type: "sma", color: "#FF00FF", width: 2, visible: true }],
+        },
+      }),
+    );
+    const once = readChartPrefs(storage);
+    assert.equal(once.version, 2);
+    assert.equal(once.interval, "15m");
+    assert.equal(once.extendedHours, false);
+    assert.equal(once.list, "watchlist");
+    assert.equal(once.changeMode, "dollars");
+    assert.equal(once.indicators.ichimoku.laggingVisible, false);
+    assert.deepEqual(
+      once.indicators.ma.map((line) => ({ period: line.period, basis: line.basis, visible: line.visible })),
+      [
+        { period: 20, basis: "day", visible: true },
+        { period: 50, basis: "day", visible: true },
+        { period: 200, basis: "day", visible: true },
+        { period: 200, basis: "week", visible: false },
+      ],
+    );
+    once.indicators.ma[0]!.color = "#112233";
+    writeChartPrefs(storage, once);
+    const twice = readChartPrefs(storage);
+    assert.equal(twice.indicators.ma[0]!.color, "#112233");
+    assert.equal(twice.indicators.ma[0]!.basis, "day");
+    assert.equal(twice.indicators.ichimoku.laggingVisible, false);
+    assert.equal(twice.interval, "15m");
+  });
+
   it("folds the older keys into the versioned object", () => {
     const storage = memory();
     storage.setItem(
@@ -131,8 +172,10 @@ describe("chart prefs migration", () => {
     storage.setItem("fh.chart.magnet", "1");
     const restored = readChartPrefs(storage);
     assert.equal(restored.indicators.ichimoku.laggingVisible, false);
-    assert.equal(restored.indicators.ma[0]!.color, "#22D3EE");
-    assert.equal(restored.indicators.ma[0]!.visible, false);
+    assert.equal(restored.indicators.ma[0]!.basis, "day");
+    assert.equal(restored.indicators.ma[0]!.visible, true);
+    assert.equal(restored.indicators.ma[3]!.basis, "week");
+    assert.equal(restored.indicators.ma[3]!.visible, false);
     assert.equal(restored.interval, "60m");
     assert.equal(restored.extendedHours, false);
     assert.equal(restored.list, "watchlist");

@@ -8,10 +8,12 @@ export const CHART_BORDER = "#4b5568";
 export const CANDLE_UP = "#089981";
 export const CANDLE_DOWN = "#F23645";
 
-export const SMA_20 = "#FFFFFF";
-export const SMA_50 = "#2962FF";
-export const SMA_100 = "#F23645";
-export const SMA_200 = "#F23645";
+/** Understated ribbon colors that still read on #131722. */
+export const SMA_20 = "#E4E4E7";
+export const SMA_50 = "#9BB6E8";
+export const SMA_100 = "#E3A3A8";
+export const SMA_200 = "#E3A3A8";
+export const SMA_200W = "#C4A36A";
 
 /** Pine Ichimoku defaults, with the base lifted so it reads on near-black. */
 export const ICHIMOKU_CONVERSION = "#2962FF";

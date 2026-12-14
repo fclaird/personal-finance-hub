@@ -1,6 +1,6 @@
 import { DEFAULT_DRAW_STYLE, type DrawDash, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import { EXTENDED_HOURS_STORAGE_KEY } from "@/lib/charts/extendedHours";
-import { INDICATOR_SETTINGS_KEY, sanitizeIndicatorSettings, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
+import { defaultMaLines, INDICATOR_SETTINGS_KEY, sanitizeIndicatorSettings, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
 import { CHART_INTERVAL_STORAGE_KEY, resolveChartInterval } from "@/lib/charts/intervals";
 import { CHANGE_MODE_STORAGE_KEY, CHART_LIST_STORAGE_KEY, type ChangeMode, type ChartListTab } from "@/lib/charts/symbolList";
 import type { ChartInterval } from "@/lib/charts/types";
@@ -10,8 +10,11 @@ export const CHART_PREFS_KEY = "fh.chart.prefs.v1";
 
 const MAGNET_KEY = "fh.chart.magnet";
 
+/** v2 replaces a saved ribbon with the Paper Gains daily set plus a hidden 200-week line. */
+export const CHART_PREFS_VERSION = 2;
+
 export type ChartPrefs = {
-  version: 1;
+  version: number;
   indicators: IndicatorSettings;
   interval: ChartInterval;
   extendedHours: boolean;
@@ -29,7 +32,7 @@ type PrefsStorage = {
 
 export function defaultChartPrefs(): ChartPrefs {
   return {
-    version: 1,
+    version: CHART_PREFS_VERSION,
     indicators: sanitizeIndicatorSettings(undefined),
     interval: "1d",
     extendedHours: true,
@@ -82,7 +85,7 @@ export function sanitizeChartPrefs(raw: unknown): ChartPrefs {
   else if (src.magnet === "1") magnet = true;
   else if (src.magnet === "0") magnet = false;
   return {
-    version: 1,
+    version: typeof src.version === "number" && Number.isFinite(src.version) ? src.version : 0,
     indicators: src.indicators === undefined ? base.indicators : sanitizeIndicatorSettings(src.indicators),
     interval,
     extendedHours,
@@ -105,16 +108,34 @@ function legacyPrefs(storage: Pick<PrefsStorage, "getItem">): unknown {
   };
 }
 
+function hasLegacy(raw: unknown): boolean {
+  return Object.values(asRecord(raw)).some((value) => value !== undefined);
+}
+
+/** Saved prefs older than v2 take the new ribbon once. Everything else stays as saved. */
+export function migrateChartPrefs(raw: unknown): ChartPrefs {
+  const prefs = sanitizeChartPrefs(raw);
+  if (prefs.version >= CHART_PREFS_VERSION) return { ...prefs, version: CHART_PREFS_VERSION };
+  return {
+    ...prefs,
+    version: CHART_PREFS_VERSION,
+    indicators: { ...prefs.indicators, ma: defaultMaLines().map((line) => ({ ...line })) },
+  };
+}
+
 /**
  * Prefer the versioned blob. When it is absent, fold in the older per-control keys
  * (indicators, interval, extended hours, list, change mode, magnet).
  */
 export function readChartPrefs(storage: Pick<PrefsStorage, "getItem">): ChartPrefs {
   const saved = parseJson(storage.getItem(CHART_PREFS_KEY));
-  if (saved !== undefined) return sanitizeChartPrefs(saved);
-  return sanitizeChartPrefs(legacyPrefs(storage));
+  if (saved !== undefined) return migrateChartPrefs(saved);
+  const legacy = legacyPrefs(storage);
+  if (!hasLegacy(legacy)) return defaultChartPrefs();
+  return migrateChartPrefs(legacy);
 }
 
 export function writeChartPrefs(storage: Pick<PrefsStorage, "setItem">, prefs: ChartPrefs): void {
-  storage.setItem(CHART_PREFS_KEY, JSON.stringify(sanitizeChartPrefs(prefs)));
+  const clean = sanitizeChartPrefs(prefs);
+  storage.setItem(CHART_PREFS_KEY, JSON.stringify({ ...clean, version: CHART_PREFS_VERSION }));
 }

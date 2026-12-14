@@ -61,6 +61,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [intraday, setIntraday] = useState<ChartCandle[] | null>(null);
+  const [dailyCandles, setDailyCandles] = useState<ChartCandle[] | null>(null);
   const [intradayError, setIntradayError] = useState(false);
   const [settings, setSettings] = useState<IndicatorSettings>(DEFAULT_INDICATORS);
   const [document, setDocument] = useState<DrawingDocument>(emptyDrawingDocument());
@@ -216,7 +217,28 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     };
   }, [symbol]);
 
+  const needsDailyMa =
+    settings.maVisible && settings.ma.some((line) => line.visible && (line.basis === "day" || line.basis === "week"));
   const needsIntraday = settings.vwap.visible && !isIntradayInterval(interval);
+  useEffect(() => {
+    if (!symbol || !needsDailyMa || interval === "1d") {
+      setDailyCandles(null);
+      return;
+    }
+    let cancel = false;
+    setDailyCandles(null);
+    void fetch(`/api/charts/candles?symbol=${encodeURIComponent(symbol)}&interval=1d`, { cache: "no-store" })
+      .then((response) => response.json() as Promise<CandleResponse>)
+      .then((body) => {
+        if (!cancel) setDailyCandles(body.ok && body.candles ? body.candles : []);
+      })
+      .catch(() => {
+        if (!cancel) setDailyCandles([]);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [symbol, needsDailyMa, interval]);
   useEffect(() => {
     if (!symbol || !needsIntraday) return;
     let cancel = false;
@@ -363,8 +385,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   );
   const expiryUntil = book && settings.book.visible ? (book.expiries[book.expiries.length - 1] ?? null) : null;
   const model = useMemo(
-    () => buildChartModel(displayCandles, interval, settings, aligned ? expiryUntil : null),
-    [displayCandles, interval, settings, expiryUntil, aligned],
+    () => buildChartModel(displayCandles, interval, settings, aligned ? expiryUntil : null, interval === "1d" ? null : dailyCandles),
+    [displayCandles, interval, settings, expiryUntil, aligned, dailyCandles],
   );
   const legend = model.valuesAt(hover);
   const headerBar = legend.bar ?? model.valuesAt(null).bar;
