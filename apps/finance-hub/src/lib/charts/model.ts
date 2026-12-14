@@ -1,6 +1,6 @@
 import { futureTimes, isIntradayInterval, regularSessionKey } from "@/lib/charts/bars";
 import { bollinger, bullMarketSupportBand, ema, ichimoku, sessionVwap, sma, type Num } from "@/lib/charts/indicators";
-import { alignMaToChart, dailyMaByDate, maBasisOf, weeklyMaByDate, type DatedClose } from "@/lib/charts/maBasis";
+import { alignMaToChart, blendedDailySma, blendedWeeklySma, dailyMaByDate, maBasisOf, weeklyMaByDate, type DatedClose } from "@/lib/charts/maBasis";
 import type { IndicatorSettings, MaSetting } from "@/lib/charts/indicatorSettings";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
 import type { ChartCandle, ChartInterval, ChartTime } from "@/lib/charts/types";
@@ -119,6 +119,13 @@ function maSeries(
   const source = daily && daily.length > 0 ? daily : interval === "1d" ? candles : [];
   const dated = datedCloses(source);
   if (dated.length === 0) return candles.map(() => null);
+  const chartBars = candles.map((bar) => ({ time: bar.time, close: bar.close }));
+  if (line.type === "sma" && basis === "day" && isIntradayInterval(interval)) {
+    return blendedDailySma(chartBars, dated, line.period);
+  }
+  if (line.type === "sma" && basis === "week" && (isIntradayInterval(interval) || interval === "1d")) {
+    return blendedWeeklySma(chartBars, dated, line.period);
+  }
   const byDate = basis === "week" ? weeklyMaByDate(dated, line.period, line.type) : dailyMaByDate(dated, line.period, line.type);
   return alignMaToChart(times.slice(0, candles.length), interval, byDate);
 }
