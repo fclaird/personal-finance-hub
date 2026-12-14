@@ -10,13 +10,15 @@ import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT,
 import type { ChartTool } from "@/lib/charts/tools";
 import { strikeMark, type BookOverlay } from "@/lib/charts/bookOverlay";
 import type { ProfileBin } from "@/lib/charts/volumeProfile";
-import type { ChartTime } from "@/lib/charts/types";
+import { barsAfterOrigin, drawTimeFromLogical, futureWhitespaceBars, shiftDrawTime } from "@/lib/charts/futureDraw";
+import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
 import type { SessionShade } from "@/lib/charts/extendedHours";
 import { MAX_MA_LINES } from "@/lib/charts/indicatorSettings";
 
 type StageProps = {
   model: ChartModel;
+  interval: ChartInterval;
   tool: ChartTool;
   magnet: boolean;
   locked: boolean;
@@ -71,15 +73,6 @@ type Draft =
   | { kind: "trend" | "ray" | "fib" | "measure"; a: DrawPoint; cursor: DrawPoint | null }
   | { kind: "channel"; a: DrawPoint; b: DrawPoint | null; cursor: DrawPoint | null };
 
-function timeKey(time: unknown): string {
-  if (typeof time === "string" || typeof time === "number") return String(time);
-  if (time && typeof time === "object" && "year" in time && "month" in time && "day" in time) {
-    const row = time as { year: number; month: number; day: number };
-    return `${row.year}-${String(row.month).padStart(2, "0")}-${String(row.day).padStart(2, "0")}`;
-  }
-  return "";
-}
-
 export function ChartStage(props: StageProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -117,7 +110,13 @@ export function ChartStage(props: StageProps) {
           borderColor: CHART_BORDER,
           mode: propsRef.current.logScale ? lwc.PriceScaleMode.Logarithmic : lwc.PriceScaleMode.Normal,
         },
-        timeScale: { borderColor: CHART_BORDER, timeVisible: typeof propsRef.current.model.candles[0]?.time === "number", secondsVisible: false, rightOffset: 6 },
+        timeScale: {
+          borderColor: CHART_BORDER,
+          timeVisible: typeof propsRef.current.model.candles[0]?.time === "number",
+          secondsVisible: false,
+          rightOffset: futureWhitespaceBars(propsRef.current.interval),
+          fixRightEdge: false,
+        },
       });
       const line = (color: string, width: 1 | 2 | 3 | 4) =>
         chart.addSeries(lwc.LineSeries, {
@@ -323,13 +322,7 @@ export function ChartStage(props: StageProps) {
     const p: Projector = {
       width,
       height,
-      x: (time) => {
-        try {
-          return bag.chart.timeScale().timeToCoordinate(time as never);
-        } catch {
-          return null;
-        }
-      },
+      x: (time) => coordinateForTime(bag, time, current),
       y: (price) => bag.candles.priceToCoordinate(price),
     };
     if (current.settingsVisible.bmsbFill) paintBands(ctx, current.model.bmsbFill, "rgba(0, 230, 118, 0.16)", p);
@@ -354,13 +347,7 @@ export function ChartStage(props: StageProps) {
     return {
       width: host.clientWidth,
       height: host.clientHeight,
-      x: (time) => {
-        try {
-          return bag.chart.timeScale().timeToCoordinate(time as never);
-        } catch {
-          return null;
-        }
-      },
+      x: (time) => coordinateForTime(bag, time, propsRef.current),
       y: (price) => bag.candles.priceToCoordinate(price),
     };
   }
@@ -369,20 +356,11 @@ export function ChartStage(props: StageProps) {
     const bag = bagRef.current;
     const current = propsRef.current;
     if (!bag) return null;
-    const rawTime = bag.chart.timeScale().coordinateToTime(x);
+    const logical = bag.chart.timeScale().coordinateToLogical(x);
     const price = bag.candles.coordinateToPrice(y);
-    if (rawTime == null || price == null) return null;
-    const key = timeKey(rawTime);
-    let best: ChartTime | null = null;
-    let bestD = Infinity;
-    for (const time of current.model.times) {
-      const d = typeof time === "number" ? Math.abs(time - Number(key)) : Math.abs(Date.parse(String(time)) - Date.parse(key));
-      if (d < bestD) {
-        bestD = d;
-        best = time;
-      }
-    }
-    if (best == null) best = typeof rawTime === "number" ? rawTime : key;
+    if (logical == null || price == null || !Number.isFinite(logical)) return null;
+    const best = drawTimeFromLogical(current.model.times, logical, current.interval);
+    if (best == null) return null;
     let next = Number(price);
     if (current.magnet) {
       const bar = current.model.candles.find((item) => item.time === best) ?? nearestBar(current.model, best);
@@ -448,7 +426,7 @@ export function ChartStage(props: StageProps) {
         const point = pointAt(pos.x, pos.y);
         if (!point) return;
         const current = propsRef.current;
-        const moved = moveDrawing(drag.orig, drag.anchor, drag.start, point, current.model.times);
+        const moved = moveDrawing(drag.orig, drag.anchor, drag.start, point, current.model.times, current.interval);
         current.onDrawingsChange(current.drawings.map((drawing) => (drawing.id === drag!.id ? moved : drawing)));
         return;
       }
@@ -626,7 +604,33 @@ function previewDrawing(draft: Draft | null, pen: DrawStyle): Drawing | null {
   return { id: "preview", type: draft.kind, a: draft.a, b: draft.cursor, ...pen };
 }
 
-function moveDrawing(orig: Drawing, anchor: "a" | "b" | "c" | "body", start: DrawPoint, point: DrawPoint, times: readonly ChartTime[]): Drawing {
+function coordinateForTime(
+  bag: ChartBag,
+  time: ChartTime,
+  current: { model: ChartModel; interval: ChartInterval },
+): number | null {
+  try {
+    const direct = bag.chart.timeScale().timeToCoordinate(time as never);
+    if (direct != null) return direct;
+  } catch {
+    // A time that is not on the series throws or returns null. Step past the last bar below.
+  }
+  const times = current.model.times;
+  const origin = times[times.length - 1];
+  if (origin == null) return null;
+  const ahead = barsAfterOrigin(origin, time, current.interval);
+  if (ahead == null || ahead <= 0) return null;
+  return bag.chart.timeScale().logicalToCoordinate((times.length - 1 + ahead) as never);
+}
+
+function moveDrawing(
+  orig: Drawing,
+  anchor: "a" | "b" | "c" | "body",
+  start: DrawPoint,
+  point: DrawPoint,
+  times: readonly ChartTime[],
+  interval: ChartInterval,
+): Drawing {
   if (anchor !== "body") {
     if (anchor === "a") return { ...orig, a: point };
     if (anchor === "b" && "b" in orig) return { ...orig, b: point };
@@ -636,11 +640,20 @@ function moveDrawing(orig: Drawing, anchor: "a" | "b" | "c" | "body", start: Dra
   const dPrice = point.price - start.price;
   const from = times.findIndex((time) => time === start.time);
   const to = times.findIndex((time) => time === point.time);
-  const shift = from >= 0 && to >= 0 ? to - from : 0;
+  const shift =
+    from >= 0 && to >= 0 ? to - from : Math.round((barsAfterOrigin(start.time, point.time, interval) ?? 0) - (barsAfterOrigin(point.time, start.time, interval) ?? 0));
   const moved = (source: DrawPoint): DrawPoint => {
     const index = times.findIndex((time) => time === source.time);
-    const next = index >= 0 ? times[Math.max(0, Math.min(times.length - 1, index + shift))]! : source.time;
-    return { time: next, price: source.price + dPrice };
+    if (index >= 0) {
+      const nextIndex = index + shift;
+      if (nextIndex >= 0 && nextIndex < times.length) return { time: times[nextIndex]!, price: source.price + dPrice };
+      if (nextIndex >= times.length) {
+        const time = shiftDrawTime(times[times.length - 1]!, interval, nextIndex - (times.length - 1)) ?? source.time;
+        return { time, price: source.price + dPrice };
+      }
+    }
+    const time = shiftDrawTime(source.time, interval, shift) ?? source.time;
+    return { time, price: source.price + dPrice };
   };
   if (orig.type === "hline" || orig.type === "text") return { ...orig, a: moved(orig.a) };
   if (orig.type === "channel") return { ...orig, a: moved(orig.a), b: moved(orig.b), c: moved(orig.c) };

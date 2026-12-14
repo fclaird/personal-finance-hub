@@ -685,6 +685,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
               <ChartStage
                 key={`${symbol}-${interval}-${intradayChart && extendedHours ? "ext" : "rth"}`}
                 model={model}
+                interval={interval}
                 tool={tool}
                 magnet={magnet}
                 locked={document.locked}

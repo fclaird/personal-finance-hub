@@ -135,6 +135,47 @@ describe("drawing store", () => {
     assert.equal(loaded.drawings.length, 1);
     assert.equal(loaded.drawings[0]!.type, "hline");
   });
+
+  it("round-trips a drawing whose points sit after the last bar", () => {
+    const db = new Database(":memory:");
+    db.exec(`CREATE TABLE chart_drawings (symbol TEXT PRIMARY KEY, document_json TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+    const futureUnix = 1_893_456_000;
+    writeDrawingDocument(db, "QQQ", {
+      version: 1,
+      locked: false,
+      hidden: false,
+      drawings: [
+        {
+          id: "future-ray",
+          type: "ray",
+          a: { time: "2026-12-14", price: 610.25 },
+          b: { time: "2027-06-15", price: 640 },
+          color: "#E4E4E7",
+          width: 2,
+          dash: "solid",
+        },
+        {
+          id: "future-trend",
+          type: "trend",
+          a: { time: futureUnix, price: 20.5 },
+          b: { time: futureUnix + 60 * 60 * 24 * 40, price: 28 },
+          color: "#9BB6E8",
+          width: 1,
+          dash: "solid",
+        },
+      ],
+    });
+    const loaded = readDrawingDocument(db, "QQQ");
+    const ray = loaded.drawings.find((drawing) => drawing.id === "future-ray");
+    const trend = loaded.drawings.find((drawing) => drawing.id === "future-trend");
+    assert.equal(ray?.type, "ray");
+    if (ray?.type !== "ray" || trend?.type !== "trend") return;
+    assert.equal(ray.b.time, "2027-06-15");
+    assert.equal(ray.b.price, 640);
+    assert.equal(trend.a.time, futureUnix);
+    assert.equal(trend.a.price, 20.5);
+    assert.equal(trend.b.time, futureUnix + 60 * 60 * 24 * 40);
+  });
 });
 
 describe("book tickers", () => {
