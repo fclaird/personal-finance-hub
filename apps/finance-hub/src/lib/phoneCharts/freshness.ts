@@ -10,32 +10,15 @@ export function seriesAgeMs(asOf: string, now: number): number | null {
   return age;
 }
 
-/** Younger of the series timestamp and the push that delivered it. */
-export function newerStamp(seriesAsOf: string, pushedAt: string | null | undefined): string {
-  if (!pushedAt) return seriesAsOf;
-  const seriesMs = Date.parse(seriesAsOf);
-  const pushedMs = Date.parse(pushedAt);
-  if (!Number.isFinite(pushedMs)) return seriesAsOf;
-  if (!Number.isFinite(seriesMs)) return pushedAt;
-  return pushedMs > seriesMs ? pushedAt : seriesAsOf;
-}
-
 /**
- * A series the Bridge just pushed is fresh even when its candle-cache
- * `fetched_at` is older than the interval window. Missing bars are not fresh.
+ * Freshness follows the series `asOf` (the last bar, or the fetch time of a forming
+ * daily bar). A recent push does not make older bars fresh.
  */
-export function bridgeSeriesFresh(
-  series: PhoneSeries | null,
-  interval: PhoneInterval,
-  now: number,
-  pushedAt: string | null = null,
-): boolean {
+export function bridgeSeriesFresh(series: PhoneSeries | null, interval: PhoneInterval, now: number): boolean {
   if (!series || series.bars.length === 0) return false;
-  const ages = [seriesAgeMs(series.asOf, now), pushedAt ? seriesAgeMs(pushedAt, now) : null].filter(
-    (age): age is number => age != null,
-  );
-  if (ages.length === 0) return false;
-  return Math.min(...ages) < PHONE_STALE_MS[interval];
+  const age = seriesAgeMs(series.asOf, now);
+  if (age == null) return false;
+  return age < PHONE_STALE_MS[interval];
 }
 
 export function yahooCacheFresh(series: PhoneSeries | null, now: number): boolean {
@@ -67,13 +50,13 @@ export function chooseCandleSource(input: {
   now: number;
   bridge: PhoneSeries | null;
   yahoo: PhoneSeries | null;
-  /** Manifest time of the push that stored `bridge`. */
+  /** Unused. The push clock must not replace the series data time. */
   pushedAt?: string | null;
 }): CandleChoice {
-  if (bridgeSeriesFresh(input.bridge, input.interval, input.now, input.pushedAt) && input.bridge) {
+  if (bridgeSeriesFresh(input.bridge, input.interval, input.now) && input.bridge) {
     return {
       source: "bridge",
-      asOf: newerStamp(input.bridge.asOf, input.pushedAt),
+      asOf: input.bridge.asOf,
       bars: input.bridge.bars,
       fetchYahoo: false,
     };
