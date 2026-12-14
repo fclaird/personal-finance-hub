@@ -10,12 +10,13 @@ import { ChartToolbar } from "@/app/components/tvchart/ChartToolbar";
 import { latestSessionBars, regularSessionKey, sessionDate } from "@/lib/charts/bars";
 import { bookTickers, type BookOverlay } from "@/lib/charts/bookOverlay";
 import { DEFAULT_DRAW_STYLE, type DrawingDocument, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
+import { CHART_PREFS_KEY, CHART_PREFS_VERSION, readChartPrefs, writeChartPrefs, type ChartPrefs } from "@/lib/charts/chartPrefs";
 import { emptyDrawingDocument, parseDrawingDocument } from "@/lib/charts/drawings";
-import { readChartPrefs, writeChartPrefs } from "@/lib/charts/chartPrefs";
+import { forgetLocalDrawings, localDrawingsFor, mergeLocalDrawings } from "@/lib/charts/localDrawings";
 import { extendedSessionShades, filterRegularSession } from "@/lib/charts/extendedHours";
 import { extendedSessionChange, latestExtendedClose, listExtendedPhase, regularCloseFromDaily } from "@/lib/charts/extendedQuote";
 import { formatChange, formatPx, sessionBadge } from "@/lib/charts/format";
-import { DEFAULT_INDICATORS, indicatorVisibility, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
+import { INDICATOR_SETTINGS_KEY, DEFAULT_INDICATORS, indicatorVisibility, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
 import { buildChartModel, candlesFitInterval } from "@/lib/charts/model";
 import { PICKER_INTERVALS } from "@/lib/charts/intervals";
 import { sessionVwap } from "@/lib/charts/indicators";
@@ -86,6 +87,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [visibleRange, setVisibleRange] = useState<{ from: number; to: number; height: number } | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prefsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prefsTouched = useRef(false);
   const documentRef = useRef(document);
   const navRef = useRef({ symbols: [] as readonly string[], symbol: "" });
   const routerRef = useRef(router);
@@ -116,12 +119,44 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     }
     setListTab(tab);
     setSettingsReady(true);
+    const localBlob = (() => {
+      try {
+        return localStorage.getItem(CHART_PREFS_KEY) != null || localStorage.getItem(INDICATOR_SETTINGS_KEY) != null;
+      } catch {
+        return false;
+      }
+    })();
+    if (localBlob) return;
+    let cancel = false;
+    void fetch("/api/charts/prefs", { cache: "no-store" })
+      .then((response) => response.json() as Promise<{ ok?: boolean; prefs?: unknown }>)
+      .then((body) => {
+        if (cancel || prefsTouched.current || !body.ok || body.prefs == null) return;
+        applyPrefs(readChartPrefs({ getItem: () => JSON.stringify(body.prefs) }));
+      })
+      .catch(() => {
+        /* the local blob still drives the chart */
+      });
+    return () => {
+      cancel = true;
+    };
   }, []);
+
+  function applyPrefs(prefs: ChartPrefs) {
+    setSettings(prefs.indicators);
+    setInterval(prefs.interval);
+    setChangeMode(prefs.changeMode);
+    setExtendedHours(prefs.extendedHours);
+    setMagnet(prefs.magnet);
+    setPen(prefs.pen);
+    setTrendExtend(prefs.trendExtend);
+    setListTab(prefs.list);
+  }
 
   useEffect(() => {
     if (!settingsReady || !listTab) return;
-    writeChartPrefs(localStorage, {
-      version: 1,
+    const prefs: ChartPrefs = {
+      version: CHART_PREFS_VERSION,
       indicators: settings,
       interval,
       extendedHours,
@@ -130,7 +165,16 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       magnet,
       pen,
       trendExtend,
-    });
+    };
+    writeChartPrefs(localStorage, prefs);
+    if (prefsTimer.current) clearTimeout(prefsTimer.current);
+    prefsTimer.current = setTimeout(() => {
+      void fetch("/api/charts/prefs", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(prefs),
+      });
+    }, 400);
   }, [settings, settingsReady, interval, changeMode, extendedHours, listTab, magnet, pen, trendExtend]);
 
   useEffect(() => {
@@ -191,7 +235,29 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       .then((response) => response.json() as Promise<{ ok: boolean; document?: unknown }>)
       .then((body) => {
         if (cancel) return;
-        setDocument(parseDrawingDocument(body.document) ?? emptyDrawingDocument());
+        const server = parseDrawingDocument(body.document) ?? emptyDrawingDocument();
+        let next = server;
+        try {
+          const local = localDrawingsFor(localStorage, symbol);
+          const merged = mergeLocalDrawings(server, local);
+          next = merged.document;
+          if (local) {
+            if (merged.migrated) {
+              void fetch("/api/charts/drawings", {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ symbol, document: merged.document }),
+              }).then((response) => {
+                if (response.ok) forgetLocalDrawings(localStorage, symbol);
+              });
+            } else {
+              forgetLocalDrawings(localStorage, symbol);
+            }
+          }
+        } catch {
+          next = server;
+        }
+        setDocument(next);
       })
       .catch(() => {
         if (!cancel) setDocument(emptyDrawingDocument());
@@ -436,6 +502,10 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }, [symbol]);
 
   const onSelect = useCallback((id: string | null) => setSelectedId(id), []);
+  const changeSettings = useCallback((next: IndicatorSettings) => {
+    prefsTouched.current = true;
+    setSettings(next);
+  }, []);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -715,7 +785,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
               profileBins={profile?.length ?? null}
               openGear={gear}
               onGear={setGear}
-              onChange={setSettings}
+              onChange={changeSettings}
             />
           </div>
           <ChartSidePanel

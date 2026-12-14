@@ -798,3 +798,10 @@ CREATE TABLE IF NOT EXISTS chart_watchlist (
   position INTEGER NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Chart page prefs blob. Local only. The phone bundle copies the MA ribbon from this row.
+CREATE TABLE IF NOT EXISTS chart_ui_prefs (
+  key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

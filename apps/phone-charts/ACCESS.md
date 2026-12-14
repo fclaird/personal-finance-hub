@@ -35,7 +35,7 @@ No new variable. Leave these unset and both the push and the sync poll stay off.
 
 The hub scheduler polls about once a minute. That poll only reads. A phone open asks for a sync only when the snapshot is at least 15 minutes old, and another request is ignored for 3 minutes. A disconnected Schwab login is logged and does not fail the hub.
 
-The push is one KV write of a gzip bundle, not one key per symbol. It runs at most every 30 minutes during the regular session and every 3 hours otherwise, and it is skipped when the book and candles have not changed. A phone sync-request pushes immediately. Yahoo fallback values are rewritten at most every 6 hours.
+The push is one KV write of a gzip bundle, not one key per symbol. It runs at most every 5 minutes during the regular session and every 3 hours otherwise, and it is skipped when the book, quotes, candles, and desktop drawings have not changed. A phone sync-request pushes immediately. Yahoo fallback values are rewritten at most every 6 hours. Desktop drawings and the MA ribbon, when saved, travel inside that same bundle.
 
 ## Old keys
 

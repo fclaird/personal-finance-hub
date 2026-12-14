@@ -1,3 +1,4 @@
+import type { Drawing } from "@/lib/charts/drawings";
 import type { ChartCandle } from "@/lib/charts/types";
 import { SIZE_BUCKETS, type SizeBucket } from "@/lib/charts/symbolList";
 
@@ -47,9 +48,29 @@ export type PhoneSeries = {
 
 export type PhoneCandleBook = Partial<Record<string, Partial<Record<PhoneInterval, PhoneSeries>>>>;
 
+/** Desktop chart drawings, keyed by symbol. Prices and times only. */
+export type PhoneDrawingBook = Record<string, Drawing[]>;
+
+export type PhoneMaLine = {
+  period: number;
+  type: "sma" | "ema";
+  basis: "bar" | "day" | "week";
+  color: string;
+  width: 1 | 2 | 3 | 4;
+  visible: boolean;
+};
+
+/** The desktop moving-average ribbon. Omitted until the Charts page has saved settings. */
+export type PhoneMaRibbon = {
+  visible: boolean;
+  lines: PhoneMaLine[];
+};
+
 export type PhonePush = {
   snapshot: PhoneSnapshot;
   candles: PhoneCandleBook;
+  drawings?: PhoneDrawingBook;
+  ma?: PhoneMaRibbon;
 };
 
 /** Recent bars only. Long enough for a 200-period average, short enough for one KV value. */

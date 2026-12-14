@@ -9,7 +9,10 @@ import type { ChartCandleSource } from "@/lib/charts/loadCandles";
 
 import { decidePhonePush, phoneContentHash, type PushClock } from "@/lib/phoneCharts/cadence";
 
+import { readStoredChartPrefs } from "@/lib/charts/chartPrefsStore";
+import { listPhoneDrawings } from "@/lib/charts/drawingStore";
 import { loadPhoneCandles } from "@/lib/phoneCharts/candles";
+import { toPhoneMaRibbon } from "@/lib/phoneCharts/ma";
 import { fetchPhoneQuotes } from "@/lib/phoneCharts/quotes";
 import { phoneCandleSymbols, loadPhoneSnapshot } from "@/lib/phoneCharts/snapshot";
 import type { PhonePush, PhoneQuote, PhoneSnapshot } from "@/lib/phoneCharts/protocol";
@@ -59,7 +62,10 @@ export async function buildPhonePush(
     logError("phone_charts_quotes", error);
   }
   const candles = await loadPhoneCandles(db, symbols, { now, quotes, source: deps.source });
-  return { snapshot: { ...snapshot, quotes }, candles };
+  const drawings = listPhoneDrawings(db, symbols);
+  const stored = readStoredChartPrefs(db);
+  const ma = stored ? toPhoneMaRibbon(stored.indicators) : undefined;
+  return { snapshot: { ...snapshot, quotes }, candles, drawings, ...(ma ? { ma } : {}) };
 }
 
 const pushClock: PushClock = { lastAt: 0, hash: null };

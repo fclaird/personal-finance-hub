@@ -2,17 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { formatPx } from "@/lib/charts/format";
 import { changeTone, CHANGE_TONE_COLOR, dayChange, formatListChange, sortBySizeBucket } from "@/lib/charts/symbolList";
-import { DEFAULT_INDICATORS } from "@/lib/charts/indicatorSettings";
+import { DEFAULT_INDICATORS, maLineLabel } from "@/lib/charts/indicatorSettings";
 import { PICKER_INTERVALS } from "@/lib/charts/intervals";
 import type { Drawing, TrendExtend } from "@/lib/charts/drawings";
 import type { ChartCandle } from "@/lib/charts/types";
+import { drawingsForSymbol } from "@/lib/phoneCharts/drawings";
 import {
+  readPhoneDesktopLines,
   readPhoneDrawings,
   readPhoneExtend,
   readPhoneInterval,
   readPhoneList,
   readPhoneSma,
   readPhoneSymbol,
+  writePhoneDesktopLines,
   writePhoneDrawings,
   writePhoneExtend,
   writePhoneInterval,
@@ -20,7 +23,7 @@ import {
   writePhoneSma,
   writePhoneSymbol,
 } from "@/lib/phoneCharts/prefs";
-import { isPhoneInterval, type PhoneInterval, type PhoneSnapshot } from "@/lib/phoneCharts/protocol";
+import { isPhoneInterval, type PhoneDrawingBook, type PhoneInterval, type PhoneMaRibbon, type PhoneSnapshot } from "@/lib/phoneCharts/protocol";
 import { phoneReadout } from "@/lib/phoneCharts/readout";
 import { snapshotNeedsSync } from "@/lib/phoneCharts/syncRequest";
 
@@ -30,6 +33,11 @@ import { Tap } from "./Tap";
 type Tool = "crosshair" | "trend";
 type ListTab = "book" | "watchlist";
 type ChartLoad = { source: string; asOf: string | null; bars: ChartCandle[] };
+type SnapshotBody = {
+  snapshot?: PhoneSnapshot | null;
+  drawings?: PhoneDrawingBook;
+  ma?: PhoneMaRibbon | null;
+};
 
 const INTERVALS = PICKER_INTERVALS.filter((item): item is (typeof PICKER_INTERVALS)[number] & { id: PhoneInterval } => isPhoneInterval(item.id));
 const EXTEND: Array<{ id: TrendExtend; label: string }> = [
@@ -76,10 +84,14 @@ export function App() {
   const [symbol, setSymbol] = useState<string | null>(() => readPhoneSymbol(storage));
   const [interval, setInterval] = useState<PhoneInterval>(() => readPhoneInterval(storage));
   const [smaOn, setSmaOn] = useState<boolean[]>(() => readPhoneSma(storage));
+  const [desktopBook, setDesktopBook] = useState<PhoneDrawingBook>({});
+  const [ma, setMa] = useState<PhoneMaRibbon | null>(null);
+  const [showDesktop, setShowDesktop] = useState(() => readPhoneDesktopLines(storage));
   const [extend, setExtend] = useState<TrendExtend>(() => readPhoneExtend(storage));
   const [tool, setTool] = useState<Tool>("crosshair");
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [chart, setChart] = useState<ChartLoad | null>(null);
+  const [dailyBars, setDailyBars] = useState<ChartCandle[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const refreshGen = useRef(0);
   const swipe = useRef<{ x: number; y: number } | null>(null);
@@ -88,9 +100,12 @@ export function App() {
   useEffect(() => {
     let dead = false;
     fetch("/api/snapshot", { cache: "no-store" })
-      .then((response) => response.json() as Promise<{ snapshot?: PhoneSnapshot | null }>)
+      .then((response) => response.json() as Promise<SnapshotBody>)
       .then((body) => {
-        if (!dead) setSnapshot(body.snapshot ?? null);
+        if (dead) return;
+        setSnapshot(body.snapshot ?? null);
+        setDesktopBook(body.drawings ?? {});
+        setMa(body.ma ?? null);
       })
       .catch(() => {
         if (!dead) setSnapshot(null);
@@ -147,6 +162,31 @@ export function App() {
     };
   }, [symbol, interval, snapshot?.asOf]);
 
+  useEffect(() => {
+    const lines = ma?.lines.length ? ma.lines : DEFAULT_INDICATORS.ma;
+    const needsDaily = lines.some((line) => line.basis === "day" || line.basis === "week");
+    if (!symbol || !needsDaily || interval === "1d") {
+      if (!needsDaily) setDailyBars([]);
+      return;
+    }
+    let dead = false;
+    const query = new URLSearchParams({ symbol, interval: "1d" });
+    void fetch(`/api/candles?${query.toString()}`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        return response.json() as Promise<ChartLoad>;
+      })
+      .then((body) => {
+        if (!dead) setDailyBars(body.bars ?? []);
+      })
+      .catch(() => {
+        if (!dead) setDailyBars([]);
+      });
+    return () => {
+      dead = true;
+    };
+  }, [symbol, interval, ma, snapshot?.asOf]);
+
   const askSync = useCallback(async (asOf: string | null | undefined) => {
     if (!snapshotNeedsSync(asOf, Date.now())) return;
     const gen = ++refreshGen.current;
@@ -166,10 +206,12 @@ export function App() {
       if (gen !== refreshGen.current) return;
       try {
         const response = await fetch("/api/snapshot", { cache: "no-store" });
-        const body = (await response.json()) as { snapshot?: PhoneSnapshot | null };
+        const body = (await response.json()) as SnapshotBody;
         const next = body.snapshot ?? null;
         if (next?.asOf && next.asOf !== asOf) {
           setSnapshot(next);
+          setDesktopBook(body.drawings ?? {});
+          setMa(body.ma ?? null);
           setRefreshing(false);
           return;
         }
@@ -196,6 +238,9 @@ export function App() {
   }, [askSync, snapshot?.asOf]);
 
   const row = book.find((item) => item.symbol === symbol) ?? null;
+  const desktopDrawings = symbol ? drawingsForSymbol(desktopBook, symbol) : [];
+  const ribbon = ma && ma.lines.length > 0 ? ma.lines : DEFAULT_INDICATORS.ma;
+  const ribbonOn = ma ? ma.visible : true;
   const bars = chart?.bars ?? [];
   const last = bars[bars.length - 1];
   const prev = bars[bars.length - 2];
@@ -225,9 +270,17 @@ export function App() {
   }
 
   function toggleSma(index: number) {
-    const next = smaOn.map((on, i) => (i === index ? !on : on));
+    const next = Array.from({ length: ribbon.length }, (_, i) => smaOn[i] !== false);
+    next[index] = !next[index];
     setSmaOn(next);
     writePhoneSma(storage, next);
+  }
+
+  function toggleDesktop() {
+    setShowDesktop((on) => {
+      writePhoneDesktopLines(storage, !on);
+      return !on;
+    });
   }
 
   function pickExtend(next: TrendExtend) {
@@ -346,13 +399,25 @@ export function App() {
         </div>
       </header>
       <main className="chart-wrap">
+        {desktopDrawings.length > 0 ? (
+          <div className="desk-eye">
+            <Tap pressed={showDesktop} testId="desktop-lines" onClick={toggleDesktop}>
+              <Eye open={showDesktop} />
+              Desktop
+            </Tap>
+          </div>
+        ) : null}
         {symbol && bars.length > 0 ? (
           <ChartPane
             key={`${symbol}:${interval}`}
             bars={bars}
+            interval={interval}
+            dailyBars={interval === "1d" ? bars : dailyBars}
             smaOn={smaOn}
             lines={row?.lines ?? []}
             drawings={drawings}
+            desktopDrawings={showDesktop ? desktopDrawings : []}
+            ma={ma}
             extend={extend}
             tool={tool}
             onDrawings={saveDrawings}
@@ -370,11 +435,18 @@ export function App() {
             </Tap>
           ))}
           <span className="gap" />
-          {DEFAULT_INDICATORS.ma.map((setting, index) => (
-            <Tap key={setting.period} pressed={smaOn[index] === true} testId={`sma-${setting.period}`} onClick={() => toggleSma(index)}>
-              {setting.period}
-            </Tap>
-          ))}
+          {ribbon.map((setting, index) =>
+            ribbonOn && setting.visible ? (
+              <Tap
+                key={`${setting.type}-${setting.period}-${index}`}
+                pressed={smaOn[index] !== false}
+                testId={`sma-${setting.period}`}
+                onClick={() => toggleSma(index)}
+              >
+                {maLineLabel(setting)}
+              </Tap>
+            ) : null,
+          )}
           <span className="gap" />
           <Tap pressed={tool === "crosshair"} testId="tool-crosshair" onClick={() => setTool("crosshair")}>
             Cross
@@ -391,5 +463,19 @@ export function App() {
         </div>
       </footer>
     </div>
+  );
+}
+
+function Eye({ open }: { open: boolean }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M1.5 8s2.2-3.5 6.5-3.5S14.5 8 14.5 8s-2.2 3.5-6.5 3.5S1.5 8 1.5 8z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      {open ? <circle cx="8" cy="8" r="1.6" fill="currentColor" /> : <path d="M3 13L13 3" stroke="currentColor" strokeWidth="1.4" />}
+    </svg>
   );
 }

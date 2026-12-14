@@ -149,7 +149,13 @@ export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: Phon
   if (path === "/api/snapshot") {
     if (request.method !== "GET") return json({ ok: false, error: "method" }, 405);
     const bundle = await loadBundle(env.PHONE);
-    return json({ ok: true, snapshot: bundle?.snapshot ?? null });
+    if (!bundle) return json({ ok: true, snapshot: null });
+    return json({
+      ok: true,
+      snapshot: bundle.snapshot,
+      drawings: bundle.drawings ?? {},
+      ...(bundle.ma ? { ma: bundle.ma } : {}),
+    });
   }
 
   if (path === "/api/candles") {

@@ -31,6 +31,7 @@ Base: `https://127.0.0.1:3000` (or Electron `3049`). When `FINANCE_HUB_API_KEY` 
 | `/api/charts/candles` | Daily or intraday OHLCV for one ticker (`?symbol=&interval=1d\|1wk\|1mo\|5m\|15m\|60m`). Yahoo chart, cached in SQLite. Read only. Not on the MCP allowlist |
 | `/api/charts/overlay` | Open option strikes and expiries for one underlying (`?symbol=`). Read only. Not on the MCP allowlist |
 | `/api/charts/drawings` | Saved chart drawings for one ticker (`?symbol=`). Local SQLite only. Not on the MCP allowlist |
+| `/api/charts/prefs` | Saved Charts prefs blob (indicators, interval, list, and the other chart controls). Local SQLite only. Not on the MCP allowlist |
 
 Other `GET /api/*` pages (terminal, dividends, earnings, taxonomy, …) are also read-only.
 
@@ -58,11 +59,12 @@ These change **local** data or pull **reads** from Schwab. They do **not** place
 | `DELETE /api/strategy-lab/snapshots?id=` | Delete one snapshot by its stable id |
 | `POST /api/screener` | Local Screener writes only: refresh cited figures, add a ticker, save a screen, or edit a war-exposure rating and its source URL. No broker orders |
 | `PUT /api/charts/drawings` | Replace the drawing document for one ticker. Local SQLite only. No broker orders |
+| `PUT /api/charts/prefs` | Replace the Charts prefs blob. Local SQLite only. No broker orders |
 | `GET /api/charts/watchlist` | Symbols on the chart watchlist. Local SQLite only. Not on the MCP allowlist |
 | `POST /api/charts/watchlist` | Add one symbol to the chart watchlist. Local SQLite only. No broker orders |
 | `DELETE /api/charts/watchlist?symbol=` | Remove one symbol from the chart watchlist. Local SQLite only |
 
-After a successful Schwab holdings sync, the hub may POST a phone-chart snapshot to `PHONE_CHARTS_URL` (a Cloudflare Pages host, not this app). The push is skipped unless `PHONE_CHARTS_URL` and `PHONE_CHARTS_TOKEN` are both set. The body is size buckets, strike side, watchlist symbols, and cached candles. It has no order route, no dollars, no contract counts, and no account ids. A failed push does not fail the sync. The hub scheduler polls `GET /api/push/sync-request` (a read) and pushes one KV bundle at most every 30 minutes during the regular session, every 3 hours otherwise, or immediately when the phone set that flag. A holdings sync by itself does not write KV. See `apps/phone-charts/ACCESS.md`.
+After a successful Schwab holdings sync, the hub may POST a phone-chart snapshot to `PHONE_CHARTS_URL` (a Cloudflare Pages host, not this app). The push is skipped unless `PHONE_CHARTS_URL` and `PHONE_CHARTS_TOKEN` are both set. The body is size buckets, strike side, watchlist symbols, live quotes, candles refreshed on the desktop path, desktop chart drawings for those symbols, and the MA ribbon from the Charts prefs blob. It has no order route, no contract counts, and no account ids. A failed push does not fail the sync. The hub scheduler polls `GET /api/push/sync-request` (a read) and pushes one KV bundle at most every 5 minutes during the regular session, every 3 hours otherwise, or immediately when the phone set that flag. A holdings sync by itself does not write KV. Drawings ride inside that same bundle. See `apps/phone-charts/ACCESS.md`.
 
 `POST /api/real-estate/valuations` accepts one reading or a batch. Auth matches other hub routes: open on localhost, or `Authorization: Bearer <FINANCE_HUB_API_KEY>` / `x-finance-hub-key` when that key is set. No flavor cookie is required (the route defaults to Main). A `fh_flavor` cookie of `rorie` or `peyton` returns 404. These POSTs are local SQLite writes. They are not on the read-only MCP allowlist.
 
