@@ -100,6 +100,17 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     routerRef.current = router;
   }, [router]);
 
+  function applyPrefs(prefs: ChartPrefs) {
+    setSettings(prefs.indicators);
+    setInterval(prefs.interval);
+    setChangeMode(prefs.changeMode);
+    setExtendedHours(prefs.extendedHours);
+    setMagnet(prefs.magnet);
+    setPen(prefs.pen);
+    setTrendExtend(prefs.trendExtend);
+    setListTab(prefs.list);
+  }
+
   useEffect(() => {
     let tab: ChartListTab = "book";
     try {
@@ -141,17 +152,6 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       cancel = true;
     };
   }, []);
-
-  function applyPrefs(prefs: ChartPrefs) {
-    setSettings(prefs.indicators);
-    setInterval(prefs.interval);
-    setChangeMode(prefs.changeMode);
-    setExtendedHours(prefs.extendedHours);
-    setMagnet(prefs.magnet);
-    setPen(prefs.pen);
-    setTrendExtend(prefs.trendExtend);
-    setListTab(prefs.list);
-  }
 
   useEffect(() => {
     if (!settingsReady || !listTab) return;
