@@ -9,6 +9,7 @@ export const PHONE_EXTEND_KEY = "fh.phone.extend.v1";
 export const PHONE_LIST_KEY = "fh.phone.list.v1";
 export const PHONE_SYMBOL_KEY = "fh.phone.symbol.v1";
 export const PHONE_DRAW_KEY = "fh.phone.drawings.v1";
+export const PHONE_DESKTOP_LINES_KEY = "fh.phone.desktopLines.v1";
 
 type Storage = {
   getItem(key: string): string | null;
@@ -26,8 +27,9 @@ export function writePhoneInterval(storage: Storage, interval: PhoneInterval): v
   storage.setItem(PHONE_INTERVAL_KEY, interval);
 }
 
-export function readPhoneSma(storage: Storage): boolean[] {
-  const fallback = [true, true, true, true];
+export function readPhoneSma(storage: Storage, count = 4): boolean[] {
+  const n = Math.min(8, Math.max(1, count));
+  const fallback = Array.from({ length: n }, () => true);
   const raw = storage.getItem(PHONE_SMA_KEY);
   if (!raw) return fallback;
   try {
@@ -40,7 +42,15 @@ export function readPhoneSma(storage: Storage): boolean[] {
 }
 
 export function writePhoneSma(storage: Storage, visible: readonly boolean[]): void {
-  storage.setItem(PHONE_SMA_KEY, JSON.stringify(visible.slice(0, 4)));
+  storage.setItem(PHONE_SMA_KEY, JSON.stringify(visible.slice(0, 8)));
+}
+
+export function readPhoneDesktopLines(storage: Storage): boolean {
+  return storage.getItem(PHONE_DESKTOP_LINES_KEY) !== "0";
+}
+
+export function writePhoneDesktopLines(storage: Storage, visible: boolean): void {
+  storage.setItem(PHONE_DESKTOP_LINES_KEY, visible ? "1" : "0");
 }
 
 export function readPhoneExtend(storage: Storage): TrendExtend {

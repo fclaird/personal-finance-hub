@@ -7,7 +7,10 @@ import { isUsEquityRegularSessionOpen } from "@/lib/market/usEquitySession";
 
 import { decidePhonePush, phoneContentHash, type PushClock } from "@/lib/phoneCharts/cadence";
 
+import { listPhoneDrawings } from "@/lib/charts/drawingStore";
+import { readChartIndicatorSettings } from "@/lib/charts/indicatorSettingsStore";
 import { loadPhoneCandles } from "@/lib/phoneCharts/candles";
+import { toPhoneMaRibbon } from "@/lib/phoneCharts/ma";
 import { phoneCandleSymbols, loadPhoneSnapshot } from "@/lib/phoneCharts/snapshot";
 import { isPhoneInterval, type PhoneCandleBook, type PhoneInterval, type PhonePush, type PhoneSeries } from "@/lib/phoneCharts/protocol";
 
@@ -50,8 +53,12 @@ export function buildPhonePush(
   opts: { flavor: FlavorId; dataMode: DataMode; asOf: string },
 ): PhonePush {
   const snapshot = loadPhoneSnapshot(db, opts);
-  const candles = stampCandleAsOf(loadPhoneCandles(db, phoneCandleSymbols(snapshot)), opts.asOf);
-  return { snapshot, candles };
+  const symbols = phoneCandleSymbols(snapshot);
+  const candles = stampCandleAsOf(loadPhoneCandles(db, symbols), opts.asOf);
+  const drawings = listPhoneDrawings(db, symbols);
+  const stored = readChartIndicatorSettings(db);
+  const ma = stored ? toPhoneMaRibbon(stored) : undefined;
+  return { snapshot, candles, drawings, ...(ma ? { ma } : {}) };
 }
 
 const pushClock: PushClock = { lastAt: 0, hash: null };

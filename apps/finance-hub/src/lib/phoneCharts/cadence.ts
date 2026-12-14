@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
-import type { PhonePush } from "@/lib/phoneCharts/protocol";
+import { stableDrawingBook } from "@/lib/phoneCharts/drawings";
+import type { PhoneMaRibbon, PhonePush } from "@/lib/phoneCharts/protocol";
 
 /** At most one push per half hour while the cash session is open. */
 export const PHONE_PUSH_RTH_MS = 30 * 60 * 1000;
@@ -22,17 +23,34 @@ export function phoneContentHash(push: PhonePush): string {
     }
     bars[symbol] = next;
   }
-  const payload = JSON.stringify({
+  const payload: Record<string, unknown> = {
     book: push.snapshot.book,
     watchlist: push.snapshot.watchlist,
     bars,
-  });
-  return createHash("sha256").update(payload).digest("hex");
+    drawings: stableDrawingBook(push.drawings),
+  };
+  const ma = stableMa(push.ma);
+  if (ma) payload.ma = ma;
+  return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+}
+
+function stableMa(ma: PhoneMaRibbon | undefined): PhoneMaRibbon | null {
+  if (!ma || ma.lines.length === 0) return null;
+  return {
+    visible: ma.visible,
+    lines: ma.lines.map((line) => ({
+      period: line.period,
+      type: line.type,
+      color: line.color.toUpperCase(),
+      width: line.width,
+      visible: line.visible,
+    })),
+  };
 }
 
 /**
  * Force (a phone sync request) always pushes.
- * Otherwise wait out the session window, then skip when the book and bars have not changed.
+ * Otherwise wait out the session window, then skip when the book, bars, and drawings have not changed.
  */
 export function decidePhonePush(input: {
   now: number;

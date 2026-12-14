@@ -1,3 +1,4 @@
+import { parseDrawingDocument, type Drawing } from "@/lib/charts/drawings";
 import type { ChartCandle } from "@/lib/charts/types";
 
 import {
@@ -9,7 +10,10 @@ import {
   type PhoneBookRow,
   type PhoneCandleBook,
   type PhoneInterval,
+  type PhoneDrawingBook,
   type PhoneLine,
+  type PhoneMaLine,
+  type PhoneMaRibbon,
   type PhonePush,
   type PhoneSnapshot,
 } from "@/lib/phoneCharts/protocol";
@@ -134,5 +138,45 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
     }
     if (Object.keys(series).length > 0) candles[symbol] = series;
   }
-  return { snapshot, candles };
+  const ma = parseMa(body.ma);
+  return { snapshot, candles, drawings: parseDrawings(body.drawings), ...(ma ? { ma } : {}) };
+}
+
+function parseDrawings(raw: unknown): PhoneDrawingBook {
+  const out: PhoneDrawingBook = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  const keys = Object.keys(raw as object).slice(0, PHONE_SYMBOL_CAP);
+  for (const key of keys) {
+    const symbol = phoneSymbol(key);
+    const rows = (raw as Record<string, unknown>)[key];
+    if (!symbol || !Array.isArray(rows)) continue;
+    const kept: Drawing[] = [];
+    for (const item of rows.slice(0, 200)) {
+      const doc = parseDrawingDocument({ version: 1, locked: false, hidden: false, drawings: [item] });
+      const drawing = doc?.drawings[0];
+      if (drawing) kept.push(drawing);
+    }
+    if (kept.length > 0) out[symbol] = kept;
+  }
+  return out;
+}
+
+function parseMa(raw: unknown): PhoneMaRibbon | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  if (typeof row.visible !== "boolean" || !Array.isArray(row.lines)) return null;
+  const lines: PhoneMaLine[] = [];
+  for (const item of row.lines.slice(0, 8)) {
+    if (!item || typeof item !== "object") continue;
+    const line = item as Record<string, unknown>;
+    const period = num(line.period);
+    const width = line.width === 1 || line.width === 2 || line.width === 3 || line.width === 4 ? line.width : null;
+    const color = typeof line.color === "string" && /^#[0-9a-fA-F]{6}$/.test(line.color) ? line.color : null;
+    const type = line.type === "ema" || line.type === "sma" ? line.type : null;
+    if (period == null || !Number.isInteger(period) || period < 1 || period > 400) continue;
+    if (width == null || !color || !type || typeof line.visible !== "boolean") continue;
+    lines.push({ period, type, color, width, visible: line.visible });
+  }
+  if (lines.length === 0) return null;
+  return { visible: row.visible, lines };
 }

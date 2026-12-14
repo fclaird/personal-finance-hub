@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
+import { drawingBarIndex } from "@/lib/charts/drawingAlign";
 import { DEFAULT_DRAW_STYLE, type Drawing, type DrawPoint, type TrendExtend } from "@/lib/charts/drawings";
-import { sma } from "@/lib/charts/indicators";
-import { DEFAULT_INDICATORS } from "@/lib/charts/indicatorSettings";
+import { ema, sma } from "@/lib/charts/indicators";
+import { DEFAULT_INDICATORS, MAX_MA_LINES } from "@/lib/charts/indicatorSettings";
+import type { PhoneMaRibbon } from "@/lib/phoneCharts/protocol";
 import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT } from "@/lib/charts/palette";
 import { strikeMark } from "@/lib/charts/strikeMark";
 import type { ChartCandle, ChartTime } from "@/lib/charts/types";
@@ -19,6 +21,8 @@ export function ChartPane({
   smaOn,
   lines,
   drawings,
+  desktopDrawings,
+  ma,
   extend,
   tool,
   onDrawings,
@@ -28,6 +32,8 @@ export function ChartPane({
   smaOn: readonly boolean[];
   lines: readonly PhoneLine[];
   drawings: Drawing[];
+  desktopDrawings: readonly Drawing[];
+  ma: PhoneMaRibbon | null;
   extend: TrendExtend;
   tool: Tool;
   onDrawings: (next: Drawing[]) => void;
@@ -38,6 +44,7 @@ export function ChartPane({
   const bagRef = useRef<Bag | null>(null);
   const barsRef = useRef(bars);
   const drawRef = useRef(drawings);
+  const desktopRef = useRef(desktopDrawings);
   const toolRef = useRef(tool);
   const extendRef = useRef(extend);
   const draftRef = useRef<Draft | null>(null);
@@ -52,6 +59,7 @@ export function ChartPane({
   profileRef.current = profile;
   barsRef.current = bars;
   drawRef.current = drawings;
+  desktopRef.current = desktopDrawings;
   toolRef.current = tool;
   extendRef.current = extend;
   draftRef.current = draft;
@@ -91,16 +99,17 @@ export function ChartPane({
         wickDownColor: CANDLE_DOWN,
         priceLineVisible: true,
       });
-      const ma = DEFAULT_INDICATORS.ma.map((setting) =>
+      const maSeries = Array.from({ length: MAX_MA_LINES }, () =>
         chart.addSeries(lwc.LineSeries, {
-          color: setting.color,
-          lineWidth: 3,
+          color: "#e4e4e7",
+          lineWidth: 2,
+          visible: false,
           priceLineVisible: false,
           lastValueVisible: false,
           crosshairMarkerVisible: false,
         }),
       );
-      const bag: Bag = { lwc, chart, series, ma, priceLines: [] };
+      const bag: Bag = { lwc, chart, series, ma: maSeries, priceLines: [] };
       bagRef.current = bag;
       const report = () => {
         const range = chart.timeScale().getVisibleLogicalRange();
@@ -144,20 +153,29 @@ export function ChartPane({
     if (!bag || bars.length === 0) return;
     bag.series.setData(bars.map((bar) => ({ time: bar.time as never, open: bar.open, high: bar.high, low: bar.low, close: bar.close })));
     const closes = bars.map((bar) => bar.close);
-    DEFAULT_INDICATORS.ma.forEach((setting, index) => {
-      const values = sma(closes, setting.period);
+    const ribbon = ma && ma.lines.length > 0 ? ma.lines : DEFAULT_INDICATORS.ma;
+    const master = ma ? ma.visible : true;
+    for (let index = 0; index < bag.ma.length; index++) {
+      const line = bag.ma[index];
+      const setting = ribbon[index];
+      if (!line) continue;
+      if (!setting) {
+        line.setData([]);
+        line.applyOptions({ visible: false });
+        continue;
+      }
+      const values = setting.type === "ema" ? ema(closes, setting.period) : sma(closes, setting.period);
       const data: Array<{ time: ChartTime; value: number }> = [];
       for (let i = 0; i < bars.length; i++) {
         const value = values[i];
         if (value == null) continue;
         data.push({ time: bars[i]!.time, value });
       }
-      const line = bag.ma[index];
-      if (!line) return;
-      const visible = smaOn[index] !== false;
+      const width = setting.width === 1 || setting.width === 2 || setting.width === 3 || setting.width === 4 ? setting.width : 2;
+      const visible = master && setting.visible && smaOn[index] !== false;
       line.setData(data as never);
-      line.applyOptions({ color: setting.color, lineWidth: 3, visible, lastValueVisible: false });
-    });
+      line.applyOptions({ color: setting.color, lineWidth: width < 2 ? 2 : width, visible, lastValueVisible: false });
+    }
     for (const priceLine of bag.priceLines) bag.series.removePriceLine(priceLine);
     bag.priceLines = [];
     for (const line of lines) {
@@ -180,7 +198,7 @@ export function ChartPane({
       bag.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, count - 120), to: count + 4 });
     }
     paintRef.current();
-  }, [ready, bars, smaOn, lines]);
+  }, [ready, bars, smaOn, lines, ma]);
 
   function paint() {
     const canvas = canvasRef.current;
@@ -198,8 +216,9 @@ export function ChartPane({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    const projector = makeProjector(bag, width, height);
+    const projector = makeProjector(bag, width, height, barsRef.current);
     paintProfile(ctx, profileRef.current, CANDLE_UP, CANDLE_DOWN, projector, { up: true, down: true });
+    if (desktopRef.current.length > 0) paintDrawings(ctx, desktopRef.current, null, projector);
     const pending = draftRef.current;
     const preview: Drawing | null =
       pending?.cursor != null
@@ -303,13 +322,15 @@ type Bag = {
   priceLines: import("lightweight-charts").IPriceLine[];
 };
 
-function makeProjector(bag: Bag, width: number, height: number): Projector {
+function makeProjector(bag: Bag, width: number, height: number, bars: readonly ChartCandle[]): Projector {
   return {
     width,
     height,
     x: (time) => {
+      const index = drawingBarIndex(time, bars);
+      if (index == null) return null;
       try {
-        return bag.chart.timeScale().timeToCoordinate(time as never);
+        return bag.chart.timeScale().logicalToCoordinate(index as never);
       } catch {
         return null;
       }

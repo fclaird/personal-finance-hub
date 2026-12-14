@@ -11,6 +11,7 @@ import { latestSessionBars, regularSessionKey, sessionDate } from "@/lib/charts/
 import { bookTickers, type BookOverlay } from "@/lib/charts/bookOverlay";
 import { DEFAULT_DRAW_STYLE, type DrawingDocument, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import { emptyDrawingDocument, parseDrawingDocument } from "@/lib/charts/drawings";
+import { forgetLocalDrawings, localDrawingsFor, mergeLocalDrawings } from "@/lib/charts/localDrawings";
 import { extendedSessionShades, filterRegularSession, readExtendedHours, writeExtendedHours } from "@/lib/charts/extendedHours";
 import { extendedSessionChange, latestExtendedClose, listExtendedPhase, regularCloseFromDaily } from "@/lib/charts/extendedQuote";
 import { formatChange, formatPx, sessionBadge } from "@/lib/charts/format";
@@ -18,6 +19,7 @@ import {
   DEFAULT_INDICATORS,
   indicatorVisibility,
   readIndicatorSettings,
+  sanitizeIndicatorSettings,
   writeIndicatorSettings,
   type IndicatorSettings,
 } from "@/lib/charts/indicatorSettings";
@@ -94,6 +96,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [visibleRange, setVisibleRange] = useState<{ from: number; to: number; height: number } | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const indicatorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settingsTouched = useRef(false);
   const documentRef = useRef(document);
   const navRef = useRef({ symbols: [] as readonly string[], symbol: "" });
   const routerRef = useRef(router);
@@ -121,16 +125,41 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     }
     setListTab(tab);
     setSettingsReady(true);
+    let cancel = false;
+    void fetch("/api/charts/indicators", { cache: "no-store" })
+      .then((response) => response.json() as Promise<{ ok?: boolean; settings?: unknown }>)
+      .then((body) => {
+        if (cancel || settingsTouched.current || !body.ok || body.settings == null) return;
+        setSettings(sanitizeIndicatorSettings(body.settings));
+      })
+      .catch(() => {
+        /* local settings still drive the chart */
+      });
+    return () => {
+      cancel = true;
+    };
   }, []);
 
   useEffect(() => {
     if (!settingsReady) return;
     writeIndicatorSettings(localStorage, settings);
+    if (indicatorTimer.current) clearTimeout(indicatorTimer.current);
+    indicatorTimer.current = setTimeout(() => {
+      void fetch("/api/charts/indicators", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(settings),
+      });
+    }, 400);
+  }, [settings, settingsReady]);
+
+  useEffect(() => {
+    if (!settingsReady) return;
     writeStoredInterval(localStorage, interval);
     writeChangeMode(localStorage, changeMode);
     writeExtendedHours(localStorage, extendedHours);
     if (listTab) writeChartList(localStorage, listTab);
-  }, [settings, settingsReady, interval, changeMode, extendedHours, listTab]);
+  }, [settingsReady, interval, changeMode, extendedHours, listTab]);
 
   useEffect(() => {
     void fetch("/api/charts/watchlist", { cache: "no-store" })
@@ -190,7 +219,29 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       .then((response) => response.json() as Promise<{ ok: boolean; document?: unknown }>)
       .then((body) => {
         if (cancel) return;
-        setDocument(parseDrawingDocument(body.document) ?? emptyDrawingDocument());
+        const server = parseDrawingDocument(body.document) ?? emptyDrawingDocument();
+        let next = server;
+        try {
+          const local = localDrawingsFor(localStorage, symbol);
+          const merged = mergeLocalDrawings(server, local);
+          next = merged.document;
+          if (local) {
+            if (merged.migrated) {
+              void fetch("/api/charts/drawings", {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ symbol, document: merged.document }),
+              }).then((response) => {
+                if (response.ok) forgetLocalDrawings(localStorage, symbol);
+              });
+            } else {
+              forgetLocalDrawings(localStorage, symbol);
+            }
+          }
+        } catch {
+          next = server;
+        }
+        setDocument(next);
       })
       .catch(() => {
         if (!cancel) setDocument(emptyDrawingDocument());
@@ -414,6 +465,10 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }, [symbol]);
 
   const onSelect = useCallback((id: string | null) => setSelectedId(id), []);
+  const changeSettings = useCallback((next: IndicatorSettings) => {
+    settingsTouched.current = true;
+    setSettings(next);
+  }, []);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -697,7 +752,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
               profileBins={profile?.length ?? null}
               openGear={gear}
               onGear={setGear}
-              onChange={setSettings}
+              onChange={changeSettings}
             />
           </div>
           <ChartSidePanel
