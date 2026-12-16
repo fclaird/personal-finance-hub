@@ -265,6 +265,24 @@ export function ChartLegend({
         onEye={() => onChange({ ...settings, book: { visible: !settings.book.visible } })}
         onGear={() => onGear(null)}
       />
+      <Row
+        label="Cost basis line"
+        color="#089981"
+        value={settings.costBasis.visible ? "Avg" : "Hidden"}
+        visible={settings.costBasis.visible}
+        gearOpen={false}
+        onEye={() => onChange({ ...settings, costBasis: { visible: !settings.costBasis.visible } })}
+        onGear={() => onGear(null)}
+      />
+      <Row
+        label="Extended-hours line"
+        color="#E4E4E7"
+        value={settings.extendedLine.visible ? "Ext" : "Hidden"}
+        visible={settings.extendedLine.visible}
+        gearOpen={false}
+        onEye={() => onChange({ ...settings, extendedLine: { visible: !settings.extendedLine.visible } })}
+        onGear={() => onGear(null)}
+      />
     </div>
   );
 }

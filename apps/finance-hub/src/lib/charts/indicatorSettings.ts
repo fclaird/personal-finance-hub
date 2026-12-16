@@ -113,6 +113,10 @@ export type IndicatorSettings = {
   volume: { visible: boolean; up: string; down: string; upVisible: boolean; downVisible: boolean };
   profile: { visible: boolean; bins: number; up: string; down: string; upVisible: boolean; downVisible: boolean };
   book: { visible: boolean };
+  /** Horizontal share-weighted cost. Missing on older saves stays on. */
+  costBasis: { visible: boolean };
+  /** Extended print on daily and higher charts. Missing on older saves stays on. */
+  extendedLine: { visible: boolean };
 };
 
 export const DEFAULT_INDICATORS: IndicatorSettings = {
@@ -175,6 +179,8 @@ export const DEFAULT_INDICATORS: IndicatorSettings = {
   volume: { visible: false, up: CANDLE_UP, down: CANDLE_DOWN, upVisible: true, downVisible: true },
   profile: { visible: false, bins: 24, up: CANDLE_UP, down: CANDLE_DOWN, upVisible: true, downVisible: true },
   book: { visible: true },
+  costBasis: { visible: true },
+  extendedLine: { visible: true },
 };
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -215,6 +221,8 @@ export function sanitizeIndicatorSettings(raw: unknown): IndicatorSettings {
   const volume = src.volume && typeof src.volume === "object" ? (src.volume as Record<string, unknown>) : {};
   const profile = src.profile && typeof src.profile === "object" ? (src.profile as Record<string, unknown>) : {};
   const book = src.book && typeof src.book === "object" ? (src.book as Record<string, unknown>) : {};
+  const costBasis = src.costBasis && typeof src.costBasis === "object" ? (src.costBasis as Record<string, unknown>) : {};
+  const extendedLine = src.extendedLine && typeof src.extendedLine === "object" ? (src.extendedLine as Record<string, unknown>) : {};
   return {
     maVisible,
     ma,
@@ -292,6 +300,8 @@ export function sanitizeIndicatorSettings(raw: unknown): IndicatorSettings {
       downVisible: flag(profile.downVisible, base.profile.downVisible),
     },
     book: { visible: flag(book.visible, base.book.visible) },
+    costBasis: { visible: flag(costBasis.visible, base.costBasis.visible) },
+    extendedLine: { visible: flag(extendedLine.visible, base.extendedLine.visible) },
   };
 }
 

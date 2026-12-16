@@ -316,6 +316,7 @@ export function App() {
             bars={bars}
             smaOn={smaOn}
             lines={row?.lines ?? []}
+            cost={row?.cost ?? null}
             drawings={drawings}
             extend={extend}
             tool={tool}

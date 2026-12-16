@@ -4,7 +4,8 @@ import { describe, it } from "node:test";
 import { strikeMark } from "@/lib/charts/strikeMark";
 import { sortBySizeBucket } from "@/lib/charts/symbolList";
 
-import { buildPhoneSnapshot, sizeBucket, type ExposureInput, type OptionLegInput } from "@/lib/phoneCharts/snapshot";
+import { decoratePhoneBook, buildPhoneSnapshot, sizeBucket, type ExposureInput, type OptionLegInput } from "@/lib/phoneCharts/snapshot";
+import { parsePhonePush } from "@/lib/phoneCharts/parsePush";
 
 const ACCOUNT = "schwab_94558855";
 const DOLLARS = 987654.32;
@@ -111,5 +112,28 @@ describe("phone snapshot", () => {
     assert.deepEqual(snapshot.book.map((row) => row.symbol), ["AMD"]);
     assert.deepEqual(snapshot.watchlist, []);
     assert.equal(JSON.stringify(snapshot).includes(ACCOUNT), false);
+  });
+
+  it("drops a 529-only fund from the book and adds an average-cost price without a share count", () => {
+    const snapshot = buildPhoneSnapshot({
+      asOf: "2026-12-09T15:00:00.000Z",
+      exposure: [
+        { symbol: "VTSAX", spotMarketValue: 8000, syntheticMarketValue: 0 },
+        { symbol: "AAPL", spotMarketValue: 2000, syntheticMarketValue: 0 },
+      ],
+      legs: [{ underlying: "AAPL", strike: 200, right: "C", quantity: 1 }],
+      watchlist: ["VTSAX"],
+    });
+    const book = decoratePhoneBook(snapshot.book, new Set(["VTSAX"]), new Map([["AAPL", 142.37]]));
+    assert.deepEqual(
+      book.map((row) => row.symbol),
+      ["AAPL"],
+    );
+    assert.deepEqual(book[0]!.cost, { price: 142.37 });
+    assert.equal(snapshot.watchlist.includes("VTSAX"), true);
+    const parsed = parsePhonePush({ snapshot: { ...snapshot, book }, candles: {} });
+    assert.equal(parsed?.snapshot.book[0]?.cost?.price, 142.37);
+    assert.equal(JSON.stringify(parsed).includes("shares"), false);
+    assert.equal(parsePhonePush({ snapshot: { ...snapshot, book: [{ ...book[0], shares: 120 }] }, candles: {} }), null);
   });
 });

@@ -9,6 +9,7 @@ import {
   type PhoneBookRow,
   type PhoneCandleBook,
   type PhoneInterval,
+  type PhoneCost,
   type PhoneLine,
   type PhonePush,
   type PhoneSnapshot,
@@ -100,7 +101,14 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
       if (price == null || !(price > 0) || right == null || side == null) return null;
       lines.push({ price, right, side });
     }
-    book.push({ symbol, bucket: row.bucket, lines });
+    let cost: PhoneCost | undefined;
+    if (row.cost != null) {
+      if (typeof row.cost !== "object") return null;
+      const price = num((row.cost as Record<string, unknown>).price);
+      if (price == null || !(price > 0)) return null;
+      cost = { price };
+    }
+    book.push(cost ? { symbol, bucket: row.bucket, lines, cost } : { symbol, bucket: row.bucket, lines });
   }
 
   const watchlist: string[] = [];

@@ -1,12 +1,15 @@
 import type Database from "better-sqlite3";
 
 import { bookOverlayFromRows } from "@/lib/charts/bookOverlay";
+import { assetTypeFromMetadata, hiddenChartBookSymbols, type ChartAccountRef, type ChartPositionRef } from "@/lib/charts/chartBookFilter";
+import { shareWeightedCost, type CostLot } from "@/lib/charts/costBasis";
 import { listWatchlist } from "@/lib/charts/watchlistStore";
 import { exposureSize, sortBySizeBucket, type SizeBucket } from "@/lib/charts/symbolList";
 import type { DataMode } from "@/lib/dataMode";
 import type { FlavorId } from "@/lib/flavor";
 import { getUnderlyingExposureByBucket, rollupExposureBuckets } from "@/lib/analytics/optionsExposure";
 import { accountsInViewWhereSql, latestSnapshotPerAccountJoinSql } from "@/lib/holdings/latestSnapshots";
+import { resolvePositionAveragePrice } from "@/lib/holdings/positionAveragePrice";
 
 import { PHONE_SYMBOL_CAP, phoneSymbol, type PhoneBookRow, type PhoneLine, type PhoneSnapshot } from "@/lib/phoneCharts/protocol";
 
@@ -104,6 +107,21 @@ export function buildPhoneSnapshot(input: {
   };
 }
 
+/** Drop 529-only Vanguard funds from the phone book and attach an average-cost price when one exists. */
+export function decoratePhoneBook(
+  book: readonly PhoneBookRow[],
+  hidden: ReadonlySet<string>,
+  costs: ReadonlyMap<string, number>,
+): PhoneBookRow[] {
+  return book
+    .filter((row) => !hidden.has(row.symbol))
+    .map((row) => {
+      const price = costs.get(row.symbol);
+      if (price == null || !(price > 0)) return row;
+      return { ...row, cost: { price } };
+    });
+}
+
 /** Symbols the candle push should cover: largest book names, then the watchlist. */
 export function phoneCandleSymbols(snapshot: PhoneSnapshot): string[] {
   const out: string[] = [];
@@ -172,6 +190,57 @@ export function loadPhoneSnapshot(
       })),
     );
   }
+  const stockRows = db
+    .prepare(
+      `SELECT a.id AS accountId, a.name AS accountName, a.nickname AS accountNickname,
+              a.type AS accountType, a.account_bucket AS accountBucket,
+              s.symbol AS symbol, s.name AS securityName, s.security_type AS securityType,
+              p.quantity AS quantity, p.price AS price, p.metadata_json AS metadataJson
+       FROM positions p
+       JOIN holding_snapshots hs ON hs.id = p.snapshot_id
+       JOIN accounts a ON a.id = hs.account_id
+       JOIN securities s ON s.id = p.security_id
+       ${latestSnapshotPerAccountJoinSql("hs")}
+       WHERE s.security_type NOT IN ('option', 'cash')
+         AND ${accountsInViewWhereSql(opts.flavor, opts.dataMode, "a")}`,
+    )
+    .all() as StockRow[];
+  const accounts: ChartAccountRef[] = [];
+  const seenAccounts = new Set<string>();
+  const positions: ChartPositionRef[] = [];
+  const lots: CostLot[] = [];
+  for (const row of stockRows) {
+    if (!seenAccounts.has(row.accountId)) {
+      seenAccounts.add(row.accountId);
+      accounts.push({
+        id: row.accountId,
+        name: row.accountName,
+        nickname: row.accountNickname,
+        type: row.accountType,
+        accountBucket: row.accountBucket,
+      });
+    }
+    positions.push({
+      accountId: row.accountId,
+      symbol: row.symbol,
+      securityName: row.securityName,
+      securityType: row.securityType,
+      assetType: assetTypeFromMetadata(row.metadataJson),
+      quantity: row.quantity,
+      metadataJson: row.metadataJson,
+    });
+    lots.push({
+      symbol: row.symbol ?? "",
+      securityType: row.securityType,
+      quantity: row.quantity,
+      averagePrice: resolvePositionAveragePrice(row.price, row.metadataJson),
+    });
+  }
+  const costs = new Map<string, number>();
+  for (const symbol of symbols) {
+    const basis = shareWeightedCost(symbol, lots);
+    if (basis) costs.set(symbol, basis.price);
+  }
   const built = buildPhoneSnapshot({
     asOf: opts.asOf,
     exposure,
@@ -180,6 +249,24 @@ export function loadPhoneSnapshot(
   });
   return {
     ...built,
-    book: built.book.map((row) => ({ ...row, lines: overlays.get(row.symbol) ?? row.lines })),
+    book: decoratePhoneBook(
+      built.book.map((row) => ({ ...row, lines: overlays.get(row.symbol) ?? row.lines })),
+      hiddenChartBookSymbols(positions, accounts),
+      costs,
+    ),
   };
 }
+
+type StockRow = {
+  accountId: string;
+  accountName: string | null;
+  accountNickname: string | null;
+  accountType: string | null;
+  accountBucket: string | null;
+  symbol: string | null;
+  securityName: string | null;
+  securityType: string | null;
+  quantity: number;
+  price: number | null;
+  metadataJson: string | null;
+};
