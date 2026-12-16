@@ -119,6 +119,17 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     setTrendExtend(prefs.trendExtend);
   }
 
+  function applyPrefs(prefs: ChartPrefs) {
+    setSettings(prefs.indicators);
+    setInterval(prefs.interval);
+    setChangeMode(prefs.changeMode);
+    setExtendedHours(prefs.extendedHours);
+    setMagnet(prefs.magnet);
+    setPen(prefs.pen);
+    setTrendExtend(prefs.trendExtend);
+    setListTab(prefs.list);
+  }
+
   useEffect(() => {
     try {
       const prefs = readChartPrefs(localStorage);
