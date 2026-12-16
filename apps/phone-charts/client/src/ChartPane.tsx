@@ -4,11 +4,12 @@ import { DEFAULT_DRAW_STYLE, type Drawing, type DrawPoint, type TrendExtend } fr
 import { sma } from "@/lib/charts/indicators";
 import { DEFAULT_INDICATORS } from "@/lib/charts/indicatorSettings";
 import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT } from "@/lib/charts/palette";
+import { COST_BASIS_COLOR } from "@/lib/charts/costBasis";
 import { strikeMark } from "@/lib/charts/strikeMark";
 import type { ChartCandle, ChartTime } from "@/lib/charts/types";
 import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib/charts/volumeProfile";
 import { paintDrawings, paintProfile, type Projector } from "@/app/components/tvchart/paintOverlay";
-import type { PhoneLine } from "@/lib/phoneCharts/protocol";
+import type { PhoneCost, PhoneLine } from "@/lib/phoneCharts/protocol";
 
 type Tool = "crosshair" | "trend";
 
@@ -18,6 +19,7 @@ export function ChartPane({
   bars,
   smaOn,
   lines,
+  cost,
   drawings,
   extend,
   tool,
@@ -27,6 +29,7 @@ export function ChartPane({
   bars: ChartCandle[];
   smaOn: readonly boolean[];
   lines: readonly PhoneLine[];
+  cost: PhoneCost | null;
   drawings: Drawing[];
   extend: TrendExtend;
   tool: Tool;
@@ -37,6 +40,8 @@ export function ChartPane({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bagRef = useRef<Bag | null>(null);
   const barsRef = useRef(bars);
+  const linesRef = useRef(lines);
+  const costRef = useRef(cost);
   const drawRef = useRef(drawings);
   const toolRef = useRef(tool);
   const extendRef = useRef(extend);
@@ -51,6 +56,8 @@ export function ChartPane({
   const [ready, setReady] = useState(0);
   profileRef.current = profile;
   barsRef.current = bars;
+  linesRef.current = lines;
+  costRef.current = cost;
   drawRef.current = drawings;
   toolRef.current = tool;
   extendRef.current = extend;
@@ -100,7 +107,7 @@ export function ChartPane({
           crosshairMarkerVisible: false,
         }),
       );
-      const bag: Bag = { lwc, chart, series, ma, priceLines: [] };
+      const bag: Bag = { lwc, chart, series, ma, priceLines: [], guideLines: [], guideKey: "" };
       bagRef.current = bag;
       const report = () => {
         const range = chart.timeScale().getVisibleLogicalRange();
@@ -113,7 +120,10 @@ export function ChartPane({
         }, 120);
       };
       chart.timeScale().subscribeVisibleLogicalRangeChange(report);
-      chart.timeScale().subscribeVisibleLogicalRangeChange(() => paintRef.current());
+      chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+        paintRef.current();
+        syncPhoneCost(bag, costRef.current, hostRef.current?.clientHeight ?? 0);
+      });
       setReady((n) => n + 1);
       detach = () => {
         chart.remove();
@@ -158,21 +168,8 @@ export function ChartPane({
       line.setData(data as never);
       line.applyOptions({ color: setting.color, lineWidth: 3, visible, lastValueVisible: false });
     });
-    for (const priceLine of bag.priceLines) bag.series.removePriceLine(priceLine);
-    bag.priceLines = [];
-    for (const line of lines) {
-      const mark = strikeMark(line.right, line.side === "short" ? -1 : 1);
-      bag.priceLines.push(
-        bag.series.createPriceLine({
-          price: line.price,
-          color: mark.color,
-          lineWidth: 2,
-          lineStyle: bag.lwc.LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: mark.label,
-        }),
-      );
-    }
+    placePhoneLines(bag, lines);
+    syncPhoneCost(bag, cost, hostRef.current?.clientHeight ?? 0);
     const count = bars.length;
     const key = `${count}:${String(bars[0]?.time)}:${String(bars[count - 1]?.time)}`;
     if (fitKey.current !== key) {
@@ -180,7 +177,7 @@ export function ChartPane({
       bag.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, count - 120), to: count + 4 });
     }
     paintRef.current();
-  }, [ready, bars, smaOn, lines]);
+  }, [ready, bars, smaOn, lines, cost]);
 
   function paint() {
     const canvas = canvasRef.current;
@@ -301,7 +298,51 @@ type Bag = {
   series: import("lightweight-charts").ISeriesApi<"Candlestick">;
   ma: Array<import("lightweight-charts").ISeriesApi<"Line">>;
   priceLines: import("lightweight-charts").IPriceLine[];
+  guideLines: import("lightweight-charts").IPriceLine[];
+  guideKey: string;
 };
+
+function placePhoneLines(bag: Bag, lines: readonly PhoneLine[]) {
+  for (const priceLine of bag.priceLines) bag.series.removePriceLine(priceLine);
+  bag.priceLines = [];
+  for (const line of lines) {
+    const mark = strikeMark(line.right, line.side === "short" ? -1 : 1);
+    bag.priceLines.push(
+      bag.series.createPriceLine({
+        price: line.price,
+        color: mark.color,
+        lineWidth: 2,
+        lineStyle: bag.lwc.LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: mark.label,
+      }),
+    );
+  }
+}
+
+function syncPhoneCost(bag: Bag, cost: PhoneCost | null, plotHeight: number) {
+  let show = false;
+  if (cost && plotHeight > 0 && Number.isFinite(cost.price)) {
+    const y = bag.series.priceToCoordinate(cost.price);
+    show = y != null && y >= 0 && y <= plotHeight;
+  }
+  const key = show && cost ? `${cost.price}` : "";
+  if (key === bag.guideKey) return;
+  bag.guideKey = key;
+  for (const line of bag.guideLines) bag.series.removePriceLine(line);
+  bag.guideLines = [];
+  if (!show || !cost) return;
+  bag.guideLines.push(
+    bag.series.createPriceLine({
+      price: cost.price,
+      color: COST_BASIS_COLOR,
+      lineWidth: 2,
+      lineStyle: bag.lwc.LineStyle.Dashed,
+      axisLabelVisible: true,
+      title: `↑ Avg ${cost.price.toFixed(2)}`,
+    }),
+  );
+}
 
 function makeProjector(bag: Bag, width: number, height: number): Projector {
   return {

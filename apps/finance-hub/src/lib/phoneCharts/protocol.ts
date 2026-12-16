@@ -11,13 +11,19 @@ export type PhoneLine = {
   side: "long" | "short";
 };
 
+export type PhoneCost = {
+  price: number;
+};
+
 export type PhoneBookRow = {
   symbol: string;
   bucket: SizeBucket;
   lines: PhoneLine[];
+  /** Average cost for the stock. Price only — share count stays off the phone. */
+  cost?: PhoneCost;
 };
 
-/** Book, watchlist, and strike sides. No dollars, counts, quantities, or account ids. */
+/** Book, watchlist, strike sides, and an optional average-cost price. No dollars, counts, quantities, or account ids. */
 export type PhoneSnapshot = {
   asOf: string;
   book: PhoneBookRow[];

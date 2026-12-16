@@ -30,6 +30,7 @@ import {
   persistYahooPricePoints,
 } from "@/lib/market/yahooLatestPrice";
 import { latestSnapshotId } from "@/lib/snapshots";
+import { assetTypeFromMetadata } from "@/lib/charts/chartBookFilter";
 import { collectNonIndividualSecuritySymbols } from "@/lib/terminal/individualSecurityFilter";
 
 type ParsedOption = {
@@ -306,6 +307,7 @@ async function buildPositionsForSnapshots(db: ReturnType<typeof getDb>, snaps: s
         purchaseDate: manualMeta?.purchaseDate ?? null,
         quantity: r.quantity,
         securityType: r.securityType,
+        assetType: assetTypeFromMetadata(r.metadataJson),
         underlyingSymbol: r.underlyingSymbol,
         asOf: r.asOf,
         schwabDayProfitLoss: schwabCurrentDayProfitLoss(r.metadataJson),

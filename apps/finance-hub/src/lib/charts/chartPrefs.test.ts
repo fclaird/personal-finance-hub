@@ -37,6 +37,8 @@ describe("chart prefs defaults", () => {
       DEFAULT_INDICATORS.ma.map((line) => ({ period: line.period, type: line.type, visible: line.visible })),
     );
     assert.equal(prefs.indicators.book.visible, true);
+    assert.equal(prefs.indicators.costBasis.visible, true);
+    assert.equal(prefs.indicators.extendedLine.visible, true);
     assert.equal(prefs.indicators.profile.visible, false);
   });
 });
@@ -54,6 +56,8 @@ describe("chart prefs round trip", () => {
       ichimoku: { ...edited.indicators.ichimoku, laggingVisible: false, laggingColor: "#FFFFFF" },
       profile: { ...edited.indicators.profile, visible: true, upVisible: false },
       book: { visible: false },
+      costBasis: { visible: false },
+      extendedLine: { visible: false },
     };
     edited.interval = "15m";
     edited.extendedHours = false;
@@ -75,6 +79,8 @@ describe("chart prefs round trip", () => {
     assert.equal(restored.indicators.profile.visible, true);
     assert.equal(restored.indicators.profile.upVisible, false);
     assert.equal(restored.indicators.book.visible, false);
+    assert.equal(restored.indicators.costBasis.visible, false);
+    assert.equal(restored.indicators.extendedLine.visible, false);
     assert.equal(restored.interval, "15m");
     assert.equal(restored.extendedHours, false);
     assert.equal(restored.changeMode, "dollars");
@@ -105,6 +111,9 @@ describe("chart prefs round trip", () => {
     assert.equal(restored.indicators.ichimoku.laggingVisible, false);
     assert.equal(restored.indicators.ma[0]!.color, "#112233");
     assert.equal(restored.indicators.ma.length, 1);
+    assert.equal(restored.indicators.book.visible, true);
+    assert.equal(restored.indicators.costBasis.visible, true);
+    assert.equal(restored.indicators.extendedLine.visible, true);
   });
 
   it("drops a bad interval, pen, and extend without clearing the saved ribbon", () => {
