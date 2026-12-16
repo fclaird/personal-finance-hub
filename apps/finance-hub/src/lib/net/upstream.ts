@@ -1,17 +1,29 @@
 import { execFile } from "node:child_process";
 import { Agent, fetch as undiciFetch } from "undici";
 
+import { withDeadline } from "@/lib/async/deadline";
+
 /** Hard cap for one Schwab, Yahoo, Stooq, SEC, or FHFA call. */
 export const UPSTREAM_TIMEOUT_MS = 20_000;
 
 /** execFile kill is a little later so curl --max-time can exit on its own. */
 export const UPSTREAM_KILL_MS = UPSTREAM_TIMEOUT_MS + 5_000;
 
-export function upstreamSignal(parent?: AbortSignal | null, ms = UPSTREAM_TIMEOUT_MS): AbortSignal {
-  const timed = AbortSignal.timeout(ms);
-  if (!parent) return timed;
-  if (typeof AbortSignal.any === "function") return AbortSignal.any([parent, timed]);
-  return timed;
+function bindParentSignal(parent: AbortSignal | null | undefined, controller: AbortController): () => void {
+  if (!parent) return () => {};
+  if (parent.aborted) {
+    controller.abort(parent.reason);
+    return () => {};
+  }
+  const onAbort = () => controller.abort(parent.reason);
+  parent.addEventListener("abort", onAbort);
+  return () => parent.removeEventListener("abort", onAbort);
+}
+
+function copyHeaders(headers: { forEach: (fn: (value: string, key: string) => void) => void }): Headers {
+  const copy = new Headers();
+  headers.forEach((value, key) => copy.append(key, value));
+  return copy;
 }
 
 export function curlDeadlineArgs(seconds = UPSTREAM_TIMEOUT_MS / 1000): string[] {
@@ -59,15 +71,38 @@ function agentFor(ms: number): Agent {
 }
 
 /**
- * AbortSignal.timeout rejects the promise and leaves the TCP socket open.
- * undici's headers/body timeouts destroy that socket, which is what a stalled
- * Schwab or Yahoo call has to do.
+ * One Schwab or Yahoo call, including the body.
+ *
+ * AbortSignal.timeout can reject the headers promise and leave the socket
+ * checked out, and undici's body timer resets on every trickle byte. Either
+ * one left `resp.json()` pending for hours. The deadline is a setTimeout we
+ * own: it aborts the request and rejects even when undici never settles.
+ * The body is buffered inside that same deadline so the caller cannot hang
+ * on a stream that has already left this function.
  */
 export function fetchWithTimeout(url: string, init: RequestInit = {}, ms = UPSTREAM_TIMEOUT_MS): Promise<Response> {
   const { signal: parent, ...rest } = init;
-  return undiciFetch(url, {
-    ...rest,
-    signal: upstreamSignal(parent, ms),
-    dispatcher: agentFor(ms),
-  } as Parameters<typeof undiciFetch>[1]) as unknown as Promise<Response>;
+  const controller = new AbortController();
+  const unlink = bindParentSignal(parent, controller);
+  return withDeadline(
+    ms,
+    async () => {
+      try {
+        const resp = await undiciFetch(url, {
+          ...rest,
+          signal: controller.signal,
+          dispatcher: agentFor(ms),
+        } as Parameters<typeof undiciFetch>[1]);
+        const body = await resp.arrayBuffer();
+        return new Response(body, {
+          status: resp.status,
+          statusText: resp.statusText,
+          headers: copyHeaders(resp.headers),
+        });
+      } finally {
+        unlink();
+      }
+    },
+    () => controller.abort(),
+  );
 }

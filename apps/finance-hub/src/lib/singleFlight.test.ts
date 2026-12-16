@@ -31,4 +31,14 @@ describe("createSingleFlight", () => {
     await flight.run(async () => 8);
     assert.equal(flight.started, 2);
   });
+
+  it("releases the lock when the shared call does not settle", async () => {
+    const flight = createSingleFlight<number>();
+    await assert.rejects(flight.run(() => new Promise(() => {}), 30), /timeout after 30ms/);
+    assert.equal(flight.pending, false);
+    const value = await flight.run(async () => 3, 1_000);
+    assert.equal(value, 3);
+    assert.equal(flight.started, 2);
+    assert.equal(flight.pending, false);
+  });
 });

@@ -1,3 +1,10 @@
+/**
+ * A tick still in flight, or a tracked job still recorded, after this is
+ * degraded. The HTTP status stays 200 and `ok` stays true: start.mjs and the
+ * launchd watchdog treat anything else as a dead server and kill it.
+ */
+export const SCHEDULER_STUCK_AFTER_MS = 3 * 60_000;
+
 export type HealthSchedulerSnapshot = {
   started: boolean;
   inFlight: boolean;
@@ -6,10 +13,16 @@ export type HealthSchedulerSnapshot = {
   lastTickAt: number;
   lastSlowRunAt: number;
   lastAccountValueRunAt: number;
+  /** How long the overlap flag has been held. Zero when the tick is idle. */
+  inFlightAgeMs?: number;
+  /** Oldest runTracked job. Stays above the stuck line when a tick was abandoned but never settled. */
+  oldestJobAgeMs?: number;
 };
 
 export type HealthReport = {
   ok: true;
+  /** True when a scheduler job has been in flight longer than SCHEDULER_STUCK_AFTER_MS. */
+  degraded: boolean;
   pid: number;
   uptimeSec: number;
   memory: {
@@ -70,10 +83,13 @@ export function buildHealthReport(input: {
   dbPath?: string | null;
 }): HealthReport {
   const vitals = input.vitals ?? readProcessVitals();
+  const inFlightAgeMs = input.scheduler.inFlightAgeMs ?? 0;
+  const oldestJobAgeMs = input.scheduler.oldestJobAgeMs ?? 0;
   const report: HealthReport = {
     ok: true,
+    degraded: Math.max(inFlightAgeMs, oldestJobAgeMs) > SCHEDULER_STUCK_AFTER_MS,
     ...vitals,
-    scheduler: input.scheduler,
+    scheduler: { ...input.scheduler, inFlightAgeMs, oldestJobAgeMs },
     latestMigration: input.latestMigration,
     walBytes: input.walBytes ?? null,
     quoteCacheEntries: input.quoteCacheEntries ?? 0,

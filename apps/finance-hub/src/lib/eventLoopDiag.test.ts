@@ -49,6 +49,35 @@ describe("event loop diagnostics", () => {
     }
   });
 
+  it("a tracked job timeout drops the in-flight entry", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fh-loop-timeout-"));
+    const logPath = path.join(dir, "bridge.log");
+    const appLog = path.join(dir, "app.log");
+    const previousBridge = process.env.FINANCE_HUB_BRIDGE_LOG;
+    const previousApp = process.env.FINANCE_HUB_APP_LOG;
+    process.env.FINANCE_HUB_BRIDGE_LOG = logPath;
+    process.env.FINANCE_HUB_APP_LOG = appLog;
+    try {
+      await assert.rejects(runTracked("schwab_holdings", () => new Promise(() => {}), 40), /job_timeout name=schwab_holdings ms=/);
+      assert.equal(
+        inflightJobs().some((job) => job.name === "schwab_holdings"),
+        false,
+      );
+      const bridge = fs.readFileSync(logPath, "utf8");
+      const app = fs.readFileSync(appLog, "utf8");
+      assert.match(bridge, /job_timeout name=schwab_holdings ms=\d+/);
+      assert.match(app, /job_timeout name=schwab_holdings ms=\d+/);
+      assert.equal(bridge.includes("job_end name=schwab_holdings"), false);
+    } finally {
+      if (previousBridge === undefined) delete process.env.FINANCE_HUB_BRIDGE_LOG;
+      else process.env.FINANCE_HUB_BRIDGE_LOG = previousBridge;
+      if (previousApp === undefined) delete process.env.FINANCE_HUB_APP_LOG;
+      else process.env.FINANCE_HUB_APP_LOG = previousApp;
+      stopEventLoopMonitorForTests();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("lets a timer run while a sync loop yields", async () => {
     let ran = false;
     setImmediate(() => {

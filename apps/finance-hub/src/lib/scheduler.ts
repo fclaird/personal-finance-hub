@@ -1,6 +1,12 @@
 import { scheduleColdStartupDataPullOnce } from "@/lib/coldStartupDataPull";
 import { getDbPath } from "@/lib/paths";
-import { checkpointWalOffThread, runTracked, startEventLoopMonitor, yieldEventLoop } from "@/lib/eventLoopDiag";
+import {
+  bridgeLog,
+  checkpointWalOffThread,
+  runTracked,
+  startEventLoopMonitor,
+  yieldEventLoop,
+} from "@/lib/eventLoopDiag";
 import { logError, logLine } from "@/lib/log";
 import { isUsEquityRegularSessionOpen } from "@/lib/market/usEquitySession";
 import { runSchwabRefreshSchedulerTick } from "@/lib/schwab/refreshOrchestrator";
@@ -17,6 +23,7 @@ type SchedulerState = {
   lastTickAt: number;
   lastCheckpointAt: number;
   inFlight: boolean;
+  inFlightSince: number | null;
   overlapSkips: number;
   ticksStarted: number;
   stopGuard: (() => void) | null;
@@ -32,6 +39,11 @@ const SLOW_MS = 600_000;
 const ACCOUNT_VALUE_RTH_MS = 180_000;
 /** Copying the WAL into the main database every minute rewrote the same pages. */
 export const WAL_CHECKPOINT_INTERVAL_MS = 10 * 60_000;
+/**
+ * A tick that is still awaited after this is abandoned. The overlap flag is
+ * cleared so the next minute can run. Health reports degraded a minute earlier.
+ */
+export const SCHEDULER_TICK_TIMEOUT_MS = 4 * 60_000;
 
 export function shouldCheckpointWal(now: number, lastAt: number, intervalMs = WAL_CHECKPOINT_INTERVAL_MS): boolean {
   return now - lastAt >= intervalMs;
@@ -61,6 +73,7 @@ function state(): SchedulerState {
       lastTickAt: 0,
       lastCheckpointAt: 0,
       inFlight: false,
+      inFlightSince: null,
       overlapSkips: 0,
       ticksStarted: 0,
       stopGuard: null,
@@ -82,6 +95,8 @@ export type SchedulerStartOptions = {
   timers?: SchedulerTimers;
   intervalMs?: number;
   initialDelayMs?: number;
+  /** Test seam. Production uses SCHEDULER_TICK_TIMEOUT_MS. */
+  jobTimeoutMs?: number;
 };
 
 /**
@@ -96,14 +111,24 @@ export function createHubScheduler(
     intervalMs: number;
     initialDelayMs: number;
     timers?: SchedulerTimers;
-    stats: { inFlight: boolean; overlapSkips: number; ticksStarted: number };
+    jobTimeoutMs?: number;
+    stats: { inFlight: boolean; inFlightSince: number | null; overlapSkips: number; ticksStarted: number };
   },
 ): { stop: () => void } {
   const timers = opts.timers ?? defaultTimers;
   const stats = opts.stats;
+  const jobTimeoutMs = opts.jobTimeoutMs ?? SCHEDULER_TICK_TIMEOUT_MS;
   let stopped = false;
+  let generation = 0;
   let initialId: NodeJS.Timeout | null = null;
   let intervalId: NodeJS.Timeout | null = null;
+  let jobTimeoutId: NodeJS.Timeout | null = null;
+
+  const release = (gen: number) => {
+    if (generation !== gen) return;
+    stats.inFlight = false;
+    stats.inFlightSince = null;
+  };
 
   const fire = () => {
     if (stopped) return;
@@ -112,12 +137,26 @@ export function createHubScheduler(
       if (stats.overlapSkips === 1) logLine("scheduler_tick_skipped_overlap");
       return;
     }
+    const gen = ++generation;
     stats.inFlight = true;
+    stats.inFlightSince = Date.now();
     stats.ticksStarted += 1;
+    const timeoutId = timers.setTimeout(() => {
+      if (generation !== gen) return;
+      generation += 1;
+      stats.inFlight = false;
+      stats.inFlightSince = null;
+      const line = `job_timeout name=scheduler_tick ms=${jobTimeoutMs}`;
+      logLine(line);
+      bridgeLog(line);
+    }, jobTimeoutMs);
+    jobTimeoutId = timeoutId;
     void run()
       .catch((e) => logError("scheduler_tick_failed", e))
       .finally(() => {
-        stats.inFlight = false;
+        timers.clearTimeout(timeoutId);
+        if (jobTimeoutId === timeoutId) jobTimeoutId = null;
+        release(gen);
       });
   };
 
@@ -129,14 +168,18 @@ export function createHubScheduler(
       stopped = true;
       if (initialId != null) timers.clearTimeout(initialId);
       if (intervalId != null) timers.clearInterval(intervalId);
+      if (jobTimeoutId != null) timers.clearTimeout(jobTimeoutId);
       initialId = null;
       intervalId = null;
+      jobTimeoutId = null;
     },
   };
 }
 
 async function productionTick(s: SchedulerState): Promise<void> {
   await yieldEventLoop();
+  // 0: this wrapper waits for the steps. Each step has its own deadline, and
+  // createHubScheduler abandons the whole tick if it is still here at the cap.
   await runTracked("scheduler_tick", async () => {
     try {
       s.lastTickAt = Date.now();
@@ -171,7 +214,7 @@ async function productionTick(s: SchedulerState): Promise<void> {
         logError("scheduler_wal_checkpoint_failed", e);
       }
     }
-  });
+  }, 0);
   // Outside the overlap lock. warmGlanceCache yields before its SQLite work,
   // so this tick can finish and the next minute can run the other jobs.
   void runTracked("glance_warm", () => warmGlanceCache()).catch((e) => logError("scheduler_glance_warm_failed", e));
@@ -194,6 +237,7 @@ export function startSchedulerOnce(opts?: SchedulerStartOptions): { stop: () => 
     intervalMs: opts?.intervalMs ?? META_MS,
     initialDelayMs: opts?.initialDelayMs ?? 10_000 + jitterMs(),
     timers: opts?.timers,
+    jobTimeoutMs: opts?.jobTimeoutMs,
     stats: s,
   });
   s.stopGuard = guard.stop;
@@ -211,6 +255,8 @@ export function schedulerDebugState() {
   return {
     started: s.started,
     inFlight: s.inFlight,
+    inFlightSince: s.inFlightSince,
+    inFlightAgeMs: s.inFlight && s.inFlightSince != null ? Date.now() - s.inFlightSince : 0,
     overlapSkips: s.overlapSkips,
     ticksStarted: s.ticksStarted,
     lastSlowRunAt: s.lastSlowRunAt,

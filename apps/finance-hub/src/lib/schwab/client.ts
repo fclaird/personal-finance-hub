@@ -9,6 +9,8 @@ import { isSchwabRefreshTokenRejectedMessage, refreshToken } from "@/lib/schwab/
 import { clearSchwabToken, getSchwabToken, setSchwabToken, type SchwabToken } from "@/lib/schwab/token";
 
 const REFRESH_SKEW_MS = 60_000;
+/** Slightly past the HTTP deadline so a healthy refresh finishes first. */
+const TOKEN_REFRESH_TIMEOUT_MS = 25_000;
 const tokenRefresh = createSingleFlight<SchwabToken>();
 
 function isExpired(token: SchwabToken) {
@@ -53,7 +55,7 @@ async function getValidToken(): Promise<SchwabToken> {
   if (!isExpired(token)) return token;
   // One refresh for every caller that observed the same expiry. Parallel refreshes
   // race Schwab's rotating refresh token and can invalidate the session.
-  return tokenRefresh.run(() => refreshStoredToken(passphrase, token));
+  return tokenRefresh.run(() => refreshStoredToken(passphrase, token), TOKEN_REFRESH_TIMEOUT_MS);
 }
 
 /** Calendar YYYY-MM-DD in America/New_York for an instant (fallback when HTTP Date is missing). */

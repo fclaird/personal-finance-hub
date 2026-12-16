@@ -1,6 +1,14 @@
+import { logLine } from "@/lib/log";
+
 /** Gap only when calls are back-to-back within the same queue. */
 const MIN_GAP_MS = 80;
 const MAX_RETRIES = 4;
+/**
+ * How long a caller waits for the previous market-data call.
+ * Chart candles and the holdings benchmark fetch share the default queue.
+ * A predecessor that never settles used to pin both of them.
+ */
+export const MARKET_DATA_QUEUE_WAIT_MS = 25_000;
 
 type QueueName = "quotes" | "instruments" | "default";
 
@@ -23,11 +31,43 @@ export function marketDataQueueForPath(path: string): QueueName {
 }
 
 /**
+ * Wait until `prev` settles, or give up so a stuck price-history call cannot
+ * hold the queue. The timer is cleared when `prev` wins. A late rejection
+ * from `prev` is swallowed here; the caller already moved on.
+ */
+function waitForQueue(prev: Promise<unknown>, queue: QueueName, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      logLine(`market_data_queue_timeout queue=${queue} ms=${ms}`);
+      finish();
+    }, ms);
+    prev.then(
+      () => {
+        clearTimeout(timer);
+        finish();
+      },
+      () => {
+        clearTimeout(timer);
+        finish();
+      },
+    );
+  });
+}
+
+/**
  * Serialize Schwab market-data HTTP calls per queue (quotes don't block behind instruments).
+ * `waitMs` is a test seam. Production uses MARKET_DATA_QUEUE_WAIT_MS.
  */
 export async function withMarketDataRateLimit<T>(
   queue: QueueName,
   fn: () => Promise<T>,
+  waitMs = MARKET_DATA_QUEUE_WAIT_MS,
 ): Promise<T> {
   const run = async (): Promise<T> => {
     const last = lastFetchAt.get(queue) ?? 0;
@@ -48,7 +88,7 @@ export async function withMarketDataRateLimit<T>(
   };
 
   const prev = chains.get(queue) ?? Promise.resolve();
-  const next = prev.then(run, run);
+  const next = waitForQueue(prev, queue, waitMs).then(run, run);
   chains.set(
     queue,
     next.then(
@@ -56,5 +96,5 @@ export async function withMarketDataRateLimit<T>(
       () => undefined,
     ),
   );
-  return next as Promise<T>;
+  return next;
 }

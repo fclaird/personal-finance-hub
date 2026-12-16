@@ -71,21 +71,30 @@ function get(port: number, path: string): Promise<{ status: number; body: string
 }
 
 describe("scheduler soak", () => {
-  it("keeps a single tick in flight across a simulated day of timer fires", () => {
+  it("abandons a tick that outlives the job timeout and starts the next one", () => {
     resetSchedulerForTests();
     const timers = createFakeTimers();
     try {
       startSchedulerOnce({
         timers,
         intervalMs: 60_000,
-        initialDelayMs: 60_000,
+        initialDelayMs: 0,
+        jobTimeoutMs: 120_000,
         tick: () => new Promise(() => {}),
       });
-      timers.advance(24 * 60 * 60 * 1000);
-      const state = schedulerDebugState();
-      assert.equal(state.ticksStarted, 1);
-      assert.equal(state.inFlight, true);
-      assert.ok(state.overlapSkips >= 24 * 60);
+      timers.advance(60_000);
+      const mid = schedulerDebugState();
+      assert.equal(mid.ticksStarted, 1);
+      assert.equal(mid.inFlight, true);
+      assert.ok(mid.overlapSkips >= 1);
+      timers.advance(60_000);
+      const released = schedulerDebugState();
+      assert.equal(released.inFlight, false);
+      assert.equal(released.ticksStarted, 1);
+      timers.advance(60_000);
+      const next = schedulerDebugState();
+      assert.equal(next.ticksStarted, 2);
+      assert.equal(next.inFlight, true);
     } finally {
       resetSchedulerForTests();
     }
@@ -101,6 +110,7 @@ describe("scheduler soak", () => {
       timers,
       intervalMs: 60_000,
       initialDelayMs: 60_000,
+      jobTimeoutMs: 24 * 60 * 60 * 1000,
       tick: () => hung,
     });
     timers.advance(6 * 60 * 60 * 1000);
