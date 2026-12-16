@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 
 import { aggregateCandles } from "@/lib/charts/bars";
 import { readCacheMeta, readStoredCandles } from "@/lib/charts/candleStore";
+import { alignedIntradayCandles } from "@/lib/charts/intradayAlign";
 import { loadChartCandles, type ChartCandleSource } from "@/lib/charts/loadCandles";
 import type { ChartCandle } from "@/lib/charts/types";
 import type { StorageInterval } from "@/lib/charts/yahooOhlcv";
@@ -19,6 +20,17 @@ function storageFor(interval: PhoneInterval): StorageInterval {
 function viewFor(interval: PhoneInterval, stored: readonly ChartCandle[]): ChartCandle[] {
   if (interval === "1wk" || interval === "1mo") return aggregateCandles(stored, interval);
   return stored.slice();
+}
+
+/** Grid-aligned bars, capped, with the live print on the last real bar. */
+export function barsForPhoneInterval(
+  stored: readonly ChartCandle[],
+  interval: PhoneInterval,
+  price: number | null,
+  nowMs: number,
+): ChartCandle[] {
+  const view = alignedIntradayCandles(viewFor(interval, stored), interval);
+  return patchLastCandle(capBars(view, interval), price, interval, nowMs);
 }
 
 /**
@@ -88,8 +100,7 @@ export async function loadPhoneCandles(
     for (const interval of PHONE_INTERVALS) {
       const slot = stored.get(storageFor(interval));
       if (!slot) continue;
-      const view = viewFor(interval, slot.candles);
-      const bars = patchLastCandle(capBars(view, interval), price, interval, nowMs);
+      const bars = barsForPhoneInterval(slot.candles, interval, price, nowMs);
       if (bars.length === 0) continue;
       series[interval] = { asOf: seriesDataAsOf(interval, bars, slot.fetchedAt, nowMs, observedAt), bars };
     }

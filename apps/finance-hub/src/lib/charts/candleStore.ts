@@ -1,8 +1,9 @@
 import type Database from "better-sqlite3";
 
+import { sessionDate } from "@/lib/charts/bars";
+import { alignedIntradayCandles } from "@/lib/charts/intradayAlign";
 import type { ChartCandle, ChartQuoteMeta } from "@/lib/charts/types";
 import type { StorageInterval } from "@/lib/charts/yahooOhlcv";
-import { sessionDate } from "@/lib/charts/bars";
 
 export const YAHOO_CHART_PROVIDER = "yahoo-chart";
 
@@ -70,9 +71,10 @@ export function readStoredCandles(db: Database.Database, symbol: string, interva
       ts,
     });
   }
-  return [...byKey.values()]
+  const candles = [...byKey.values()]
     .sort((a, b) => a.ts - b.ts)
     .map(({ time, open, high, low, close, volume }) => ({ time, open, high, low, close, volume }));
+  return alignedIntradayCandles(candles, interval);
 }
 
 export function writeStoredCandles(

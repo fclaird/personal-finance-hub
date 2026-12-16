@@ -32,7 +32,7 @@ function pushBody(asOf = "2026-12-09T15:00:00.000Z"): PhonePush {
       TSLA: {
         "5m": {
           asOf,
-          bars: [{ time: 1_700_000_000, open: 10, high: 11, low: 9, close: 10.5, volume: 100 }],
+          bars: [{ time: 1_699_999_800, open: 10, high: 11, low: 9, close: 10.5, volume: 100 }],
         },
       },
     },
@@ -110,7 +110,7 @@ describe("phone stale fallback", () => {
       now: () => NOW,
       fetchYahoo: async () => {
         yahooCalls += 1;
-        return [{ time: 1_700_000_300, open: 3, high: 4, low: 2, close: 3.5, volume: 8 }];
+        return [{ time: 1_700_000_100, open: 3, high: 4, low: 2, close: 3.5, volume: 8 }];
       },
     };
     const fresh = await handlePhoneApi(new Request("https://charts.pages.dev/api/candles?symbol=TSLA&interval=5m"), envFor(kv), deps);
@@ -155,7 +155,7 @@ describe("phone stale fallback", () => {
       new Request("https://charts.pages.dev/api/push", { method: "POST", headers, body: JSON.stringify(pushBody(pushedAt)) }),
       { PHONE: counting, PHONE_CHARTS_TOKEN: TOKEN },
     );
-    const fetchYahoo = async () => [{ time: 1_700_000_300, open: 3, high: 4, low: 2, close: 3.5, volume: 8 }];
+    const fetchYahoo = async () => [{ time: 1_700_000_100, open: 3, high: 4, low: 2, close: 3.5, volume: 8 }];
     const firstNow = NOW + 20 * 60_000;
     await handlePhoneApi(new Request("https://charts.pages.dev/api/candles?symbol=TSLA&interval=5m"), { PHONE: counting, PHONE_CHARTS_TOKEN: TOKEN }, {
       now: () => firstNow,
@@ -172,6 +172,57 @@ describe("phone stale fallback", () => {
       fetchYahoo,
     });
     assert.equal(writes, 2);
+  });
+
+  it("serves a cached Yahoo series without off-grid quote points and stores a clean fetch", async () => {
+    const kv = memoryKv();
+    const hour = Date.parse("2026-12-16T22:00:00.000Z") / 1000;
+    const extended = Date.parse("2026-12-16T13:00:00.000Z") / 1000;
+    const quote = Date.parse("2026-12-16T22:24:09.000Z") / 1000;
+    const now = Date.parse("2026-12-16T22:24:20.000Z");
+    const bar = (time: number, close: number, volume: number) => ({ time, open: close, high: close, low: close, close, volume });
+    kv.map.set(
+      "yahoo:SPCX:60m",
+      JSON.stringify({
+        asOf: new Date(now).toISOString(),
+        bars: [bar(extended, 140, 0), bar(hour, 148.2, 10), bar(quote, 150.21, 0)],
+      }),
+    );
+    let fetches = 0;
+    const cached = await handlePhoneApi(new Request("https://charts.pages.dev/api/candles?symbol=SPCX&interval=60m"), envFor(kv), {
+      now: () => now,
+      fetchYahoo: async () => {
+        fetches += 1;
+        return null;
+      },
+    });
+    const cachedBody = await cached.json();
+    assert.equal(cachedBody.source, "yahoo");
+    assert.equal(fetches, 0);
+    assert.deepEqual(
+      cachedBody.bars.map((row: { time: number }) => row.time),
+      [extended, hour],
+    );
+    assert.equal(cachedBody.bars[0].volume, 0);
+
+    const freshNow = now + 2 * 60_000;
+    const five = Date.parse("2026-12-16T15:30:00.000Z") / 1000;
+    const fiveQuote = Date.parse("2026-12-16T15:33:07.000Z") / 1000;
+    const fetched = await handlePhoneApi(new Request("https://charts.pages.dev/api/candles?symbol=QQQ&interval=5m"), envFor(kv), {
+      now: () => freshNow,
+      fetchYahoo: async () => [bar(five, 500, 0), bar(fiveQuote, 501, 0)],
+    });
+    const fetchedBody = await fetched.json();
+    assert.equal(fetchedBody.source, "yahoo");
+    assert.deepEqual(
+      fetchedBody.bars.map((row: { time: number }) => row.time),
+      [five],
+    );
+    const stored = JSON.parse(kv.map.get("yahoo:QQQ:5m") ?? "{}") as { bars: Array<{ time: number }> };
+    assert.deepEqual(
+      stored.bars.map((row) => row.time),
+      [five],
+    );
   });
 });
 

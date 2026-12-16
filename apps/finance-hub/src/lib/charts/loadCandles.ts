@@ -3,6 +3,7 @@ import type Database from "better-sqlite3";
 import { withDeadline } from "@/lib/async/deadline";
 import { aggregateCandles, nyParts } from "@/lib/charts/bars";
 import { cacheIsFresh, readCacheMeta, readStoredCandles, writeStoredCandles } from "@/lib/charts/candleStore";
+import { withoutTrailingUnalignedQuote } from "@/lib/charts/intradayAlign";
 import { fetchSchwabChartCandles } from "@/lib/charts/schwabOhlcv";
 import type { ChartCandle, ChartInterval, ChartQuoteMeta } from "@/lib/charts/types";
 import { fetchYahooOhlcv, type StorageInterval } from "@/lib/charts/yahooOhlcv";
@@ -88,7 +89,7 @@ async function refreshOnce(
   const fetchSchwab = source.fetchSchwab ?? fetchSchwabChartCandles;
   const fetchYahoo = source.fetchYahoo ?? fetchYahooOhlcv;
   try {
-    const schwab = await fetchSchwab(symbol, storage, nowMs);
+    const schwab = withoutTrailingUnalignedQuote(await fetchSchwab(symbol, storage, nowMs), storage);
     if (candlesAreCurrent(schwab, storage, nowMs)) {
       writeStoredCandles(db, symbol, storage, schwab, meta, new Date(nowMs).toISOString());
       return { candles: readStoredCandles(db, symbol, storage), meta };
@@ -97,8 +98,9 @@ async function refreshOnce(
     logError(`chart_schwab_${symbol}_${storage}`, error);
   }
   const fetched = await fetchYahoo(symbol, storage);
-  if (fetched.candles.length > 0) {
-    writeStoredCandles(db, symbol, storage, fetched.candles, fetched.meta, new Date(nowMs).toISOString());
+  const yahooCandles = withoutTrailingUnalignedQuote(fetched.candles, storage);
+  if (yahooCandles.length > 0) {
+    writeStoredCandles(db, symbol, storage, yahooCandles, fetched.meta, new Date(nowMs).toISOString());
     return { candles: readStoredCandles(db, symbol, storage), meta: fetched.meta };
   }
   return { candles: cached, meta };

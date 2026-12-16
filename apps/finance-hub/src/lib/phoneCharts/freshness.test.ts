@@ -115,4 +115,60 @@ describe("phone candle source", () => {
     assert.equal(bars[0]!.time, "2024-01-02");
     assert.equal(bars[0]!.close, 11);
   });
+
+  it("drops an off-grid intraday quote and keeps a zero-volume extended bar", () => {
+    const extended = Date.parse("2026-12-16T13:00:00.000Z") / 1000;
+    const half = Date.parse("2026-12-16T15:30:00.000Z") / 1000;
+    const hour = Date.parse("2026-12-16T22:00:00.000Z") / 1000;
+    const quote = Date.parse("2026-12-16T22:24:09.000Z") / 1000;
+    const hourly = candlesFromYahooChart(
+      {
+        chart: {
+          result: [
+            {
+              timestamp: [extended, half, hour, quote],
+              indicators: {
+                quote: [
+                  {
+                    open: [140, 142, 147.5, 150.21],
+                    high: [141, 148, 149, 150.21],
+                    low: [139, 141, 147, 150.21],
+                    close: [140, 147, 148.2, 150.21],
+                    volume: [0, 1000, 10, 0],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+      "60m",
+    );
+    assert.deepEqual(
+      hourly.map((bar) => bar.time),
+      [extended, half, hour],
+    );
+    assert.equal(hourly[0]!.volume, 0);
+
+    const five = Date.parse("2026-12-16T15:35:00.000Z") / 1000;
+    const fiveQuote = Date.parse("2026-12-16T15:37:12.000Z") / 1000;
+    const minutes = candlesFromYahooChart(
+      {
+        chart: {
+          result: [
+            {
+              timestamp: [five, fiveQuote],
+              indicators: { quote: [{ open: [1, 1], high: [1, 1], low: [1, 1], close: [1, 1], volume: [0, 4] }] },
+            },
+          ],
+        },
+      },
+      "5m",
+    );
+    assert.deepEqual(
+      minutes.map((bar) => bar.time),
+      [five],
+    );
+    assert.equal(minutes[0]!.volume, 0);
+  });
 });

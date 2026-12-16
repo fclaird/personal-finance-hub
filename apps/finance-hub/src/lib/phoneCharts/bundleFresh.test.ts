@@ -16,8 +16,9 @@ import type { PhoneQuote } from "@/lib/phoneCharts/protocol";
 
 const NOW = Date.parse("2026-12-14T16:53:00.000Z");
 const PUSH_AS_OF = "2026-12-14T16:53:00.000Z";
-const STALE_5M = Date.parse("2026-12-04T16:26:00.000Z");
+const STALE_5M = Date.parse("2026-12-04T16:25:00.000Z");
 const FRESH_5M = Date.parse("2026-12-14T16:50:00.000Z");
+const FRESH_60M = Date.parse("2026-12-14T16:30:00.000Z");
 
 const META: ChartQuoteMeta = {
   name: null,
@@ -153,7 +154,7 @@ describe("phone bundle candles", () => {
             yahooCalls.push(interval);
             if (interval === "5m") return { candles: [bar(FRESH_5M / 1000, 146.78, 146.2)], meta: META };
             if (interval === "1d") return { candles: [bar("2026-12-11", 144.76, 140), bar("2026-12-14", 146.5, 145)], meta: META };
-            if (interval === "60m") return { candles: [bar(FRESH_5M / 1000, 146)], meta: META };
+            if (interval === "60m") return { candles: [bar(FRESH_60M / 1000, 146)], meta: META };
             return { candles: [], meta: META };
           },
         },
@@ -185,7 +186,7 @@ describe("phone bundle candles", () => {
     );
     const five = push.candles.SPCX?.["5m"];
     assert.equal(five?.bars.at(-1)?.close, 132.26);
-    assert.equal(five?.asOf, "2026-12-04T16:26:00.000Z");
+    assert.equal(five?.asOf, "2026-12-04T16:25:00.000Z");
     assert.notEqual(five?.asOf, PUSH_AS_OF);
     const readout = phoneReadout({
       quote: push.snapshot.quotes?.SPCX,
@@ -202,7 +203,7 @@ describe("phone bundle candles", () => {
     const db = openDb();
     const fetchedAt = new Date(NOW - 60_000).toISOString();
     writeStoredCandles(db, "SPCX", "5m", [bar(FRESH_5M / 1000, 146.78, 146.2)], META, fetchedAt);
-    writeStoredCandles(db, "SPCX", "60m", [bar(FRESH_5M / 1000, 146)], META, fetchedAt);
+    writeStoredCandles(db, "SPCX", "60m", [bar(FRESH_60M / 1000, 146)], META, fetchedAt);
     writeStoredCandles(db, "SPCX", "1d", [bar("2026-12-14", 146.5, 145)], META, fetchedAt);
     let calls = 0;
     const push = await buildPhonePush(
@@ -284,7 +285,7 @@ describe("phone quote header", () => {
         source: {
           fetchSchwab: async (_symbol, interval) => (interval === "5m" ? [bar(FRESH_5M / 1000, 146.78, 146.2)] : interval === "1d" ? [bar("2026-12-14", 146.5, 145)] : []),
           fetchYahoo: async (_symbol, interval) =>
-            interval === "60m" ? { candles: [bar(FRESH_5M / 1000, 146)], meta: META } : { candles: [], meta: META },
+            interval === "60m" ? { candles: [bar(FRESH_60M / 1000, 146)], meta: META } : { candles: [], meta: META },
         },
       },
     );

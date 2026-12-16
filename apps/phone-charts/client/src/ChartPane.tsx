@@ -5,6 +5,7 @@ import { DEFAULT_DRAW_STYLE, type Drawing, type DrawPoint, type TrendExtend } fr
 import { ema, sma } from "@/lib/charts/indicators";
 import { DEFAULT_INDICATORS, MAX_MA_LINES, type MaBasis, type MaType } from "@/lib/charts/indicatorSettings";
 import { alignMaToChart, dailyMaByDate, weeklyMaByDate } from "@/lib/charts/maBasis";
+import { phoneCrosshairFormatter, phoneTickMarkFormatter } from "@/lib/phoneCharts/axisLabel";
 import type { PhoneMaRibbon } from "@/lib/phoneCharts/protocol";
 import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT } from "@/lib/charts/palette";
 import { COST_BASIS_COLOR } from "@/lib/charts/costBasis";
@@ -17,6 +18,16 @@ import { paintDrawings, paintProfile, type Projector } from "@/app/components/tv
 import type { PhoneCost, PhoneLine, PhoneQuote } from "@/lib/phoneCharts/protocol";
 
 type Tool = "crosshair" | "trend";
+
+type AxisTime = number | string | { year: number; month: number; day: number };
+
+function formatPhoneCrosshair(time: AxisTime): string {
+  return phoneCrosshairFormatter(time) ?? "";
+}
+
+function formatPhoneTick(time: AxisTime, tickMarkType: number): string | null {
+  return phoneTickMarkFormatter(time, tickMarkType);
+}
 
 type Draft = { a: DrawPoint; cursor: DrawPoint | null };
 
@@ -92,17 +103,22 @@ export function ChartPane({
     let rangeTimer: ReturnType<typeof setTimeout> | null = null;
     void import("lightweight-charts").then((lwc) => {
       if (dead || !hostRef.current) return;
+      const intraday = typeof barsRef.current[0]?.time === "number";
       const chart = lwc.createChart(hostRef.current, {
         autoSize: true,
         layout: { background: { type: lwc.ColorType.Solid, color: CHART_BG }, textColor: CHART_TEXT, fontSize: 11 },
         grid: { vertLines: { color: CHART_GRID }, horzLines: { color: CHART_GRID } },
         crosshair: { mode: lwc.CrosshairMode.Normal },
+        localization: {
+          timeFormatter: intraday ? formatPhoneCrosshair : undefined,
+        },
         rightPriceScale: { borderColor: CHART_BORDER },
         timeScale: {
           borderColor: CHART_BORDER,
-          timeVisible: typeof barsRef.current[0]?.time === "number",
+          timeVisible: intraday,
           secondsVisible: false,
           rightOffset: 4,
+          tickMarkFormatter: formatPhoneTick,
         },
         handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
         handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
@@ -127,7 +143,16 @@ export function ChartPane({
           crosshairMarkerVisible: false,
         }),
       );
-      const bag: Bag = { lwc, chart, series, ma: maSeries, priceLines: [], guideLines: [], guideKey: "" };
+      const bag: Bag = {
+        lwc,
+        chart,
+        series,
+        ma: maSeries,
+        priceLines: [],
+        guideLines: [],
+        guideKey: "",
+        scaleMode: intraday ? "intraday" : "daily",
+      };
       bagRef.current = bag;
       const report = () => {
         const range = chart.timeScale().getVisibleLogicalRange();
@@ -172,6 +197,21 @@ export function ChartPane({
   useEffect(() => {
     const bag = bagRef.current;
     if (!bag || bars.length === 0) return;
+    const intraday = typeof bars[0]?.time === "number";
+    const scaleMode = intraday ? "intraday" : "daily";
+    if (bag.scaleMode !== scaleMode) {
+      bag.scaleMode = scaleMode;
+      bag.chart.applyOptions({
+        localization: {
+          timeFormatter: intraday ? formatPhoneCrosshair : null,
+        },
+        timeScale: {
+          timeVisible: intraday,
+          secondsVisible: false,
+          tickMarkFormatter: formatPhoneTick,
+        },
+      });
+    }
     bag.series.setData(bars.map((bar) => ({ time: bar.time as never, open: bar.open, high: bar.high, low: bar.low, close: bar.close })));
     const closes = bars.map((bar) => bar.close);
     const ribbon = ma && ma.lines.length > 0 ? ma.lines : DEFAULT_INDICATORS.ma;
@@ -339,6 +379,7 @@ type Bag = {
   priceLines: import("lightweight-charts").IPriceLine[];
   guideLines: import("lightweight-charts").IPriceLine[];
   guideKey: string;
+  scaleMode: "intraday" | "daily";
 };
 
 function ribbonValues(

@@ -1,3 +1,4 @@
+import { alignedIntradayCandles } from "@/lib/charts/intradayAlign";
 import type { ChartCandle } from "@/lib/charts/types";
 
 import { bearerMatches } from "@/lib/phoneCharts/auth";
@@ -170,12 +171,14 @@ export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: Phon
     const yahoo = await readSeries(await env.PHONE.get(yahooKey(symbol, interval)));
     const choice = chooseCandleSource({ interval, now, bridge, yahoo, pushedAt: bundle?.snapshot.asOf ?? null });
     if (!choice.fetchYahoo) {
-      return json({ ok: true, source: choice.source, asOf: choice.asOf, bars: choice.bars });
+      const bars = alignedIntradayCandles(choice.bars, interval);
+      if (bars.length > 0) return json({ ok: true, source: choice.source, asOf: choice.asOf, bars });
     }
     const fetchYahoo = deps.fetchYahoo ?? ((next: string, nextInterval: PhoneInterval) => fetchYahooCandles(next, nextInterval));
     try {
-      const bars = await fetchYahoo(symbol, interval);
-      if (bars && bars.length > 0) {
+      const fetched = await fetchYahoo(symbol, interval);
+      const bars = alignedIntradayCandles(fetched ?? [], interval);
+      if (bars.length > 0) {
         const asOf = new Date(now).toISOString();
         if (yahooKvNeedsWrite(yahoo, now)) {
           await env.PHONE.put(yahooKey(symbol, interval), JSON.stringify({ asOf, bars }));
@@ -186,7 +189,8 @@ export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: Phon
       // Fall through to a stale Bridge series when Yahoo is down.
     }
     if (bridge && bridge.bars.length > 0) {
-      return json({ ok: true, source: "bridge", asOf: bridge.asOf, bars: bridge.bars });
+      const bars = alignedIntradayCandles(bridge.bars, interval);
+      if (bars.length > 0) return json({ ok: true, source: "bridge", asOf: bridge.asOf, bars });
     }
     return json({ ok: false, error: "no_candles" }, 404);
   }

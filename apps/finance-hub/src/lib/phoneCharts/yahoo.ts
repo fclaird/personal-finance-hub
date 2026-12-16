@@ -1,4 +1,5 @@
 import { sessionDate } from "@/lib/charts/bars";
+import { alignedIntradayCandles } from "@/lib/charts/intradayAlign";
 import type { ChartCandle } from "@/lib/charts/types";
 
 import { capBars, isPhoneInterval, type PhoneInterval } from "@/lib/phoneCharts/protocol";
@@ -54,7 +55,7 @@ export function candlesFromYahooChart(payload: unknown, interval: PhoneInterval)
   const bars = [...byKey.values()]
     .sort((a, b) => a.ts - b.ts)
     .map(({ time, open, high, low, close, volume }) => ({ time, open, high, low, close, volume }));
-  return capBars(bars, interval);
+  return capBars(alignedIntradayCandles(bars, interval), interval);
 }
 
 export async function fetchYahooCandles(symbol: string, interval: string, fetchImpl: typeof fetch = fetch): Promise<ChartCandle[] | null> {
