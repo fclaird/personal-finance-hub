@@ -34,18 +34,30 @@ export function dividendsForHoldingsInRange(
   endInclusive: string,
 ): number {
   if (holdings.length === 0) return 0;
-  const q = db.prepare(
-    `
-    SELECT COALESCE(SUM(amount), 0) AS s
-    FROM symbol_dividend_payments
-    WHERE symbol = ? AND pay_date > ? AND pay_date <= ?
-  `,
-  );
-  let total = 0;
+  const sharesBySymbol = new Map<string, number>();
   for (const h of holdings) {
     const sym = h.symbol.toUpperCase();
-    const row = q.get(sym, startExclusive, endInclusive) as { s: number } | undefined;
-    total += Number(row?.s ?? 0) * h.shares;
+    sharesBySymbol.set(sym, (sharesBySymbol.get(sym) ?? 0) + h.shares);
+  }
+  const symbols = [...sharesBySymbol.keys()];
+  let total = 0;
+  const chunk = 200;
+  for (let i = 0; i < symbols.length; i += chunk) {
+    const group = symbols.slice(i, i + chunk);
+    const ph = group.map(() => "?").join(",");
+    const rows = db
+      .prepare(
+        `
+        SELECT symbol AS symbol, COALESCE(SUM(amount), 0) AS s
+        FROM symbol_dividend_payments
+        WHERE pay_date > ? AND pay_date <= ? AND symbol IN (${ph})
+        GROUP BY symbol
+      `,
+      )
+      .all(startExclusive, endInclusive, ...group) as Array<{ symbol: string; s: number }>;
+    for (const row of rows) {
+      total += Number(row.s ?? 0) * (sharesBySymbol.get(row.symbol.toUpperCase()) ?? 0);
+    }
   }
   return total;
 }

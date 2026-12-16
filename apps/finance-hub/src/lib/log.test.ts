@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { APP_LOG_LINE_MAX_CHARS, APP_LOG_MAX_BYTES, appendAppLog, errorToLogText } from "./log";
+import { APP_LOG_LINE_MAX_CHARS, APP_LOG_MAX_BYTES, appendAppLog, errorToLogText, logLine } from "./log";
 
 describe("app log caps", () => {
   it("rotates past the cap and keeps a single backup", () => {
@@ -62,5 +62,20 @@ describe("app log caps", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("does not append test failures to the real finance-hub app log", () => {
+    const homeLog = path.join(os.homedir(), ".local", "share", "finance-hub", "logs", "app.log");
+    const before = fs.existsSync(homeLog) ? fs.readFileSync(homeLog, "utf8") : "";
+    const previous = process.env.FINANCE_HUB_APP_LOG;
+    process.env.FINANCE_HUB_APP_LOG = "0";
+    try {
+      logLine("glance_cache_warm: Error: upstream down");
+    } finally {
+      if (previous === undefined) delete process.env.FINANCE_HUB_APP_LOG;
+      else process.env.FINANCE_HUB_APP_LOG = previous;
+    }
+    const after = fs.existsSync(homeLog) ? fs.readFileSync(homeLog, "utf8") : "";
+    assert.equal(after, before);
   });
 });

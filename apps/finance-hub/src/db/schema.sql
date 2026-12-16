@@ -144,6 +144,10 @@ CREATE TABLE IF NOT EXISTS price_points (
   PRIMARY KEY (provider, symbol, date)
 );
 
+-- Glance fingerprint reads MAX(created_at) for one provider. The primary key is
+-- (provider, symbol, date), which does not serve that lookup.
+CREATE INDEX IF NOT EXISTS idx_price_points_provider_created_at ON price_points(provider, created_at);
+
 -- Account equity/value time series (best-available).
 -- For Schwab this is populated from point-in-time account balances on each sync.
 CREATE TABLE IF NOT EXISTS account_value_points (
@@ -156,6 +160,10 @@ CREATE TABLE IF NOT EXISTS account_value_points (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (account_id, as_of)
 );
+
+-- Newest as_of across accounts (freshness check and the glance fingerprint).
+-- The primary key (account_id, as_of) cannot answer MAX(as_of) without a scan.
+CREATE INDEX IF NOT EXISTS idx_account_value_points_as_of ON account_value_points(as_of);
 
 -- Weekly (or thinned monthly for old periods) portfolio totals + SPY/QQQ closes on the same calendar date.
 -- Buckets match Performance UI: combined | retirement | brokerage. Depth is limited by sync history (no broker NAV time machine).
@@ -427,6 +435,15 @@ CREATE TABLE IF NOT EXISTS glance_cache (
   session_ymd TEXT NOT NULL,
   payload_json TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  PRIMARY KEY (cache_key, session_ymd)
+);
+
+-- Chart series for a glance payload. Kept off the shell row so a last-price
+-- tick does not rewrite the series blob.
+CREATE TABLE IF NOT EXISTS glance_cache_series (
+  cache_key TEXT NOT NULL,
+  session_ymd TEXT NOT NULL,
+  series_json TEXT NOT NULL,
   PRIMARY KEY (cache_key, session_ymd)
 );
 
@@ -756,4 +773,35 @@ CREATE TABLE IF NOT EXISTS adjusted_return_meta (
   bar_count INTEGER NOT NULL,
   status TEXT NOT NULL,
   PRIMARY KEY (provider, symbol, version)
+);
+
+-- Yahoo OHLCV cache metadata for the chart page. Bars live in ohlcv_points (provider yahoo-chart).
+CREATE TABLE IF NOT EXISTS chart_candle_cache (
+  provider TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  interval TEXT NOT NULL,
+  fetched_at TEXT NOT NULL,
+  meta_json TEXT,
+  PRIMARY KEY (provider, symbol, interval)
+);
+
+-- Per-ticker drawing documents. Local only; nothing here is sent to a broker.
+CREATE TABLE IF NOT EXISTS chart_drawings (
+  symbol TEXT PRIMARY KEY,
+  document_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Chart page watchlist. Local only.
+CREATE TABLE IF NOT EXISTS chart_watchlist (
+  symbol TEXT PRIMARY KEY,
+  position INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Chart page prefs blob. Local only. The phone bundle copies the MA ribbon from this row.
+CREATE TABLE IF NOT EXISTS chart_ui_prefs (
+  key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

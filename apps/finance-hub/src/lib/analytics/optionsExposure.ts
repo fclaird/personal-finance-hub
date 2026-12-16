@@ -432,7 +432,10 @@ export function getUnderlyingExposureByBucket(
     commit(bucket, sym, prev);
   }
 
-  const priceByUnderlying = equityMarkMap ?? portfolioImpliedEquityPriceMap(db, mode, flavor);
+  const priceByUnderlying = new Map(equityMarkMap ?? portfolioImpliedEquityPriceMap(db, mode, flavor));
+  // An option-only underlying has no share print in the implied map, so synthetic
+  // market value stayed 0 and the phone book dropped the name. Use the latest cached close.
+  fillMissingSyntheticPrices(db, priceByUnderlying, byBucket);
   for (const [bucketKey, m] of byBucket.entries()) {
     for (const row of m.values()) {
       const px = priceByUnderlying.get(row.underlyingSymbol);
@@ -456,4 +459,47 @@ export function getUnderlyingExposureByBucket(
   const bucketOrder: Record<AnalyticsBucketKey, number> = { retirement: 0, brokerage: 1, "529": 2 };
   out.sort((a, b) => bucketOrder[a.bucketKey] - bucketOrder[b.bucketKey]);
   return out;
+}
+
+/** Latest cached close for underlyings whose delta exposure has no price yet. Schwab wins a same-day tie. */
+function fillMissingSyntheticPrices(
+  db: ReturnType<typeof getDb>,
+  prices: Map<string, number>,
+  byBucket: Map<AnalyticsBucketKey, Map<string, ExposureRow>>,
+): void {
+  const missing: string[] = [];
+  for (const rows of byBucket.values()) {
+    for (const row of rows.values()) {
+      if (prices.has(row.underlyingSymbol) || row.syntheticShares === 0) continue;
+      missing.push(row.underlyingSymbol);
+    }
+  }
+  if (missing.length === 0) return;
+  const keys = [...new Set(missing.map((symbol) => symbol.trim().toUpperCase()).filter(Boolean))];
+  if (keys.length === 0) return;
+  const placeholders = keys.map(() => "?").join(", ");
+  const cached = db
+    .prepare(
+      `SELECT pp.symbol AS symbol, pp.provider AS provider, pp.close AS close
+       FROM price_points pp
+       INNER JOIN (
+         SELECT symbol, MAX(date) AS date
+         FROM price_points
+         WHERE symbol IN (${placeholders})
+         GROUP BY symbol
+       ) latest ON latest.symbol = pp.symbol AND latest.date = pp.date`,
+    )
+    .all(...keys) as Array<{ symbol: string; provider: string; close: number }>;
+  const best = new Map<string, { close: number; provider: string }>();
+  for (const row of cached) {
+    const symbol = row.symbol.trim().toUpperCase();
+    if (!(row.close > 0)) continue;
+    const prev = best.get(symbol);
+    if (!prev || (row.provider === "schwab" && prev.provider !== "schwab")) {
+      best.set(symbol, { close: row.close, provider: row.provider });
+    }
+  }
+  for (const [symbol, row] of best.entries()) {
+    if (!prices.has(symbol)) prices.set(symbol, row.close);
+  }
 }

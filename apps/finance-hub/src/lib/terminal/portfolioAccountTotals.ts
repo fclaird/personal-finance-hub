@@ -6,6 +6,7 @@ import { POSITION_MARKET_VALUE_SQL } from "@/lib/holdings/positionMarketValue";
 import type { FlavorId } from "@/lib/flavor";
 import { isAccountInFlavor } from "@/lib/flavors/accounts";
 import { buildLiveEquityMarkMap } from "@/lib/market/liveEquityMarks";
+import { nyWallTimeMs } from "@/lib/market/futuresGlanceSession";
 import { isoDateInUsEastern } from "@/lib/market/glanceSession";
 import { isNyseHolidayYmd } from "@/lib/market/usEquitySession";
 import {
@@ -91,17 +92,112 @@ export function schwabLiquidationFromDb(
 
 type SchwabValuePoint = { account_id: string; as_of: string; equity_value: number };
 
-function schwabValuePoints(db: Database.Database, flavor: FlavorId): SchwabValuePoint[] {
-  return db
+function nextCalendarYmd(ymd: string): string {
+  const y = Number(ymd.slice(0, 4));
+  const m = Number(ymd.slice(5, 7));
+  const d = Number(ymd.slice(8, 10));
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+}
+
+/**
+ * UTC ms of New York midnight for `ymd`.
+ * `nyWallTimeMs(ymd, 0)` is not used: Node 20 reports midnight as hour 24, so that
+ * search never matches and the session window misses the day's points.
+ */
+function nyDateStartMs(ymd: string): number {
+  const noon = nyWallTimeMs(ymd, 12 * 60);
+  let lo = noon - 18 * 60 * 60 * 1000;
+  let hi = noon;
+  if (isoDateInUsEastern(lo) === ymd) lo -= 12 * 60 * 60 * 1000;
+  while (hi - lo > 1000) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (isoDateInUsEastern(mid) === ymd) hi = mid;
+    else lo = mid;
+  }
+  return hi;
+}
+
+/** UTC ISO bounds of one New York calendar date. `endIso` is the next midnight. */
+function nySessionBoundsIso(sessionYmd: string): { startIso: string; endIso: string } {
+  const padMs = 2 * 60 * 1000;
+  return {
+    startIso: new Date(nyDateStartMs(sessionYmd) - padMs).toISOString(),
+    endIso: new Date(nyDateStartMs(nextCalendarYmd(sessionYmd)) + padMs).toISOString(),
+  };
+}
+
+function listSchwabAccountIds(db: Database.Database, flavor: FlavorId): string[] {
+  const rows = db
     .prepare(
       `
-      SELECT av.account_id AS account_id, av.as_of AS as_of, av.equity_value AS equity_value
-      FROM account_value_points av
-      JOIN accounts a ON a.id = av.account_id
+      SELECT a.id AS id
+      FROM accounts a
       WHERE a.id LIKE 'schwab_%' AND ${allSyncedAccountsWhereSql(flavor, "a")}
     `,
     )
-    .all() as SchwabValuePoint[];
+    .all() as Array<{ id: string }>;
+  return rows.map((row) => row.id);
+}
+
+/**
+ * Points whose New York date is `sessionYmd`.
+ * The primary key is (account_id, as_of), so each account is a range seek.
+ * Loading the whole history and filtering in JS blocked the event loop.
+ */
+function pointsInSession(
+  db: Database.Database,
+  accountIds: readonly string[],
+  sessionYmd: string,
+): SchwabValuePoint[] {
+  if (accountIds.length === 0) return [];
+  const { startIso, endIso } = nySessionBoundsIso(sessionYmd);
+  const stmt = db.prepare(
+    `
+    SELECT account_id, as_of, equity_value
+    FROM account_value_points
+    WHERE account_id = ? AND as_of >= ? AND as_of < ?
+    ORDER BY as_of ASC
+  `,
+  );
+  const out: SchwabValuePoint[] = [];
+  for (const accountId of accountIds) {
+    const rows = stmt.all(accountId, startIso, endIso) as SchwabValuePoint[];
+    for (const row of rows) {
+      const ts = Date.parse(row.as_of);
+      if (!Number.isFinite(ts) || !Number.isFinite(row.equity_value)) continue;
+      if (isoDateInUsEastern(ts) !== sessionYmd) continue;
+      out.push(row);
+    }
+  }
+  return out;
+}
+
+function latestPointBeforeSession(
+  db: Database.Database,
+  accountId: string,
+  sessionYmd: string,
+  startIso: string,
+): SchwabValuePoint | null {
+  const stmt = db.prepare(
+    `
+    SELECT account_id, as_of, equity_value
+    FROM account_value_points
+    WHERE account_id = ? AND as_of < ?
+    ORDER BY as_of DESC
+    LIMIT 1
+  `,
+  );
+  let cursor = startIso;
+  // The cutoff sits just after midnight, so the newest rows can still be this session.
+  for (let i = 0; i < 8; i++) {
+    const row = stmt.get(accountId, cursor) as SchwabValuePoint | undefined;
+    if (!row) return null;
+    const ts = Date.parse(row.as_of);
+    if (!Number.isFinite(ts) || !Number.isFinite(row.equity_value)) return null;
+    if (isoDateInUsEastern(ts) < sessionYmd) return row;
+    cursor = row.as_of;
+  }
+  return null;
 }
 
 export function schwabLiquidationOnSession(
@@ -110,10 +206,8 @@ export function schwabLiquidationOnSession(
   flavor: FlavorId = "main",
 ): { prior: number; byAccount: Map<string, number> } {
   const best = new Map<string, { ts: number; value: number }>();
-  for (const row of schwabValuePoints(db, flavor)) {
+  for (const row of pointsInSession(db, listSchwabAccountIds(db, flavor), sessionYmd)) {
     const ts = Date.parse(row.as_of);
-    if (!Number.isFinite(ts) || !Number.isFinite(row.equity_value)) continue;
-    if (isoDateInUsEastern(ts) !== sessionYmd) continue;
     const prev = best.get(row.account_id);
     if (!prev || ts >= prev.ts) best.set(row.account_id, { ts, value: row.equity_value });
   }
@@ -132,17 +226,15 @@ export function schwabLiquidationBeforeYmd(
   sessionYmd: string,
   flavor: FlavorId = "main",
 ): { byAccount: Map<string, { value: number; asOfYmd: string }> } {
-  const best = new Map<string, { ts: number; value: number; asOfYmd: string }>();
-  for (const row of schwabValuePoints(db, flavor)) {
-    const ts = Date.parse(row.as_of);
-    if (!Number.isFinite(ts) || !Number.isFinite(row.equity_value)) continue;
-    const ymd = isoDateInUsEastern(ts);
-    if (ymd >= sessionYmd) continue;
-    const prev = best.get(row.account_id);
-    if (!prev || ts >= prev.ts) best.set(row.account_id, { ts, value: row.equity_value, asOfYmd: ymd });
-  }
+  // A little past midnight so a timestamp without milliseconds still sorts before the cutoff.
+  const cutoffIso = new Date(nyDateStartMs(sessionYmd) + 2 * 60 * 1000).toISOString();
   const byAccount = new Map<string, { value: number; asOfYmd: string }>();
-  for (const [accountId, row] of best) byAccount.set(accountId, { value: row.value, asOfYmd: row.asOfYmd });
+  for (const accountId of listSchwabAccountIds(db, flavor)) {
+    const row = latestPointBeforeSession(db, accountId, sessionYmd, cutoffIso);
+    if (!row) continue;
+    const ts = Date.parse(row.as_of);
+    byAccount.set(accountId, { value: row.equity_value, asOfYmd: isoDateInUsEastern(ts) });
+  }
   return { byAccount };
 }
 
@@ -280,16 +372,19 @@ function loadFundNavOnOrBefore(db: Database.Database, symbols: Iterable<string>,
   if (keys.length === 0) return new Map();
   const stmt = db.prepare(
     `
-    SELECT close
+    SELECT date, close
     FROM price_points
-    WHERE provider IN ('yahoo', 'schwab') AND symbol = ? AND date <= ?
+    WHERE provider = ? AND symbol = ? AND date <= ?
     ORDER BY date DESC
     LIMIT 1
   `,
   );
   const out = new Map<string, number>();
   for (const sym of keys) {
-    const row = stmt.get(sym, ymd) as { close: number } | undefined;
+    const yahoo = stmt.get("yahoo", sym, ymd) as { date: string; close: number } | undefined;
+    const schwab = stmt.get("schwab", sym, ymd) as { date: string; close: number } | undefined;
+    const row =
+      yahoo && schwab ? (yahoo.date >= schwab.date ? yahoo : schwab) : (yahoo ?? schwab);
     if (row?.close != null && Number.isFinite(row.close) && row.close > 0) out.set(sym, row.close);
   }
   return out;
@@ -516,30 +611,17 @@ export function schwabIntradayTotalsFromDb(
   sessionYmd: string,
   flavor: FlavorId = "main",
 ): Array<{ asOf: string; tsMs: number; total: number }> {
-  const rows = db
-    .prepare(
-      `
-      SELECT av.as_of AS as_of, SUM(av.equity_value) AS total
-      FROM account_value_points av
-      JOIN accounts a ON a.id = av.account_id
-      WHERE a.id LIKE 'schwab_%' AND ${allSyncedAccountsWhereSql(flavor, "a")}
-      GROUP BY av.as_of
-      ORDER BY av.as_of ASC
-    `,
-    )
-    .all() as Array<{ as_of: string; total: number }>;
-
-  return rows
-    .filter(
-      (row) =>
-        isoDateInUsEastern(Date.parse(row.as_of)) === sessionYmd &&
-        Number.isFinite(row.total) &&
-        row.total > 0,
-    )
-    .map((row) => ({
-      asOf: row.as_of,
-      tsMs: Date.parse(row.as_of),
-      total: row.total,
+  const byAsOf = new Map<string, number>();
+  for (const row of pointsInSession(db, listSchwabAccountIds(db, flavor), sessionYmd)) {
+    byAsOf.set(row.as_of, (byAsOf.get(row.as_of) ?? 0) + row.equity_value);
+  }
+  return [...byAsOf.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .filter(([, total]) => Number.isFinite(total) && total > 0)
+    .map(([asOf, total]) => ({
+      asOf,
+      tsMs: Date.parse(asOf),
+      total,
     }))
     .filter((row) => Number.isFinite(row.tsMs));
 }

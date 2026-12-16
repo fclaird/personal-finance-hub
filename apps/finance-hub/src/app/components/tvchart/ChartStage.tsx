@@ -1,0 +1,752 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+import { snapToOhlc, type Drawing, type DrawPoint, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
+import type { IndicatorVisibility, LineWidthSetting } from "@/lib/charts/indicatorSettings";
+import type { ChartModel } from "@/lib/charts/model";
+import type { ExpiryGuide } from "@/lib/charts/model";
+import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT } from "@/lib/charts/palette";
+import type { ChartTool } from "@/lib/charts/tools";
+import { strikeMark, type BookOverlay } from "@/lib/charts/bookOverlay";
+import type { ProfileBin } from "@/lib/charts/volumeProfile";
+import { barsAfterOrigin, drawTimeFromLogical, shiftDrawTime } from "@/lib/charts/futureDraw";
+import type { ChartInterval, ChartTime } from "@/lib/charts/types";
+import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintExpiryLines, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
+import type { SessionShade } from "@/lib/charts/extendedHours";
+import { MAX_MA_LINES } from "@/lib/charts/indicatorSettings";
+
+type StageProps = {
+  model: ChartModel;
+  interval: ChartInterval;
+  tool: ChartTool;
+  magnet: boolean;
+  locked: boolean;
+  drawingsHidden: boolean;
+  drawings: Drawing[];
+  pen: DrawStyle;
+  trendExtend: TrendExtend;
+  onFinished: () => void;
+  onVisibleRange: (range: { from: number; to: number; height: number }) => void;
+  logScale: boolean;
+  onToggleLog: () => void;
+  book: BookOverlay | null;
+  bookVisible: boolean;
+  /** Dashed verticals at each option expiry. Not series markers. */
+  expiryGuides: readonly ExpiryGuide[];
+  /** Cost basis and extended-hours prints. Drawn only when they sit inside the candle scale. */
+  guides: GuideLine[];
+  profile: ProfileBin[] | null;
+  profileVisible: boolean;
+  profileUp: string;
+  profileDown: string;
+  settingsVisible: IndicatorVisibility;
+  colors: {
+    ma: string[];
+    maWidth: LineWidthSetting[];
+    conversion: string;
+    conversionWidth: LineWidthSetting;
+    base: string;
+    baseWidth: LineWidthSetting;
+    spanA: string;
+    spanAWidth: LineWidthSetting;
+    spanB: string;
+    spanBWidth: LineWidthSetting;
+    lagging: string;
+    laggingWidth: LineWidthSetting;
+    bbMid: string;
+    bbMidWidth: LineWidthSetting;
+    bbUp: string;
+    bbUpWidth: LineWidthSetting;
+    bbLo: string;
+    bbLoWidth: LineWidthSetting;
+    bmsbSma: string;
+    bmsbSmaWidth: LineWidthSetting;
+    bmsbEma: string;
+    bmsbEmaWidth: LineWidthSetting;
+    vwap: string;
+    vwapWidth: LineWidthSetting;
+  };
+  onHover: (index: number | null) => void;
+  onDrawingsChange: (next: Drawing[]) => void;
+  onSelect: (id: string | null) => void;
+  sessionShades: SessionShade[];
+};
+
+type Draft =
+  | { kind: "trend" | "ray" | "fib" | "measure"; a: DrawPoint; cursor: DrawPoint | null }
+  | { kind: "channel"; a: DrawPoint; b: DrawPoint | null; cursor: DrawPoint | null };
+
+export function ChartStage(props: StageProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bagRef = useRef<ChartBag | null>(null);
+  const propsRef = useRef(props);
+  const paintRef = useRef<() => void>(() => {});
+  const draftRef = useRef<Draft | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [textAt, setTextAt] = useState<{ point: DrawPoint; x: number; y: number } | null>(null);
+  const [textValue, setTextValue] = useState("");
+  const [ready, setReady] = useState(0);
+  propsRef.current = props;
+  draftRef.current = draft;
+
+  const onSelect = props.onSelect;
+  useEffect(() => {
+    onSelect(selectedId);
+  }, [selectedId, onSelect]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    let disposed = false;
+    let detach = () => {};
+    let rangeTimer: ReturnType<typeof setTimeout> | null = null;
+    void import("lightweight-charts").then((lwc) => {
+      if (disposed || !hostRef.current) return;
+      const chart = lwc.createChart(hostRef.current, {
+        autoSize: true,
+        layout: { background: { type: lwc.ColorType.Solid, color: CHART_BG }, textColor: CHART_TEXT, fontSize: 12 },
+        grid: { vertLines: { color: CHART_GRID }, horzLines: { color: CHART_GRID } },
+        crosshair: { mode: lwc.CrosshairMode.Normal },
+        rightPriceScale: {
+          borderColor: CHART_BORDER,
+          mode: propsRef.current.logScale ? lwc.PriceScaleMode.Logarithmic : lwc.PriceScaleMode.Normal,
+        },
+        timeScale: {
+          borderColor: CHART_BORDER,
+          timeVisible: typeof propsRef.current.model.candles[0]?.time === "number",
+          secondsVisible: false,
+          rightOffset: 0,
+          fixRightEdge: false,
+          ignoreWhitespaceIndices: false,
+        },
+      });
+      const line = (color: string, width: 1 | 2 | 3 | 4) =>
+        chart.addSeries(lwc.LineSeries, {
+          color,
+          lineWidth: width,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          crosshairMarkerVisible: false,
+        });
+      const candles = chart.addSeries(lwc.CandlestickSeries, {
+        upColor: CANDLE_UP,
+        downColor: CANDLE_DOWN,
+        borderUpColor: CANDLE_UP,
+        borderDownColor: CANDLE_DOWN,
+        wickUpColor: CANDLE_UP,
+        wickDownColor: CANDLE_DOWN,
+        priceLineVisible: true,
+        priceLineSource: lwc.PriceLineSource.LastBar,
+      });
+      const volume = chart.addSeries(lwc.HistogramSeries, {
+        priceFormat: { type: "volume" },
+        priceScaleId: "volume",
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+      const bag: ChartBag = {
+        lwc,
+        chart,
+        candles,
+        volume,
+        ma: Array.from({ length: MAX_MA_LINES }, () => line("#ffffff", 2)),
+        conversion: line("#2962FF", 2),
+        base: line("#E53935", 2),
+        spanA: line("#A5D6A7", 2),
+        spanB: line("#EF9A9A", 2),
+        lagging: line("#9CCC65", 2),
+        bbMid: line("#FFC107", 2),
+        bbUp: line("#FFC107", 2),
+        bbLo: line("#FFC107", 2),
+        bmsbSma: line("#FFB300", 2),
+        bmsbEma: line("#00E676", 2),
+        vwap: line("#FFEB3B", 2),
+        markers: lwc.createSeriesMarkers(candles, []),
+        priceLines: [],
+        guideLines: [],
+        guideKey: "",
+        fitted: false,
+      };
+      bagRef.current = bag;
+      setReady((n) => n + 1);
+      const reportRange = () => {
+        const range = chart.timeScale().getVisibleLogicalRange();
+        const height = hostRef.current?.clientHeight ?? 0;
+        if (!range || !propsRef.current.onVisibleRange) return;
+        if (rangeTimer) clearTimeout(rangeTimer);
+        rangeTimer = setTimeout(() => {
+          propsRef.current.onVisibleRange({ from: range.from, to: range.to, height });
+        }, 150);
+      };
+      const onCross = (param: { logical?: number }) => {
+        propsRef.current.onHover(param.logical == null ? null : Math.round(param.logical));
+        paintRef.current();
+      };
+      chart.subscribeCrosshairMove(onCross);
+      const onRange = () => {
+        paintRef.current();
+        reportRange();
+        syncGuides(bag, propsRef.current.guides, hostRef.current?.clientHeight ?? 0);
+      };
+      chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
+      paintRef.current();
+      detach = () => {
+        chart.unsubscribeCrosshairMove(onCross);
+        chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
+        chart.remove();
+        bagRef.current = null;
+      };
+    });
+    return () => {
+      disposed = true;
+      if (rangeTimer) clearTimeout(rangeTimer);
+      detach();
+    };
+  }, []);
+
+  useEffect(() => {
+    const bag = bagRef.current;
+    if (!bag) return;
+    const { model, colors, settingsVisible } = props;
+    const guard = (name: string, apply: () => void) => {
+      try {
+        apply();
+      } catch (error) {
+        console.error("chart series", name, error);
+      }
+    };
+    guard("candles", () => bag.candles.setData(model.candleData as never));
+    guard("volume", () => {
+      bag.volume.setData(
+        model.volume.map((bar) => {
+          const show = bar.up ? settingsVisible.volumeUp : settingsVisible.volumeDown;
+          return show ? bar : { ...bar, value: 0 };
+        }) as never,
+      );
+      bag.volume.applyOptions({ visible: settingsVisible.volume });
+    });
+    for (let i = 0; i < bag.ma.length; i++) {
+      const series = model.mas[i];
+      const show = Boolean(series) && settingsVisible.ma[i] === true;
+      guard(`ma-${i}`, () => {
+        bag.ma[i]!.setData((series ?? []) as never);
+        bag.ma[i]!.applyOptions({
+          color: colors.ma[i] ?? "#ffffff",
+          lineWidth: colors.maWidth[i] ?? 2,
+          visible: show,
+          lastValueVisible: show,
+        });
+      });
+    }
+    guard("conversion", () => applyLine(bag.conversion, model.conversion, colors.conversion, colors.conversionWidth, settingsVisible.conversion));
+    guard("base", () => applyLine(bag.base, model.base, colors.base, colors.baseWidth, settingsVisible.base));
+    guard("spanA", () => applyLine(bag.spanA, model.spanA, colors.spanA, colors.spanAWidth, settingsVisible.spanA));
+    guard("spanB", () => applyLine(bag.spanB, model.spanB, colors.spanB, colors.spanBWidth, settingsVisible.spanB));
+    guard("lagging", () => applyLine(bag.lagging, model.lagging, colors.lagging, colors.laggingWidth, settingsVisible.lagging));
+    guard("bbMid", () => applyLine(bag.bbMid, model.bbMid, colors.bbMid, colors.bbMidWidth, settingsVisible.bbMid));
+    guard("bbUp", () => applyLine(bag.bbUp, model.bbUp, colors.bbUp, colors.bbUpWidth, settingsVisible.bbUp));
+    guard("bbLo", () => applyLine(bag.bbLo, model.bbLo, colors.bbLo, colors.bbLoWidth, settingsVisible.bbLo));
+    guard("bmsbSma", () => applyLine(bag.bmsbSma, model.bmsbSma, colors.bmsbSma, colors.bmsbSmaWidth, settingsVisible.bmsbSma));
+    guard("bmsbEma", () => applyLine(bag.bmsbEma, model.bmsbEma, colors.bmsbEma, colors.bmsbEmaWidth, settingsVisible.bmsbEma));
+    guard("vwap", () => applyLine(bag.vwap, model.vwap, colors.vwap, colors.vwapWidth, settingsVisible.vwap));
+    guard("scale", () => {
+      bag.chart.priceScale("right").applyOptions({
+        scaleMargins: { top: 0.08, bottom: settingsVisible.volume ? 0.22 : 0.08 },
+        mode: props.logScale ? bag.lwc.PriceScaleMode.Logarithmic : bag.lwc.PriceScaleMode.Normal,
+      });
+      bag.chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 }, mode: bag.lwc.PriceScaleMode.Normal });
+    });
+    guard("strikes", () => {
+      for (const line of bag.priceLines) bag.candles.removePriceLine(line);
+      bag.priceLines = [];
+      bag.markers.setMarkers([]);
+      if (!props.bookVisible || !props.book) return;
+      for (const strike of props.book.strikes) {
+        if (strike.quantity === 0 || !Number.isFinite(strike.strike)) continue;
+        const mark = strikeMark(strike.right, strike.quantity);
+        bag.priceLines.push(
+          bag.candles.createPriceLine({
+            price: strike.strike,
+            color: mark.color,
+            lineWidth: 2,
+            lineStyle: bag.lwc.LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `${mark.label} ${strike.strike}`,
+          }),
+        );
+      }
+    });
+    guard("guides", () => syncGuides(bag, props.guides, hostRef.current?.clientHeight ?? 0));
+    guard("range", () => {
+      if (!bag.fitted && model.candles.length > 1) {
+        const n = model.candles.length;
+        bag.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 180), to: n + 8 });
+        bag.fitted = true;
+      }
+    });
+    paintRef.current();
+  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale]);
+
+  useEffect(() => {
+    const bag = bagRef.current;
+    if (!bag) return;
+    syncGuides(bag, props.guides, hostRef.current?.clientHeight ?? 0);
+  }, [ready, props.guides]);
+
+  paintRef.current = () => {
+    const canvas = canvasRef.current;
+    const host = hostRef.current;
+    const bag = bagRef.current;
+    if (!canvas || !host || !bag) return;
+    const width = host.clientWidth;
+    const height = host.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.floor(width * dpr));
+    canvas.height = Math.max(1, Math.floor(height * dpr));
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const current = propsRef.current;
+    if (current.sessionShades.length > 0) {
+      const scale = bag.chart.timeScale();
+      const spacing = scale.options().barSpacing;
+      paintSessionShades(
+        ctx,
+        current.sessionShades,
+        (time) => {
+          try {
+            return scale.timeToCoordinate(time as never);
+          } catch {
+            return null;
+          }
+        },
+        typeof spacing === "number" ? spacing / 2 : 4,
+        scale.width(),
+        height,
+      );
+    }
+    paintExpiryLines(
+      ctx,
+      current.expiryGuides,
+      (time) => coordinateForTime(bag, time, current),
+      bag.chart.timeScale().width(),
+      height,
+    );
+    const p: Projector = {
+      width,
+      height,
+      x: (time) => coordinateForTime(bag, time, current),
+      y: (price) => bag.candles.priceToCoordinate(price),
+    };
+    if (current.settingsVisible.bmsbFill) paintBands(ctx, current.model.bmsbFill, "rgba(0, 230, 118, 0.16)", p);
+    if (current.settingsVisible.bbFill) paintBands(ctx, current.model.bbFill, "rgba(255, 193, 7, 0.14)", p);
+    if (current.settingsVisible.cloud) paintCloud(ctx, current.model.cloud, p);
+    if (current.profileVisible && current.profile) {
+      paintProfile(ctx, current.profile, current.profileUp, current.profileDown, p, {
+        up: current.settingsVisible.profileUp,
+        down: current.settingsVisible.profileDown,
+      });
+    }
+    const drawings = current.drawingsHidden ? [] : current.drawings;
+    const pending = draftRef.current;
+    const preview = pending && pending.kind === current.tool ? previewDrawing(pending, current.pen) : null;
+    paintDrawings(ctx, preview ? drawings.concat(preview) : drawings, selectedId, p);
+  };
+
+  function projector(): Projector | null {
+    const bag = bagRef.current;
+    const host = hostRef.current;
+    if (!bag || !host) return null;
+    return {
+      width: host.clientWidth,
+      height: host.clientHeight,
+      x: (time) => coordinateForTime(bag, time, propsRef.current),
+      y: (price) => bag.candles.priceToCoordinate(price),
+    };
+  }
+
+  function pointAt(x: number, y: number): DrawPoint | null {
+    const bag = bagRef.current;
+    const current = propsRef.current;
+    if (!bag) return null;
+    const price = bag.candles.coordinateToPrice(y);
+    if (price == null || !Number.isFinite(price)) return null;
+    const fromScale = scaleTime(bag.chart.timeScale().coordinateToTime(x));
+    let best = fromScale == null ? null : nearestSeriesTime(current.model.times, fromScale);
+    if (best == null) {
+      const logical = bag.chart.timeScale().coordinateToLogical(x);
+      if (logical == null || !Number.isFinite(logical)) return null;
+      best = drawTimeFromLogical(current.model.times, logical, current.interval);
+    }
+    if (best == null) return null;
+    let next = Number(price);
+    if (current.magnet) {
+      const bar = current.model.candles.find((item) => item.time === best) ?? nearestBar(current.model, best);
+      if (bar) next = snapToOhlc(next, bar, (value) => bag.candles.priceToCoordinate(value));
+    }
+    return { time: best, price: next };
+  }
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    let drag: { id: string; anchor: "a" | "b" | "c" | "body"; start: DrawPoint; orig: Drawing } | null = null;
+    let arm: { x: number; y: number } | null = null;
+
+    function local(event: PointerEvent) {
+      const rect = host!.getBoundingClientRect();
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    }
+
+    function onDown(event: PointerEvent) {
+      if (event.button !== 0) return;
+      const current = propsRef.current;
+      const pos = local(event);
+      const p = projector();
+      const hit = p && !current.drawingsHidden ? hitTestDrawings(current.drawings, pos.x, pos.y, p) : null;
+      if (current.tool === "delete" && hit && !current.locked) {
+        event.preventDefault();
+        event.stopPropagation();
+        current.onDrawingsChange(current.drawings.filter((drawing) => drawing.id !== hit.id));
+        setSelectedId(null);
+        return;
+      }
+      if ((current.tool === "crosshair" || current.tool === "delete") && hit?.anchor && !current.locked) {
+        const orig = current.drawings.find((drawing) => drawing.id === hit.id);
+        if (!orig) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const start = pointAt(pos.x, pos.y);
+        if (!start) return;
+        drag = { id: hit.id, anchor: hit.anchor, start, orig };
+        setSelectedId(hit.id);
+        return;
+      }
+      if (current.tool === "crosshair" || current.tool === "delete") {
+        arm = pos;
+        return;
+      }
+      if (current.locked) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const point = pointAt(pos.x, pos.y);
+      if (!point) return;
+      place(point, pos);
+    }
+
+    function onMove(event: PointerEvent) {
+      const pos = local(event);
+      if (drag) {
+        const point = pointAt(pos.x, pos.y);
+        if (!point) return;
+        const current = propsRef.current;
+        const moved = moveDrawing(drag.orig, drag.anchor, drag.start, point, current.model.times, current.interval);
+        current.onDrawingsChange(current.drawings.map((drawing) => (drawing.id === drag!.id ? moved : drawing)));
+        return;
+      }
+      const pending = draftRef.current;
+      if (!pending) return;
+      const point = pointAt(pos.x, pos.y);
+      setDraft({ ...pending, cursor: point });
+    }
+
+    function onUp(event: PointerEvent) {
+      if (drag) {
+        drag = null;
+        return;
+      }
+      if (!arm) return;
+      const pos = local(event);
+      const moved = Math.hypot(pos.x - arm.x, pos.y - arm.y);
+      arm = null;
+      if (moved > 5) return;
+      const p = projector();
+      const current = propsRef.current;
+      const hit = p && !current.drawingsHidden ? hitTestDrawings(current.drawings, pos.x, pos.y, p) : null;
+      setSelectedId(hit?.id ?? null);
+    }
+
+    host.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      host.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, []);
+
+  function place(point: DrawPoint, pos: { x: number; y: number }) {
+    const current = propsRef.current;
+    const pending = draftRef.current;
+    const style = current.pen;
+    if (current.tool === "hline") {
+      commit({ id: crypto.randomUUID(), type: "hline", a: point, ...style });
+      return;
+    }
+    if (current.tool === "text") {
+      setTextAt({ point, x: pos.x, y: pos.y });
+      setTextValue("");
+      return;
+    }
+    if (current.tool === "channel") {
+      if (!pending || pending.kind !== "channel") {
+        setDraft({ kind: "channel", a: point, b: null, cursor: null });
+        return;
+      }
+      if (!pending.b) {
+        setDraft({ kind: "channel", a: pending.a, b: point, cursor: null });
+        return;
+      }
+      commit({ id: crypto.randomUUID(), type: "channel", a: pending.a, b: pending.b, c: point, ...style });
+      setDraft(null);
+      return;
+    }
+    if (current.tool === "trend" || current.tool === "ray" || current.tool === "fib" || current.tool === "measure") {
+      if (!pending || pending.kind !== current.tool) {
+        setDraft({ kind: current.tool, a: point, cursor: null });
+        return;
+      }
+      if (current.tool === "trend") {
+        commit({ id: crypto.randomUUID(), type: "trend", a: pending.a, b: point, ...style, extend: current.trendExtend });
+      } else {
+        commit({ id: crypto.randomUUID(), type: current.tool, a: pending.a, b: point, ...style });
+      }
+      setDraft(null);
+    }
+  }
+
+  function commit(drawing: Drawing) {
+    const current = propsRef.current;
+    current.onDrawingsChange(current.drawings.concat(drawing));
+    setSelectedId(drawing.id);
+    current.onFinished();
+    paintRef.current();
+  }
+
+  useEffect(() => {
+    paintRef.current();
+  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.sessionShades, props.expiryGuides]);
+
+  return (
+    <div ref={hostRef} className="absolute inset-0" data-chart-stage>
+      <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-10" />
+      <button
+        type="button"
+        aria-pressed={props.logScale}
+        aria-label="Logarithmic price scale"
+        title={props.logScale ? "Logarithmic price scale" : "Linear price scale"}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={props.onToggleLog}
+        className={
+          "absolute bottom-1 right-1 z-20 h-5 rounded border px-1.5 text-[10px] font-semibold lowercase tracking-wide " +
+          (props.logScale ? "border-zinc-200 bg-zinc-800 text-zinc-100" : "border-zinc-500 bg-zinc-950 text-zinc-300")
+        }
+      >
+        log
+      </button>
+      {textAt ? (
+        <form
+          className="absolute z-20"
+          style={{ left: textAt.x, top: textAt.y }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const text = textValue.trim();
+            if (text) commit({ id: crypto.randomUUID(), type: "text", a: textAt.point, text, ...props.pen });
+            setTextAt(null);
+          }}
+        >
+          <input
+            autoFocus
+            value={textValue}
+            onChange={(event) => setTextValue(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setTextAt(null);
+            }}
+            placeholder="Label"
+            className="h-8 w-40 rounded border border-zinc-400 bg-zinc-900 px-2 text-sm text-zinc-100"
+            style={{ colorScheme: "dark" }}
+          />
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
+type LineSeries = {
+  setData: (data: never) => void;
+  applyOptions: (options: { color?: string; lineWidth?: 1 | 2 | 3 | 4; visible?: boolean; lastValueVisible?: boolean }) => void;
+};
+
+function applyLine(series: LineSeries, data: Array<{ time: ChartTime; value: number }>, color: string, width: LineWidthSetting, visible: boolean) {
+  series.setData(data as never);
+  series.applyOptions({ color, lineWidth: width, visible, lastValueVisible: visible });
+}
+
+type ChartBag = {
+  lwc: typeof import("lightweight-charts");
+  chart: import("lightweight-charts").IChartApi;
+  candles: import("lightweight-charts").ISeriesApi<"Candlestick">;
+  volume: import("lightweight-charts").ISeriesApi<"Histogram">;
+  ma: Array<import("lightweight-charts").ISeriesApi<"Line">>;
+  conversion: import("lightweight-charts").ISeriesApi<"Line">;
+  base: import("lightweight-charts").ISeriesApi<"Line">;
+  spanA: import("lightweight-charts").ISeriesApi<"Line">;
+  spanB: import("lightweight-charts").ISeriesApi<"Line">;
+  lagging: import("lightweight-charts").ISeriesApi<"Line">;
+  bbMid: import("lightweight-charts").ISeriesApi<"Line">;
+  bbUp: import("lightweight-charts").ISeriesApi<"Line">;
+  bbLo: import("lightweight-charts").ISeriesApi<"Line">;
+  bmsbSma: import("lightweight-charts").ISeriesApi<"Line">;
+  bmsbEma: import("lightweight-charts").ISeriesApi<"Line">;
+  vwap: import("lightweight-charts").ISeriesApi<"Line">;
+  markers: import("lightweight-charts").ISeriesMarkersPluginApi<import("lightweight-charts").Time>;
+  priceLines: import("lightweight-charts").IPriceLine[];
+  guideLines: import("lightweight-charts").IPriceLine[];
+  guideKey: string;
+  fitted: boolean;
+};
+
+type GuideLine = { price: number; color: string; title: string };
+
+/**
+ * Plain price lines. They are not passed through autoscaleInfoProvider, so they
+ * cannot widen the candle scale. A price outside the pane is omitted entirely,
+ * which also keeps its label from pinning to the axis edge.
+ */
+function syncGuides(bag: ChartBag, guides: readonly GuideLine[], plotHeight: number) {
+  const visible: GuideLine[] = [];
+  if (plotHeight > 0) {
+    for (const guide of guides) {
+      if (!Number.isFinite(guide.price)) continue;
+      const y = bag.candles.priceToCoordinate(guide.price);
+      if (y == null || y < 0 || y > plotHeight) continue;
+      visible.push(guide);
+    }
+  }
+  const key = visible.map((guide) => `${guide.price}|${guide.color}|${guide.title}`).join(";");
+  if (key === bag.guideKey) return;
+  bag.guideKey = key;
+  for (const line of bag.guideLines) bag.candles.removePriceLine(line);
+  bag.guideLines = visible.map((guide) =>
+    bag.candles.createPriceLine({
+      price: guide.price,
+      color: guide.color,
+      lineWidth: 2,
+      lineStyle: bag.lwc.LineStyle.Dashed,
+      axisLabelVisible: true,
+      title: guide.title,
+    }),
+  );
+}
+
+function nearestBar(model: ChartModel, time: ChartTime) {
+  return model.candles.find((bar) => bar.time === time) ?? null;
+}
+
+function scaleTime(raw: unknown): ChartTime | null {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  if (raw && typeof raw === "object" && "year" in raw && "month" in raw && "day" in raw) {
+    const row = raw as { year: number; month: number; day: number };
+    return `${row.year}-${String(row.month).padStart(2, "0")}-${String(row.day).padStart(2, "0")}`;
+  }
+  return null;
+}
+
+function timeOrder(time: ChartTime): number {
+  if (typeof time === "number") return time;
+  const [y, m, d] = time.split("-").map(Number);
+  return Date.UTC(y!, (m ?? 1) - 1, d ?? 1) / 1000;
+}
+
+function nearestSeriesTime(times: readonly ChartTime[], target: ChartTime): ChartTime | null {
+  if (times.length === 0) return null;
+  if (times.includes(target)) return target;
+  let best = times[0]!;
+  let bestDist = Math.abs(timeOrder(best) - timeOrder(target));
+  for (const time of times) {
+    if (typeof time !== typeof target) continue;
+    const dist = Math.abs(timeOrder(time) - timeOrder(target));
+    if (dist < bestDist) {
+      best = time;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+function previewDrawing(draft: Draft | null, pen: DrawStyle): Drawing | null {
+  if (!draft || !draft.cursor) return null;
+  if (draft.kind === "channel") {
+    if (!draft.b) return { id: "preview", type: "trend", a: draft.a, b: draft.cursor, ...pen };
+    return { id: "preview", type: "channel", a: draft.a, b: draft.b, c: draft.cursor, ...pen };
+  }
+  return { id: "preview", type: draft.kind, a: draft.a, b: draft.cursor, ...pen };
+}
+
+function coordinateForTime(
+  bag: ChartBag,
+  time: ChartTime,
+  current: { model: ChartModel; interval: ChartInterval },
+): number | null {
+  try {
+    const direct = bag.chart.timeScale().timeToCoordinate(time as never);
+    if (direct != null) return direct;
+  } catch {
+    // A time that is not on the series throws or returns null. Step past the last bar below.
+  }
+  const times = current.model.times;
+  const origin = times[times.length - 1];
+  if (origin == null) return null;
+  const ahead = barsAfterOrigin(origin, time, current.interval);
+  if (ahead == null || ahead <= 0) return null;
+  return bag.chart.timeScale().logicalToCoordinate((times.length - 1 + ahead) as never);
+}
+
+function moveDrawing(
+  orig: Drawing,
+  anchor: "a" | "b" | "c" | "body",
+  start: DrawPoint,
+  point: DrawPoint,
+  times: readonly ChartTime[],
+  interval: ChartInterval,
+): Drawing {
+  if (anchor !== "body") {
+    if (anchor === "a") return { ...orig, a: point };
+    if (anchor === "b" && "b" in orig) return { ...orig, b: point };
+    if (anchor === "c" && orig.type === "channel") return { ...orig, c: point };
+    return orig;
+  }
+  const dPrice = point.price - start.price;
+  const from = times.findIndex((time) => time === start.time);
+  const to = times.findIndex((time) => time === point.time);
+  const shift =
+    from >= 0 && to >= 0 ? to - from : Math.round((barsAfterOrigin(start.time, point.time, interval) ?? 0) - (barsAfterOrigin(point.time, start.time, interval) ?? 0));
+  const moved = (source: DrawPoint): DrawPoint => {
+    const index = times.findIndex((time) => time === source.time);
+    if (index >= 0) {
+      const nextIndex = index + shift;
+      if (nextIndex >= 0 && nextIndex < times.length) return { time: times[nextIndex]!, price: source.price + dPrice };
+      if (nextIndex >= times.length) {
+        const time = shiftDrawTime(times[times.length - 1]!, interval, nextIndex - (times.length - 1)) ?? source.time;
+        return { time, price: source.price + dPrice };
+      }
+    }
+    const time = shiftDrawTime(source.time, interval, shift) ?? source.time;
+    return { time, price: source.price + dPrice };
+  };
+  if (orig.type === "hline" || orig.type === "text") return { ...orig, a: moved(orig.a) };
+  if (orig.type === "channel") return { ...orig, a: moved(orig.a), b: moved(orig.b), c: moved(orig.c) };
+  return { ...orig, a: moved(orig.a), b: moved(orig.b) };
+}

@@ -1,6 +1,8 @@
 import type Database from "better-sqlite3";
 
 import { getDb } from "@/lib/db";
+import { bridgeLog, yieldEventLoop } from "@/lib/eventLoopDiag";
+import { prepareCached } from "@/lib/dbPragmas";
 import { FLAVOR_IDS, type FlavorId } from "@/lib/flavor";
 import { logError } from "@/lib/log";
 import type { UsMarketGlanceItem } from "@/app/components/terminal/MarketGlanceCard";
@@ -20,6 +22,69 @@ export function glanceCacheKey(flavor: FlavorId): string {
 /** Serve cached payloads younger than this without revalidating. */
 const FRESH_MS_OPEN = 30_000;
 const FRESH_MS_CLOSED = 5 * 60_000;
+
+/** Scheduler warm cadence once inputs have changed. */
+export const GLANCE_WARM_RTH_MS = 5 * 60_000;
+export const GLANCE_WARM_CLOSED_MS = 30 * 60_000;
+
+export type GlanceWarmClock = {
+  lastAt: number;
+  fingerprint: string | null;
+};
+
+export type GlanceWarmReason = "changed" | "unchanged" | "throttled";
+
+const glanceWarmClock: GlanceWarmClock = { lastAt: 0, fingerprint: null };
+
+export function resetGlanceWarmClock(): void {
+  glanceWarmClock.lastAt = 0;
+  glanceWarmClock.fingerprint = null;
+}
+
+/**
+ * Cheap signature of the rows a glance rebuild reads from SQLite.
+ * Market prints that are not stored yet do not move this.
+ */
+export function glanceInputFingerprint(db: Database.Database): string {
+  const values = db
+    .prepare(
+      `
+      SELECT account_id, as_of, equity_value
+      FROM account_value_points
+      WHERE as_of = (SELECT MAX(as_of) FROM account_value_points)
+      ORDER BY account_id
+    `,
+    )
+    .all() as Array<{ account_id: string; as_of: string; equity_value: number }>;
+  const holdings = db.prepare(`SELECT MAX(as_of) AS as_of FROM holding_snapshots`).get() as {
+    as_of: string | null;
+  };
+  const quotes = db
+    .prepare(`SELECT MAX(created_at) AS created_at FROM price_points WHERE provider = 'schwab'`)
+    .get() as { created_at: string | null };
+  const valuePart = values.map((row) => `${row.account_id}:${row.as_of}:${row.equity_value}`).join(",");
+  return `${valuePart}|${holdings?.as_of ?? ""}|${quotes?.created_at ?? ""}`;
+}
+
+/**
+ * Unchanged inputs skip the warm. A change still waits out the session window
+ * so a quote tick does not rebuild every scheduler minute.
+ */
+export function decideGlanceWarm(input: {
+  now: number;
+  rth: boolean;
+  fingerprint: string;
+  clock: GlanceWarmClock;
+}): { warm: boolean; reason: GlanceWarmReason } {
+  if (input.clock.fingerprint != null && input.clock.fingerprint === input.fingerprint) {
+    return { warm: false, reason: "unchanged" };
+  }
+  const windowMs = input.rth ? GLANCE_WARM_RTH_MS : GLANCE_WARM_CLOSED_MS;
+  if (input.clock.lastAt > 0 && input.now - input.clock.lastAt < windowMs) {
+    return { warm: false, reason: "throttled" };
+  }
+  return { warm: true, reason: "changed" };
+}
 
 export type GlancePayload = {
   ok: true;
@@ -69,45 +134,190 @@ export async function buildGlancePayload(now: Date = new Date(), flavor: FlavorI
   };
 }
 
-type CacheRow = { payload_json: string; updated_at: string };
+type CacheRow = { payload_json: string; series_json: string | null; updated_at: string };
+
+type SeriesSlot = { series: UsMarketGlanceItem["series"]; extendedSeries: UsMarketGlanceItem["extendedSeries"] | null };
+
+type SeriesBundle = {
+  items: SeriesSlot[];
+  alternateGlanceItems: SeriesSlot[];
+  futuresGlanceItems: SeriesSlot[];
+};
+
+function seriesSlot(item: UsMarketGlanceItem): SeriesSlot {
+  return { series: item.series ?? [], extendedSeries: item.extendedSeries ?? null };
+}
+
+function shellItem(item: UsMarketGlanceItem): UsMarketGlanceItem {
+  const { extendedSeries: _extended, ...rest } = item;
+  return { ...rest, series: [] };
+}
+
+/** Series live in their own row so a last-price tick does not rewrite the charts. */
+export function splitGlancePayload(payload: GlancePayload): { shell: GlancePayload; series: SeriesBundle } {
+  return {
+    shell: {
+      ...payload,
+      items: payload.items.map(shellItem),
+      alternateGlanceItems: payload.alternateGlanceItems.map(shellItem),
+      futuresGlanceItems: payload.futuresGlanceItems.map(shellItem),
+    },
+    series: {
+      items: payload.items.map(seriesSlot),
+      alternateGlanceItems: payload.alternateGlanceItems.map(seriesSlot),
+      futuresGlanceItems: payload.futuresGlanceItems.map(seriesSlot),
+    },
+  };
+}
+
+function graftItems(items: UsMarketGlanceItem[], slots: SeriesSlot[] | undefined): UsMarketGlanceItem[] {
+  if (!slots || slots.length === 0) return items;
+  return items.map((item, i) => {
+    const slot = slots[i];
+    if (!slot) return item;
+    const next: UsMarketGlanceItem = { ...item, series: slot.series ?? item.series };
+    if (slot.extendedSeries && slot.extendedSeries.length > 0) next.extendedSeries = slot.extendedSeries;
+    return next;
+  });
+}
+
+export function mergeGlancePayload(shell: GlancePayload, series: SeriesBundle | null): GlancePayload {
+  if (!series) return shell;
+  return {
+    ...shell,
+    items: graftItems(shell.items, series.items),
+    alternateGlanceItems: graftItems(shell.alternateGlanceItems, series.alternateGlanceItems),
+    futuresGlanceItems: graftItems(shell.futuresGlanceItems, series.futuresGlanceItems),
+  };
+}
 
 function readCacheRow(db: Database.Database, cacheKey: string, sessionYmd: string): CacheRow | null {
   const row = db
-    .prepare(`SELECT payload_json, updated_at FROM glance_cache WHERE cache_key = ? AND session_ymd = ?`)
+    .prepare(
+      `
+      SELECT c.payload_json, c.updated_at, s.series_json
+      FROM glance_cache c
+      LEFT JOIN glance_cache_series s
+        ON s.cache_key = c.cache_key AND s.session_ymd = c.session_ymd
+      WHERE c.cache_key = ? AND c.session_ymd = ?
+    `,
+    )
     .get(cacheKey, sessionYmd) as CacheRow | undefined;
   return row ?? null;
 }
 
+/** Ignore updatedAt so a warm tick does not rewrite an unchanged glance JSON. */
+export function glancePayloadChanged(prevJson: string | null, next: GlancePayload): boolean {
+  if (!prevJson) return true;
+  try {
+    const prev = JSON.parse(prevJson) as GlancePayload;
+    const { updatedAt: _prevAt, ...prevBody } = prev;
+    const { updatedAt: _nextAt, ...nextBody } = next;
+    return JSON.stringify(prevBody) !== JSON.stringify(nextBody);
+  } catch {
+    return true;
+  }
+}
+
+export type GlancePersistResult = {
+  wroteShell: boolean;
+  wroteSeries: boolean;
+  shellBytes: number;
+  seriesBytes: number;
+};
+
+/**
+ * Store a glance payload. The shell row holds prices and labels. The series
+ * row holds the chart points and is skipped when those points did not change.
+ */
+export function persistGlancePayload(
+  db: Database.Database,
+  cacheKey: string,
+  sessionYmd: string,
+  payload: GlancePayload,
+): GlancePersistResult {
+  const { shell, series } = splitGlancePayload(payload);
+  const stringifyStarted = Date.now();
+  const shellJson = JSON.stringify(shell);
+  const seriesJson = JSON.stringify(series);
+  const stringifyMs = Date.now() - stringifyStarted;
+  if (stringifyMs >= 50) {
+    bridgeLog(
+      `glance_json ms=${stringifyMs} shell_bytes=${shellJson.length} series_bytes=${seriesJson.length} key=${cacheKey}`,
+    );
+  }
+  const prev = readCacheRow(db, cacheKey, sessionYmd);
+  const wroteSeries = !prev || prev.series_json !== seriesJson;
+  const wroteShell = !prev || glancePayloadChanged(prev.payload_json, shell);
+  if (wroteShell || wroteSeries) {
+    const tx = db.transaction(() => {
+      if (wroteSeries) {
+        prepareCached(
+          db,
+          "glance_series_upsert",
+          `
+          INSERT INTO glance_cache_series (cache_key, session_ymd, series_json)
+          VALUES (@cache_key, @session_ymd, @series_json)
+          ON CONFLICT(cache_key, session_ymd) DO UPDATE SET
+            series_json = excluded.series_json
+            WHERE glance_cache_series.series_json IS NOT excluded.series_json
+        `,
+        ).run({ cache_key: cacheKey, session_ymd: sessionYmd, series_json: seriesJson });
+      }
+      if (wroteShell || wroteSeries) {
+        prepareCached(
+          db,
+          "glance_shell_upsert",
+          `
+          INSERT INTO glance_cache (cache_key, session_ymd, payload_json, updated_at)
+          VALUES (@cache_key, @session_ymd, @payload_json, @updated_at)
+          ON CONFLICT(cache_key, session_ymd) DO UPDATE SET
+            payload_json = excluded.payload_json,
+            updated_at = excluded.updated_at
+            WHERE glance_cache.payload_json IS NOT excluded.payload_json
+               OR glance_cache.updated_at IS NOT excluded.updated_at
+        `,
+        ).run({
+          cache_key: cacheKey,
+          session_ymd: sessionYmd,
+          payload_json: shellJson,
+          updated_at: payload.updatedAt,
+        });
+      }
+      db.prepare(
+        `
+        DELETE FROM glance_cache
+        WHERE cache_key = @cache_key
+          AND session_ymd NOT IN (
+            SELECT session_ymd FROM glance_cache WHERE cache_key = @cache_key
+            ORDER BY session_ymd DESC LIMIT 2
+          )
+      `,
+      ).run({ cache_key: cacheKey });
+      db.prepare(
+        `
+        DELETE FROM glance_cache_series
+        WHERE cache_key = @cache_key
+          AND session_ymd NOT IN (
+            SELECT session_ymd FROM glance_cache WHERE cache_key = @cache_key
+          )
+      `,
+      ).run({ cache_key: cacheKey });
+    });
+    tx();
+  }
+  return { wroteShell, wroteSeries, shellBytes: shellJson.length, seriesBytes: seriesJson.length };
+}
+
 function writeCacheRow(db: Database.Database, cacheKey: string, sessionYmd: string, payload: GlancePayload): void {
-  db.prepare(
-    `
-    INSERT INTO glance_cache (cache_key, session_ymd, payload_json, updated_at)
-    VALUES (@cache_key, @session_ymd, @payload_json, @updated_at)
-    ON CONFLICT(cache_key, session_ymd) DO UPDATE SET
-      payload_json = excluded.payload_json,
-      updated_at = excluded.updated_at
-  `,
-  ).run({
-    cache_key: cacheKey,
-    session_ymd: sessionYmd,
-    payload_json: JSON.stringify(payload),
-    updated_at: payload.updatedAt,
-  });
-  db.prepare(
-    `
-    DELETE FROM glance_cache
-    WHERE cache_key = @cache_key
-      AND session_ymd NOT IN (
-        SELECT session_ymd FROM glance_cache WHERE cache_key = @cache_key
-        ORDER BY session_ymd DESC LIMIT 2
-      )
-  `,
-  ).run({ cache_key: cacheKey });
+  persistGlancePayload(db, cacheKey, sessionYmd, payload);
 }
 
 function parsePayload(row: CacheRow): GlancePayload | null {
   try {
-    return JSON.parse(row.payload_json) as GlancePayload;
+    const shell = JSON.parse(row.payload_json) as GlancePayload;
+    if (!row.series_json) return shell;
+    return mergeGlancePayload(shell, JSON.parse(row.series_json) as SeriesBundle);
   } catch {
     return null;
   }
@@ -125,8 +335,10 @@ async function rebuildAndStore(now: Date, sessionYmd: string, flavor: FlavorId):
   if (existing) return existing;
   const p = (async () => {
     const payload = await buildGlancePayload(now, flavor);
+    await yieldEventLoop();
     try {
       writeCacheRow(getDb(), glanceCacheKey(flavor), sessionYmd, payload);
+      await yieldEventLoop();
     } catch (e) {
       logError("glance_cache_write", e);
     }
@@ -155,17 +367,53 @@ export async function getGlancePayloadCached(now: Date = new Date(), flavor: Fla
   return cached;
 }
 
-export async function warmGlanceCache(now: Date = new Date()): Promise<void> {
+export type GlanceWarmDeps = {
+  db?: Database.Database;
+  rth?: boolean;
+  clock?: GlanceWarmClock;
+  /** Test seam. Production omits this and builds from live quotes and holdings. */
+  build?: (now: Date, flavor: FlavorId) => Promise<GlancePayload>;
+};
+
+export type GlanceWarmResult = {
+  warmed: boolean;
+  reason: GlanceWarmReason;
+};
+
+export async function warmGlanceCache(now: Date = new Date(), deps: GlanceWarmDeps = {}): Promise<GlanceWarmResult> {
+  await yieldEventLoop();
+  const db = deps.db ?? getDb();
+  const clock = deps.clock ?? glanceWarmClock;
+  const rth = deps.rth ?? isUsEquityRegularSessionOpen(now);
+  const fingerprint = glanceInputFingerprint(db);
+  const decision = decideGlanceWarm({ now: now.getTime(), rth, fingerprint, clock });
+  if (!decision.warm) return { warmed: false, reason: decision.reason };
+
+  // Back off even when a flavor fails, so the next tick does not start another rebuild.
+  clock.lastAt = now.getTime();
+  const build = deps.build;
+  let stored = 0;
   for (const flavor of FLAVOR_IDS) {
+    await yieldEventLoop();
     try {
       const sessionYmd = glanceSessionYmd(now);
-      const row = readCacheRow(getDb(), glanceCacheKey(flavor), sessionYmd);
-      const ageMs = row ? now.getTime() - new Date(row.updated_at).getTime() : Infinity;
-      if (ageMs > FRESH_MS_OPEN) {
+      if (build) {
+        const payload = await build(now, flavor);
+        writeCacheRow(db, glanceCacheKey(flavor), sessionYmd, payload);
+      } else {
         await rebuildAndStore(now, sessionYmd, flavor);
       }
+      stored += 1;
+      await yieldEventLoop();
     } catch (e) {
       logError("glance_cache_warm", e);
     }
   }
+  if (stored === FLAVOR_IDS.length) clock.fingerprint = fingerprint;
+  return { warmed: stored > 0, reason: "changed" };
+}
+
+/** Closed sessions use the same window as the reader so a warm tick does not rebuild a fresh cache. */
+export function glanceWarmFreshMs(now: Date): number {
+  return isUsEquityRegularSessionOpen(now) ? FRESH_MS_OPEN : FRESH_MS_CLOSED;
 }
