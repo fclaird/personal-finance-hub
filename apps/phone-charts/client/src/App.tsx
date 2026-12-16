@@ -415,6 +415,8 @@ export function App() {
             dailyBars={interval === "1d" ? bars : dailyBars}
             smaOn={smaOn}
             lines={row?.lines ?? []}
+            cost={row?.cost ?? null}
+            quote={symbol ? (snapshot?.quotes?.[symbol] ?? null) : null}
             drawings={drawings}
             desktopDrawings={showDesktop ? desktopDrawings : []}
             ma={ma}

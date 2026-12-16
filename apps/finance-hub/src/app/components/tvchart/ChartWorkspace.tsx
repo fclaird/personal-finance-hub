@@ -9,11 +9,14 @@ import { ChartStage } from "@/app/components/tvchart/ChartStage";
 import { ChartToolbar } from "@/app/components/tvchart/ChartToolbar";
 import { latestSessionBars, regularSessionKey, sessionDate } from "@/lib/charts/bars";
 import { bookTickers, type BookOverlay } from "@/lib/charts/bookOverlay";
+import { hiddenChartBookSymbols } from "@/lib/charts/chartBookFilter";
+import { COST_BASIS_COLOR, costBasisLabel, type StockCostBasis } from "@/lib/charts/costBasis";
 import { DEFAULT_DRAW_STYLE, type DrawingDocument, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import { CHART_PREFS_KEY, CHART_PREFS_VERSION, readChartPrefs, writeChartPrefs, type ChartPrefs } from "@/lib/charts/chartPrefs";
 import { emptyDrawingDocument, parseDrawingDocument } from "@/lib/charts/drawings";
 import { forgetLocalDrawings, localDrawingsFor, mergeLocalDrawings } from "@/lib/charts/localDrawings";
 import { extendedSessionShades, filterRegularSession } from "@/lib/charts/extendedHours";
+import { extendedHoursLine, regularCloseForChart } from "@/lib/charts/extendedHoursLine";
 import { extendedSessionChange, latestExtendedClose, listExtendedPhase, regularCloseFromDaily } from "@/lib/charts/extendedQuote";
 import { formatChange, formatPx, sessionBadge } from "@/lib/charts/format";
 import { INDICATOR_SETTINGS_KEY, DEFAULT_INDICATORS, indicatorVisibility, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
@@ -78,6 +81,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [closes, setCloses] = useState<Map<string, number>>(new Map());
   const [clock, setClock] = useState(() => Date.now());
   const [book, setBook] = useState<BookOverlay | null>(null);
+  const [costBasis, setCostBasis] = useState<StockCostBasis | null>(null);
   const [bookSymbols, setBookSymbols] = useState<string[]>([]);
   const [watchlist, setWatchlist] = useState<string[]>([]);
   const [trendExtend, setTrendExtend] = useState<TrendExtend>("none");
@@ -264,18 +268,54 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       .catch(() => {
         if (!cancel) setDocument(emptyDrawingDocument());
       });
+    setCostBasis(null);
     void fetch(`/api/charts/overlay?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" })
-      .then((response) => response.json() as Promise<BookOverlay & { ok: boolean }>)
+      .then((response) => response.json() as Promise<BookOverlay & { ok: boolean; costBasis?: StockCostBasis | null }>)
       .then((body) => {
-        if (!cancel && body.ok) setBook({ symbol: body.symbol, strikes: body.strikes ?? [], expiries: body.expiries ?? [] });
+        if (cancel) return;
+        if (!body.ok) {
+          setBook(null);
+          setCostBasis(null);
+          return;
+        }
+        setBook({ symbol: body.symbol, strikes: body.strikes ?? [], expiries: body.expiries ?? [] });
+        const basis = body.costBasis;
+        setCostBasis(basis && basis.shares > 0 && basis.price > 0 ? basis : null);
       })
       .catch(() => {
-        if (!cancel) setBook(null);
+        if (!cancel) {
+          setBook(null);
+          setCostBasis(null);
+        }
       });
     void fetch("/api/positions", { cache: "no-store" })
-      .then((response) => response.json() as Promise<{ ok?: boolean; positions?: Parameters<typeof bookTickers>[0] }>)
+      .then(
+        (response) =>
+          response.json() as Promise<{
+            ok?: boolean;
+            positions?: Array<
+              Parameters<typeof bookTickers>[0][number] & {
+                accountId?: string | null;
+                securityName?: string | null;
+                assetType?: string | null;
+                quantity?: number | null;
+              }
+            >;
+            accounts?: Array<{
+              id: string;
+              name?: string | null;
+              nickname?: string | null;
+              type?: string | null;
+              accountBucket?: string | null;
+            }>;
+          }>,
+      )
       .then((body) => {
-        if (!cancel && body.ok) setBookSymbols(bookTickers(body.positions ?? []));
+        if (!cancel && body.ok) {
+          const positions = body.positions ?? [];
+          const hidden = hiddenChartBookSymbols(positions, body.accounts ?? []);
+          setBookSymbols(bookTickers(positions).filter((item) => !hidden.has(item)));
+        }
       })
       .catch(() => {
         if (!cancel) setBookSymbols([]);
@@ -326,7 +366,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }, [symbol, needsIntraday]);
 
   useEffect(() => {
-    const symbols = [...new Set([...bookSymbols, ...watchlist])];
+    const symbols = [...new Set([...bookSymbols, ...watchlist, ...(symbol ? [symbol] : [])])];
     if (symbols.length === 0) {
       setChanges(new Map());
       return;
@@ -387,7 +427,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     return () => {
       cancel = true;
     };
-  }, [bookSymbols, watchlist]);
+  }, [bookSymbols, watchlist, symbol]);
 
   useEffect(() => {
     let cancel = false;
@@ -451,6 +491,34 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     () => (intradayChart && extendedHours ? extendedSessionShades(displayCandles) : []),
     [displayCandles, extendedHours, intradayChart],
   );
+  const guides = useMemo(() => {
+    const lines: Array<{ price: number; color: string; title: string }> = [];
+    if (settings.costBasis.visible && costBasis) {
+      lines.push({ price: costBasis.price, color: COST_BASIS_COLOR, title: costBasisLabel(costBasis) });
+    }
+    if (settings.extendedLine.visible) {
+      const dailyClose = interval === "1d" && aligned ? (displayCandles[displayCandles.length - 1]?.close ?? null) : null;
+      const extended = extendedHoursLine({
+        interval,
+        phase: listPhase,
+        extendedPrice: extendedPrices.get(symbol) ?? null,
+        regularClose: regularCloseForChart(interval, closes.get(symbol) ?? null, dailyClose),
+      });
+      if (extended) lines.push({ price: extended.price, color: extended.color, title: extended.title });
+    }
+    return lines;
+  }, [
+    aligned,
+    closes,
+    costBasis,
+    displayCandles,
+    extendedPrices,
+    interval,
+    listPhase,
+    settings.costBasis.visible,
+    settings.extendedLine.visible,
+    symbol,
+  ]);
   const expiryUntil = book && settings.book.visible ? (book.expiries[book.expiries.length - 1] ?? null) : null;
   const model = useMemo(
     () => buildChartModel(displayCandles, interval, settings, aligned ? expiryUntil : null, interval === "1d" ? null : dailyCandles),
@@ -766,6 +834,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                 onFinished={() => setTool("crosshair")}
                 book={book}
                 bookVisible={settings.book.visible}
+                guides={guides}
                 profile={profile}
                 profileVisible={settings.profile.visible && profile != null && profile.length > 0}
                 profileUp={settings.profile.up || CANDLE_UP}

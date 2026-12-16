@@ -12,16 +12,22 @@ export type PhoneLine = {
   side: "long" | "short";
 };
 
+export type PhoneCost = {
+  price: number;
+};
+
 export type PhoneBookRow = {
   symbol: string;
   bucket: SizeBucket;
   lines: PhoneLine[];
+  /** Average cost for the stock. Price only — share count stays off the phone. */
+  cost?: PhoneCost;
 };
 
 /**
  * Live quote for one symbol. `mark` is the Schwab mark (last when mark is absent).
  * `changePercent` is the broker fraction (0.01 = 1%), matching POST /api/quotes.
- * No counts, quantities, or account ids.
+ * `extendedPrice` is the extended-hours print used by the chart line. No counts, quantities, or account ids.
  */
 export type PhoneQuote = {
   mark: number | null;
@@ -33,7 +39,7 @@ export type PhoneQuote = {
   updatedAt: string;
 };
 
-/** Book, watchlist, strike sides, and live quotes. No counts, quantities, or account ids. */
+/** Book, watchlist, strike sides, average cost, and live quotes. No counts, quantities, or account ids. */
 export type PhoneSnapshot = {
   asOf: string;
   book: PhoneBookRow[];

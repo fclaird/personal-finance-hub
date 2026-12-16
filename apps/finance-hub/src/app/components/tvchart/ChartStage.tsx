@@ -32,6 +32,8 @@ type StageProps = {
   onToggleLog: () => void;
   book: BookOverlay | null;
   bookVisible: boolean;
+  /** Cost basis and extended-hours prints. Drawn only when they sit inside the candle scale. */
+  guides: GuideLine[];
   profile: ProfileBin[] | null;
   profileVisible: boolean;
   profileUp: string;
@@ -162,6 +164,8 @@ export function ChartStage(props: StageProps) {
         vwap: line("#FFEB3B", 2),
         markers: lwc.createSeriesMarkers(candles, []),
         priceLines: [],
+        guideLines: [],
+        guideKey: "",
         fitted: false,
       };
       bagRef.current = bag;
@@ -183,6 +187,7 @@ export function ChartStage(props: StageProps) {
       const onRange = () => {
         paintRef.current();
         reportRange();
+        syncGuides(bag, propsRef.current.guides, hostRef.current?.clientHeight ?? 0);
       };
       chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
       paintRef.current();
@@ -275,6 +280,7 @@ export function ChartStage(props: StageProps) {
     } else {
       bag.markers.setMarkers([]);
     }
+    syncGuides(bag, props.guides, hostRef.current?.clientHeight ?? 0);
     if (!bag.fitted && model.candles.length > 1) {
       const n = model.candles.length;
       bag.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 180), to: n + 8 });
@@ -285,6 +291,12 @@ export function ChartStage(props: StageProps) {
       console.error("chart series", error);
     }
   }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale]);
+
+  useEffect(() => {
+    const bag = bagRef.current;
+    if (!bag) return;
+    syncGuides(bag, props.guides, hostRef.current?.clientHeight ?? 0);
+  }, [ready, props.guides]);
 
   paintRef.current = () => {
     const canvas = canvasRef.current;
@@ -595,8 +607,43 @@ type ChartBag = {
   vwap: import("lightweight-charts").ISeriesApi<"Line">;
   markers: import("lightweight-charts").ISeriesMarkersPluginApi<import("lightweight-charts").Time>;
   priceLines: import("lightweight-charts").IPriceLine[];
+  guideLines: import("lightweight-charts").IPriceLine[];
+  guideKey: string;
   fitted: boolean;
 };
+
+type GuideLine = { price: number; color: string; title: string };
+
+/**
+ * Plain price lines. They are not passed through autoscaleInfoProvider, so they
+ * cannot widen the candle scale. A price outside the pane is omitted entirely,
+ * which also keeps its label from pinning to the axis edge.
+ */
+function syncGuides(bag: ChartBag, guides: readonly GuideLine[], plotHeight: number) {
+  const visible: GuideLine[] = [];
+  if (plotHeight > 0) {
+    for (const guide of guides) {
+      if (!Number.isFinite(guide.price)) continue;
+      const y = bag.candles.priceToCoordinate(guide.price);
+      if (y == null || y < 0 || y > plotHeight) continue;
+      visible.push(guide);
+    }
+  }
+  const key = visible.map((guide) => `${guide.price}|${guide.color}|${guide.title}`).join(";");
+  if (key === bag.guideKey) return;
+  bag.guideKey = key;
+  for (const line of bag.guideLines) bag.candles.removePriceLine(line);
+  bag.guideLines = visible.map((guide) =>
+    bag.candles.createPriceLine({
+      price: guide.price,
+      color: guide.color,
+      lineWidth: 2,
+      lineStyle: bag.lwc.LineStyle.Dashed,
+      axisLabelVisible: true,
+      title: guide.title,
+    }),
+  );
+}
 
 function nearestBar(model: ChartModel, time: ChartTime) {
   return model.candles.find((bar) => bar.time === time) ?? null;

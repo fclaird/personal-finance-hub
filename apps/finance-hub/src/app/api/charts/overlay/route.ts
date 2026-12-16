@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { loadBookOverlay } from "@/lib/charts/bookOverlay";
+import { loadStockCostBasis } from "@/lib/charts/costBasisQuery";
 import { getDb } from "@/lib/db";
 import { resolveViewScope } from "@/lib/viewScope";
 
@@ -19,10 +20,12 @@ export async function GET(req: Request) {
   if (!symbol) return NextResponse.json({ ok: false, error: "Missing symbol" }, { status: 400 });
   try {
     const scope = await resolveViewScope();
-    const overlay = loadBookOverlay(getDb(), symbol, scope.flavor, scope.dataMode);
-    return NextResponse.json({ ok: true, ...overlay });
+    const db = getDb();
+    const overlay = loadBookOverlay(db, symbol, scope.flavor, scope.dataMode);
+    const costBasis = loadStockCostBasis(db, symbol, scope.flavor, scope.dataMode);
+    return NextResponse.json({ ok: true, ...overlay, costBasis });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return NextResponse.json({ ok: false, error: message, strikes: [], expiries: [] }, { status: 500 });
+    return NextResponse.json({ ok: false, error: message, strikes: [], expiries: [], costBasis: null }, { status: 500 });
   }
 }
