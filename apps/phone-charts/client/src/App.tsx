@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { formatPx } from "@/lib/charts/format";
-import { changeTone, CHANGE_TONE_COLOR, dayChange, formatListChange, sortBySizeBucket } from "@/lib/charts/symbolList";
+import { changeTone, CHANGE_TONE_COLOR, dayChange, formatListChange, sortBookBySize } from "@/lib/charts/symbolList";
 import { DEFAULT_INDICATORS, maLineLabel } from "@/lib/charts/indicatorSettings";
 import { PICKER_INTERVALS } from "@/lib/charts/intervals";
 import type { Drawing, TrendExtend } from "@/lib/charts/drawings";
@@ -118,7 +118,7 @@ export function App() {
     };
   }, []);
 
-  const book = useMemo(() => sortBySizeBucket(snapshot?.book ?? []), [snapshot]);
+  const book = useMemo(() => sortBookBySize(snapshot?.book ?? []), [snapshot]);
   const names = tab === "book" ? book.map((row) => row.symbol) : (snapshot?.watchlist ?? []);
 
   useEffect(() => {
@@ -368,7 +368,6 @@ export function App() {
             <span className="meta">{ready ? (tab === "book" ? "No book yet" : "Watchlist is empty") : ""}</span>
           ) : (
             names.map((name) => {
-              const bucket = book.find((item) => item.symbol === name)?.bucket;
               const item = phoneReadout({ quote: snapshot?.quotes?.[name], now });
               const itemTone = changeTone(item.change.percent);
               return (
@@ -380,16 +379,9 @@ export function App() {
                   onClick={() => pickSymbol(name)}
                 >
                   <span>{name}</span>
-                  {tab === "book" && bucket ? <span className="bucket">{bucket}</span> : null}
-                  {item.price != null ? <span className="px">{formatPx(item.price)}</span> : null}
                   {item.change.percent != null ? (
                     <span className="chg" style={{ color: CHANGE_TONE_COLOR[itemTone] }}>
                       {formatListChange(item.change, "percent")}
-                    </span>
-                  ) : null}
-                  {item.extended ? (
-                    <span className="ext" title={item.extended.phase === "premarket" ? "Premarket" : "After hours"}>
-                      {item.extended.phase === "premarket" ? "☀" : "☾"} {formatPx(item.extended.price)}
                     </span>
                   ) : null}
                 </button>

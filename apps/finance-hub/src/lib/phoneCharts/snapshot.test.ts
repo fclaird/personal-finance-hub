@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
+import Database from "better-sqlite3";
 
 import { strikeMark } from "@/lib/charts/strikeMark";
-import { sortBySizeBucket } from "@/lib/charts/symbolList";
-
-import { decoratePhoneBook, buildPhoneSnapshot, sizeBucket, type ExposureInput, type OptionLegInput } from "@/lib/phoneCharts/snapshot";
+import { sortBookBySize, sortBySizeBucket } from "@/lib/charts/symbolList";
+import { decodeBundle, encodeBundle } from "@/lib/phoneCharts/bundle";
 import { parsePhonePush } from "@/lib/phoneCharts/parsePush";
+import { decoratePhoneBook, buildPhoneSnapshot, loadPhoneSnapshot, sizeBucket, type ExposureInput, type OptionLegInput } from "@/lib/phoneCharts/snapshot";
+import { equitySymbolsFromLatestSnapshot } from "@/lib/schwab/schwabQuotesPersist";
 
 const ACCOUNT = "schwab_94558855";
 const DOLLARS = 987654.32;
 const QTY = 17;
 
 describe("phone snapshot", () => {
-  it("buckets by share of absolute exposure and sorts the biggest bucket first", () => {
+  it("buckets by share of absolute exposure and sorts the biggest bucket first", async () => {
     assert.equal(sizeBucket(0.019), "<2%");
     assert.equal(sizeBucket(0.02), "2-5%");
     assert.equal(sizeBucket(0.049), "2-5%");
@@ -95,7 +99,23 @@ describe("phone snapshot", () => {
       }
     };
     walk(snapshot);
-    assert.deepEqual([...keys].sort(), ["asOf", "book", "bucket", "lines", "price", "right", "side", "symbol", "watchlist"]);
+    assert.deepEqual([...keys].sort(), ["asOf", "book", "bucket", "lines", "price", "right", "share", "side", "symbol", "watchlist"]);
+    assert.ok((snapshot.book[0]?.share ?? 0) > (snapshot.book[1]?.share ?? 0));
+
+    const parsedShare = parsePhonePush({ snapshot, candles: {} });
+    assert.equal(parsedShare?.snapshot.book[0]?.share, snapshot.book[0]?.share);
+    const legacyBook = snapshot.book.map(({ share: _share, ...row }) => row);
+    const legacy = parsePhonePush({ snapshot: { ...snapshot, book: legacyBook }, candles: {} });
+    assert.equal(legacy?.snapshot.book[0]?.share, undefined);
+    assert.deepEqual(
+      sortBookBySize(legacy?.snapshot.book ?? []).map((row) => row.symbol),
+      sortBySizeBucket(legacy?.snapshot.book ?? []).map((row) => row.symbol),
+    );
+    const encoded = await encodeBundle({ snapshot: { ...snapshot, book: legacyBook }, candles: {} });
+    assert.ok(encoded.startsWith("gz1:"));
+    const decoded = await decodeBundle(encoded);
+    assert.equal(decoded.snapshot.book[0]?.share, undefined);
+    assert.equal(parsePhonePush(decoded)?.snapshot.book.map((row) => row.symbol).join(), "TSLA,NVDA,AAPL,F");
   });
 
   it("drops a symbol whose exposure nets to zero and ignores an account field on the input", () => {
@@ -135,5 +155,94 @@ describe("phone snapshot", () => {
     assert.equal(parsed?.snapshot.book[0]?.cost?.price, 142.37);
     assert.equal(JSON.stringify(parsed).includes("shares"), false);
     assert.equal(parsePhonePush({ snapshot: { ...snapshot, book: [{ ...book[0], shares: 120 }] }, candles: {} }), null);
+  });
+
+  it("keeps an option-only underlying, ranks it by delta exposure, and still drops a 529 fund", () => {
+    const db = new Database(":memory:");
+    db.pragma("foreign_keys = ON");
+    db.exec(fs.readFileSync(path.join(process.cwd(), "src", "db", "schema.sql"), "utf-8"));
+    db.prepare(
+      `INSERT INTO institution_connections (id, type, display_name, status) VALUES ('c1', 'schwab', 'S', 'active')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO accounts (id, connection_id, name, account_bucket, type) VALUES ('schwab_bookmu', 'c1', 'Brokerage', 'brokerage', 'brokerage')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO accounts (id, connection_id, name, account_bucket, type) VALUES ('manual_529', 'c1', 'Vanguard 529', '529', 'manual')`,
+    ).run();
+    db.prepare(`INSERT INTO holding_snapshots (id, account_id, as_of) VALUES ('snap_b', 'schwab_bookmu', '2026-12-16T15:00:00Z')`).run();
+    db.prepare(`INSERT INTO holding_snapshots (id, account_id, as_of) VALUES ('snap_529', 'manual_529', '2026-12-15T15:00:00Z')`).run();
+    db.prepare(`INSERT INTO securities (id, symbol, name, security_type) VALUES ('sec_aapl', 'AAPL', 'Apple', 'equity')`).run();
+    db.prepare(
+      `INSERT INTO securities (id, symbol, name, security_type, option_type, expiration_date, strike_price)
+       VALUES ('sec_mu', 'MU    261218C00150000', 'MU 2026-12-18 C 150', 'option', 'C', '2026-12-18', 150)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO securities (id, symbol, name, security_type) VALUES ('sec_vtsax', 'VTSAX', 'Vanguard Total Stock Market Index Fund', 'fund')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES ('p_aapl', 'snap_b', 'sec_aapl', 10, 50, 500)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES ('p_mu', 'snap_b', 'sec_mu', -1, 3, -300)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES ('p_vtsax', 'snap_529', 'sec_vtsax', 100, 100, 20000)`,
+    ).run();
+    db.prepare(`INSERT INTO option_greeks (id, position_id, delta) VALUES ('g_mu', 'p_mu', 0.2)`).run();
+    db.prepare(`INSERT INTO price_points (provider, symbol, date, close) VALUES ('schwab', 'MU', '2026-12-16', 100)`).run();
+    db.prepare(`INSERT INTO chart_watchlist (symbol, position) VALUES ('QQQ', 0), ('IWM', 1)`).run();
+
+    const snapshot = loadPhoneSnapshot(db, { flavor: "main", dataMode: "auto", asOf: "2026-12-16T15:00:00.000Z" });
+    const mu = snapshot.book.find((row) => row.symbol === "MU");
+    const aapl = snapshot.book.find((row) => row.symbol === "AAPL");
+    assert.ok(mu);
+    assert.ok(aapl);
+    assert.equal(snapshot.book.some((row) => row.symbol === "VTSAX"), false);
+    assert.deepEqual(mu.lines, [{ price: 150, right: "C", side: "short" }]);
+    assert.ok((mu.share ?? 0) > (aapl.share ?? 0));
+    assert.deepEqual(
+      sortBookBySize(snapshot.book).map((row) => row.symbol),
+      ["MU", "AAPL"],
+    );
+    assert.deepEqual(snapshot.watchlist, ["QQQ", "IWM"]);
+    assert.equal(JSON.stringify(snapshot).includes("schwab_bookmu"), false);
+    assert.equal(JSON.stringify(snapshot).includes("quantity"), false);
+    assert.deepEqual(equitySymbolsFromLatestSnapshot(db).sort(), ["AAPL", "MU"]);
+  });
+
+  it("still lists an option-only underlying when no underlying price is cached", () => {
+    const db = new Database(":memory:");
+    db.pragma("foreign_keys = ON");
+    db.exec(fs.readFileSync(path.join(process.cwd(), "src", "db", "schema.sql"), "utf-8"));
+    db.prepare(
+      `INSERT INTO institution_connections (id, type, display_name, status) VALUES ('c1', 'schwab', 'S', 'active')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO accounts (id, connection_id, name, account_bucket, type) VALUES ('schwab_bookmu', 'c1', 'Brokerage', 'brokerage', 'brokerage')`,
+    ).run();
+    db.prepare(`INSERT INTO holding_snapshots (id, account_id, as_of) VALUES ('snap_b', 'schwab_bookmu', '2026-12-16T15:00:00Z')`).run();
+    db.prepare(`INSERT INTO securities (id, symbol, name, security_type) VALUES ('sec_aapl', 'AAPL', 'Apple', 'equity')`).run();
+    db.prepare(
+      `INSERT INTO securities (id, symbol, name, security_type, option_type, expiration_date, strike_price)
+       VALUES ('sec_mu', 'MU    261218C00150000', 'MU call', 'option', 'C', '2026-12-18', 150)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES ('p_aapl', 'snap_b', 'sec_aapl', 10, 50, 500)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES ('p_mu', 'snap_b', 'sec_mu', -1, 3, -300)`,
+    ).run();
+    db.prepare(`INSERT INTO option_greeks (id, position_id, delta) VALUES ('g_mu', 'p_mu', 0.2)`).run();
+
+    const snapshot = loadPhoneSnapshot(db, { flavor: "main", dataMode: "auto", asOf: "2026-12-16T15:00:00.000Z" });
+    const mu = snapshot.book.find((row) => row.symbol === "MU");
+    assert.ok(mu);
+    assert.equal(mu.share, 0);
+    assert.deepEqual(mu.lines, [{ price: 150, right: "C", side: "short" }]);
+    assert.deepEqual(
+      snapshot.book.map((row) => row.symbol),
+      ["AAPL", "MU"],
+    );
   });
 });

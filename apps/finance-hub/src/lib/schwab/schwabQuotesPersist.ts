@@ -1,7 +1,10 @@
 import type Database from "better-sqlite3";
 
 import { getDb } from "@/lib/db";
+import { latestSnapshotPerAccountJoinSql } from "@/lib/holdings/latestSnapshots";
 import { schwabQuoteDisplayPrice } from "@/lib/market/schwabQuoteDisplay";
+import { normalizeOptionUnderlying } from "@/lib/options/optionUnderlying";
+import { notPosterityWhereSql } from "@/lib/posterity";
 import { numbersDiffer } from "@/lib/sqlite/valueEqual";
 import { latestSnapshotId } from "@/lib/snapshots";
 import { fetchSchwabQuotesResponse } from "@/lib/schwab/quotesFetch";
@@ -81,20 +84,50 @@ export function writeQuoteCloses(
 
 export function equitySymbolsFromLatestSnapshot(db: Database.Database): string[] {
   const snap = latestSnapshotId(db, "schwab") ?? latestSnapshotId(db);
-  if (!snap) return [];
-  const rows = db
+  const symbols = new Set<string>();
+  if (snap) {
+    const rows = db
+      .prepare(
+        `
+        SELECT DISTINCT s.symbol AS symbol
+        FROM positions p
+        JOIN securities s ON s.id = p.security_id
+        WHERE p.snapshot_id = ?
+          AND s.symbol IS NOT NULL
+          AND s.security_type != 'option'
+      `,
+      )
+      .all(snap) as Array<{ symbol: string }>;
+    for (const row of rows) {
+      const symbol = (row.symbol ?? "").trim();
+      if (symbol) symbols.add(symbol);
+    }
+  }
+  // Quote the underlying even when the account holds no shares, so delta exposure has a price.
+  const optionRows = db
     .prepare(
       `
-      SELECT DISTINCT s.symbol AS symbol
+      SELECT us.symbol AS underlying, s.symbol AS option_symbol
       FROM positions p
+      JOIN holding_snapshots hs ON hs.id = p.snapshot_id
+      JOIN accounts a ON a.id = hs.account_id
       JOIN securities s ON s.id = p.security_id
-      WHERE p.snapshot_id = ?
-        AND s.symbol IS NOT NULL
-        AND s.security_type != 'option'
+      LEFT JOIN securities us ON us.id = s.underlying_security_id
+      ${latestSnapshotPerAccountJoinSql("hs")}
+      WHERE s.security_type = 'option'
+        AND a.id NOT LIKE 'demo_%'
+        AND ${notPosterityWhereSql("a")}
     `,
     )
-    .all(snap) as Array<{ symbol: string }>;
-  return Array.from(new Set(rows.map((r) => (r.symbol ?? "").trim()).filter(Boolean)));
+    .all() as Array<{ underlying: string | null; option_symbol: string | null }>;
+  const seen = new Set([...symbols].map((symbol) => symbol.toUpperCase()));
+  for (const row of optionRows) {
+    const symbol = normalizeOptionUnderlying(row.underlying, row.option_symbol);
+    if (!symbol || symbol === "CASH" || symbol === "UNKNOWN" || seen.has(symbol)) continue;
+    symbols.add(symbol);
+    seen.add(symbol);
+  }
+  return [...symbols];
 }
 
 export async function runSchwabQuotesPersist(db?: Database.Database): Promise<SchwabQuotesPersistResult> {

@@ -4,12 +4,13 @@ import { bookOverlayFromRows } from "@/lib/charts/bookOverlay";
 import { assetTypeFromMetadata, hiddenChartBookSymbols, type ChartAccountRef, type ChartPositionRef } from "@/lib/charts/chartBookFilter";
 import { shareWeightedCost, type CostLot } from "@/lib/charts/costBasis";
 import { listWatchlist } from "@/lib/charts/watchlistStore";
-import { exposureSize, sortBySizeBucket, type SizeBucket } from "@/lib/charts/symbolList";
+import { exposureSize, type SizeBucket } from "@/lib/charts/symbolList";
 import type { DataMode } from "@/lib/dataMode";
 import type { FlavorId } from "@/lib/flavor";
 import { getUnderlyingExposureByBucket, rollupExposureBuckets } from "@/lib/analytics/optionsExposure";
 import { accountsInViewWhereSql, latestSnapshotPerAccountJoinSql } from "@/lib/holdings/latestSnapshots";
 import { resolvePositionAveragePrice } from "@/lib/holdings/positionAveragePrice";
+import { normalizeOptionUnderlying } from "@/lib/options/optionUnderlying";
 
 import { PHONE_SYMBOL_CAP, phoneSymbol, type PhoneBookRow, type PhoneLine, type PhoneSnapshot } from "@/lib/phoneCharts/protocol";
 
@@ -82,13 +83,15 @@ export function buildPhoneSnapshot(input: {
   const ranked = [...merged].sort((a, b) => Math.abs(b.size) - Math.abs(a.size) || a.symbol.localeCompare(b.symbol));
   const kept = ranked.slice(0, PHONE_SYMBOL_CAP);
 
-  const book = sortBySizeBucket(
-    kept.map((row): PhoneBookRow => ({
+  const book = kept.map((row): PhoneBookRow => {
+    const share = total > 0 ? Math.abs(row.size) / total : 0;
+    return {
       symbol: row.symbol,
-      bucket: total > 0 ? sizeBucket(Math.abs(row.size) / total) : "<2%",
+      bucket: total > 0 ? sizeBucket(share) : "<2%",
+      share,
       lines: linesFor(row.symbol, input.legs),
-    })),
-  );
+    };
+  });
 
   const watchlist: string[] = [];
   const seen = new Set<string>();
@@ -179,6 +182,11 @@ export function loadPhoneSnapshot(
     const symbol = phoneSymbol(row.symbol);
     if (symbol) symbols.add(symbol);
   }
+  // A name held only through options is still a book row. Its strike lines come from these contracts.
+  for (const row of optionRows) {
+    const symbol = phoneSymbol(normalizeOptionUnderlying(row.underlying, row.symbol));
+    if (symbol) symbols.add(symbol);
+  }
   for (const symbol of symbols) {
     const overlay = bookOverlayFromRows(symbol, optionRows);
     overlays.set(
@@ -247,13 +255,19 @@ export function loadPhoneSnapshot(
     legs: [],
     watchlist: listWatchlist(db),
   });
+  const withLines = built.book.map((row) => ({ ...row, lines: overlays.get(row.symbol) ?? row.lines }));
+  const present = new Set(withLines.map((row) => row.symbol));
+  // Exposure dollars stay 0 when no underlying price is cached. Keep the name so its strikes still show.
+  const syntheticOnly: PhoneBookRow[] = [];
+  for (const symbol of [...symbols].sort((a, b) => a.localeCompare(b))) {
+    if (present.has(symbol)) continue;
+    const lines = overlays.get(symbol) ?? [];
+    if (lines.length === 0) continue;
+    syntheticOnly.push({ symbol, bucket: "<2%", share: 0, lines });
+  }
   return {
     ...built,
-    book: decoratePhoneBook(
-      built.book.map((row) => ({ ...row, lines: overlays.get(row.symbol) ?? row.lines })),
-      hiddenChartBookSymbols(positions, accounts),
-      costs,
-    ),
+    book: decoratePhoneBook([...withLines, ...syntheticOnly], hiddenChartBookSymbols(positions, accounts), costs),
   };
 }
 

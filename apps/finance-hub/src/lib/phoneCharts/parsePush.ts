@@ -132,6 +132,11 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
       if (price == null || !(price > 0) || right == null || side == null) return null;
       lines.push({ price, right, side });
     }
+    let share: number | undefined;
+    if (row.share != null) {
+      share = num(row.share) ?? undefined;
+      if (share == null || share < 0) return null;
+    }
     let cost: PhoneCost | undefined;
     if (row.cost != null) {
       if (typeof row.cost !== "object") return null;
@@ -139,7 +144,7 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
       if (price == null || !(price > 0)) return null;
       cost = { price };
     }
-    book.push(cost ? { symbol, bucket: row.bucket, lines, cost } : { symbol, bucket: row.bucket, lines });
+    book.push({ symbol, bucket: row.bucket, lines, ...(share != null ? { share } : {}), ...(cost ? { cost } : {}) });
   }
 
   const watchlist: string[] = [];

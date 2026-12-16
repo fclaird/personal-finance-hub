@@ -153,3 +153,16 @@ export function sortBySizeBucket<T extends { bucket: SizeBucket }>(rows: readonl
     .sort((a, b) => SIZE_BUCKET_RANK[a.row.bucket] - SIZE_BUCKET_RANK[b.row.bucket] || a.index - b.index)
     .map((item) => item.row);
 }
+
+/**
+ * Largest share of book exposure first. A bundle saved before `share` existed
+ * has no number on the row, and that book stays in size-bucket order.
+ */
+export function sortBookBySize<T extends { bucket: SizeBucket; share?: number | null }>(rows: readonly T[]): T[] {
+  const ranked = rows.length > 0 && rows.every((row) => typeof row.share === "number" && Number.isFinite(row.share));
+  if (!ranked) return sortBySizeBucket(rows);
+  return rows
+    .map((row, index) => ({ row, index, share: row.share ?? 0 }))
+    .sort((a, b) => b.share - a.share || a.index - b.index)
+    .map((item) => item.row);
+}

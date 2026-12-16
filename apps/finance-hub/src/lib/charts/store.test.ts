@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import Database from "better-sqlite3";
 
 import { bookOverlayFromRows, bookTickers, loadBookOverlay, strikeMark } from "@/lib/charts/bookOverlay";
+import { hiddenChartBookSymbols } from "@/lib/charts/chartBookFilter";
 import { readStoredCandles, writeStoredCandles } from "@/lib/charts/candleStore";
 import { readDrawingDocument, writeDrawingDocument } from "@/lib/charts/drawingStore";
 import { candlesFromPayload, metaFromPayload, yahooChartUrl, type YahooOhlcvPayload } from "@/lib/charts/yahooOhlcv";
@@ -188,6 +189,28 @@ describe("book tickers", () => {
         { securityType: "equity", symbol: "CASH" },
       ]),
       ["NVDA", "TSLA"],
+    );
+  });
+
+  it("lists an option-only underlying and leaves a 529 Vanguard fund hidden", () => {
+    const positions = [
+      { securityType: "option", symbol: "MU    261218C00150000", effectiveUnderlyingSymbol: "MU", quantity: -2 },
+      { securityType: "equity", symbol: "AAPL", quantity: 10 },
+      {
+        accountId: "manual_529",
+        securityType: "fund",
+        symbol: "VTSAX",
+        securityName: "Vanguard Total Stock Market Index Fund",
+        quantity: 40,
+      },
+    ];
+    const hidden = hiddenChartBookSymbols(positions, [
+      { id: "manual_529", name: "Vanguard 529", accountBucket: "529" },
+      { id: "schwab_book", name: "Brokerage", accountBucket: "brokerage" },
+    ]);
+    assert.deepEqual(
+      bookTickers(positions).filter((symbol) => !hidden.has(symbol)),
+      ["AAPL", "MU"],
     );
   });
 });

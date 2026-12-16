@@ -19,6 +19,11 @@ export type PhoneCost = {
 export type PhoneBookRow = {
   symbol: string;
   bucket: SizeBucket;
+  /**
+   * Fraction of absolute book exposure, 0.15 meaning 15%.
+   * Omitted on bundles pushed before size ranking. Not a share count or a dollar amount.
+   */
+  share?: number;
   lines: PhoneLine[];
   /** Average cost for the stock. Price only — share count stays off the phone. */
   cost?: PhoneCost;

@@ -12,6 +12,7 @@ import {
   combinedChartSymbols,
   readChangeMode,
   resolveChartSymbol,
+  sortBookBySize,
   sortByExposure,
   sortBySizeBucket,
   stepTicker,
@@ -57,6 +58,31 @@ describe("book sort and day change", () => {
     assert.deepEqual(
       sortBySizeBucket(rows).map((row) => row.symbol),
       ["TSLA", "NVDA", "AMD", "AAPL", "F"],
+    );
+  });
+
+  it("ranks a book by share when every row has one, and keeps bucket order when share is missing", () => {
+    const sized = [
+      { symbol: "AAPL", bucket: "5-15%" as const, share: 0.06 },
+      { symbol: "NVDA", bucket: "5-15%" as const, share: 0.14 },
+      { symbol: "TSLA", bucket: ">15%" as const, share: 0.2 },
+      { symbol: "F", bucket: "<2%" as const, share: 0.01 },
+    ];
+    assert.deepEqual(
+      sortBookBySize(sized).map((row) => row.symbol),
+      ["TSLA", "NVDA", "AAPL", "F"],
+    );
+    const legacy = sized.map(({ symbol, bucket }) => ({ symbol, bucket }));
+    assert.deepEqual(
+      sortBookBySize(legacy).map((row) => row.symbol),
+      ["TSLA", "AAPL", "NVDA", "F"],
+    );
+    assert.deepEqual(
+      sortBookBySize([
+        { symbol: "BIG", bucket: "5-15%" as const, share: 0.9 },
+        { symbol: "SMALL", bucket: ">15%" as const },
+      ]).map((row) => row.symbol),
+      ["SMALL", "BIG"],
     );
   });
 
