@@ -1,4 +1,4 @@
-import { futureTimes, isIntradayInterval, regularSessionKey } from "@/lib/charts/bars";
+import { futureTimes, isIntradayInterval, regularSessionKey, sessionDate } from "@/lib/charts/bars";
 import { futureWhitespaceBars } from "@/lib/charts/futureDraw";
 import { bollinger, bullMarketSupportBand, ema, ichimoku, sessionVwap, sma, type Num } from "@/lib/charts/indicators";
 import { alignMaToChart, dailyMaByDate, interpolatedDailySma, interpolatedWeeklySma, maBasisOf, weeklyMaByDate, type DatedClose } from "@/lib/charts/maBasis";
@@ -62,11 +62,30 @@ function timeAfter(prev: ChartTime, next: ChartTime): boolean {
 }
 
 /** Drop a future bar that is not strictly after the previous one, so setData cannot throw. */
+function validTime(time: ChartTime): boolean {
+  return typeof time === "number" ? Number.isFinite(time) : /^\d{4}-\d{2}-\d{2}$/.test(time);
+}
+
+/** Keep one time type and a strictly increasing clock. Later duplicates are dropped. */
 function appendIncreasing(base: ChartTime[], extra: ChartTime[]): ChartTime[] {
-  const out = base.filter((time) => (typeof time === "number" ? Number.isFinite(time) : /^\d{4}-\d{2}-\d{2}$/.test(time)));
-  for (const time of extra) {
+  const out: ChartTime[] = [];
+  for (const time of base.concat(extra)) {
+    if (!validTime(time)) continue;
     const prev = out[out.length - 1];
+    if (prev != null && typeof prev !== typeof time) continue;
     if (prev == null || timeAfter(prev, time)) out.push(time);
+  }
+  return out;
+}
+
+function cleanCandles(candles: readonly ChartCandle[]): ChartCandle[] {
+  const out: ChartCandle[] = [];
+  for (const bar of candles) {
+    if (!validTime(bar.time)) continue;
+    if (![bar.open, bar.high, bar.low, bar.close, bar.volume].every((n) => typeof n === "number" && Number.isFinite(n))) continue;
+    const prev = out[out.length - 1];
+    if (prev && !timeAfter(prev.time, bar.time)) continue;
+    out.push(bar);
   }
   return out;
 }
@@ -79,10 +98,14 @@ function at(values: readonly Num[], index: number): Num {
 function pointsFrom(values: readonly Num[], times: readonly ChartTime[]): LinePoint[] {
   const out: LinePoint[] = [];
   const n = Math.min(values.length, times.length);
+  let prev: ChartTime | null = null;
   for (let i = 0; i < n; i++) {
     const value = values[i];
-    if (value == null || !Number.isFinite(value)) continue;
-    out.push({ time: times[i]!, value });
+    const time = times[i];
+    if (time == null || value == null || !Number.isFinite(value) || !validTime(time)) continue;
+    if (prev != null && !timeAfter(prev, time)) continue;
+    out.push({ time, value });
+    prev = time;
   }
   return out;
 }
@@ -138,35 +161,36 @@ export function buildChartModel(
   expiryUntil: string | null = null,
   dailyBars: readonly ChartCandle[] | null = null,
 ): ChartModel {
+  const rows = cleanCandles(candles);
   const displacement = settings.ichimoku.displacement;
-  const last = candles.length ? candles[candles.length - 1]!.time : null;
+  const last = rows.length ? rows[rows.length - 1]!.time : null;
   const horizon = Math.max(displacement, futureWhitespaceBars(interval));
   const future = last == null ? [] : extendFuture(last, interval, horizon, settings.book.visible ? expiryUntil : null);
   const times = appendIncreasing(
-    candles.map((bar) => bar.time),
+    rows.map((bar) => bar.time),
     future,
   );
-  const closes = candles.map((bar) => bar.close);
-  const maValues = settings.ma.map((ma) => maSeries(ma, candles, times, interval, dailyBars));
+  const closes = rows.map((bar) => bar.close);
+  const maValues = settings.ma.map((ma) => maSeries(ma, rows, times, interval, dailyBars));
   const ichi = ichimoku(
-    candles,
+    rows,
     settings.ichimoku.conversion,
     settings.ichimoku.base,
     settings.ichimoku.span,
     displacement,
   );
   const bands = bollinger(closes, settings.bb.period, settings.bb.mult);
-  const weeklyOk = candles.every((bar) => typeof bar.time === "string");
+  const weeklyOk = rows.every((bar) => typeof bar.time === "string");
   const bmsb = weeklyOk
     ? bullMarketSupportBand(
-        candles.map((bar) => ({ time: String(bar.time), close: bar.close })),
+        rows.map((bar) => ({ time: String(bar.time), close: bar.close })),
         settings.bmsb.smaPeriod,
         settings.bmsb.emaPeriod,
       )
-    : { sma: candles.map(() => null), ema: candles.map(() => null) };
+    : { sma: rows.map(() => null), ema: rows.map(() => null) };
   const vwapValues = isIntradayInterval(interval)
     ? sessionVwap(
-        candles.map((bar) => ({
+        rows.map((bar) => ({
           high: bar.high,
           low: bar.low,
           close: bar.close,
@@ -174,7 +198,7 @@ export function buildChartModel(
           session: typeof bar.time === "number" ? regularSessionKey(bar.time) : null,
         })),
       )
-    : candles.map(() => null);
+    : rows.map(() => null);
 
   const cloud: CloudPoint[] = [];
   for (let i = 0; i < times.length; i++) {
@@ -185,7 +209,7 @@ export function buildChartModel(
   }
   const bbFill: BandPoint[] = [];
   const bmsbFill: BandPoint[] = [];
-  for (let i = 0; i < candles.length; i++) {
+  for (let i = 0; i < rows.length; i++) {
     const up = bands.upper[i];
     const lo = bands.lower[i];
     if (up != null && lo != null) bbFill.push({ index: i, time: times[i]!, upper: up, lower: lo });
@@ -198,9 +222,9 @@ export function buildChartModel(
   const down = settings.volume.down || CANDLE_DOWN;
 
   function valuesAt(index: number | null): LegendValues {
-    const i = index == null ? candles.length - 1 : index;
-    const bar = i >= 0 && i < candles.length ? candles[i]! : null;
-    const prev = i > 0 && i < candles.length ? candles[i - 1]! : null;
+    const i = index == null ? rows.length - 1 : index;
+    const bar = i >= 0 && i < rows.length ? rows[i]! : null;
+    const prev = i > 0 && i < rows.length ? rows[i - 1]! : null;
     const change = bar && prev ? bar.close - prev.close : null;
     const changePct = change != null && prev && prev.close !== 0 ? (change / prev.close) * 100 : null;
     return {
@@ -226,13 +250,13 @@ export function buildChartModel(
 
   return {
     times,
-    candles: [...candles],
+    candles: [...rows],
     candleData: times.map((time, i) => {
-      const bar = candles[i];
-      if (!bar) return { time };
+      const bar = rows[i];
+      if (!bar || bar.time !== time) return { time };
       return { time, open: bar.open, high: bar.high, low: bar.low, close: bar.close };
     }),
-    volume: candles.map((bar) => {
+    volume: rows.map((bar) => {
       const rising = bar.close >= bar.open;
       return {
         time: bar.time,
@@ -289,11 +313,42 @@ export function seriesProblems(model: ChartModel, interval: ChartInterval): stri
   return problems;
 }
 
-export function snapExpiryTime(times: readonly ChartTime[], expiry: string): ChartTime | null {
+export type ExpiryGuide = { time: ChartTime; label: string };
+
+function withinDays(time: string, expiry: string, days: number): boolean {
+  const t = Date.parse(`${time}T00:00:00Z`);
+  const e = Date.parse(`${expiry}T00:00:00Z`);
+  if (!Number.isFinite(t) || !Number.isFinite(e)) return false;
+  const delta = (e - t) / 86_400_000;
+  return delta >= 0 && delta <= days;
+}
+
+/**
+ * Where a vertical expiry line belongs.
+ * Daily bars use the session date (or the prior session when expiry falls on a weekend).
+ * Intraday bars use the first bar of that New York date, which is the 9:30 open once the
+ * date is only in the future whitespace. A date the scale never reaches is omitted so the
+ * line is not pinned to the last real candle.
+ */
+export function expiryGuide(
+  times: readonly ChartTime[],
+  interval: ChartInterval,
+  expiry: string,
+): ExpiryGuide | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiry)) return null;
+  const label = expiry.slice(5);
+  if (isIntradayInterval(interval)) {
+    for (const time of times) {
+      if (typeof time === "number" && sessionDate(time) === expiry) return { time, label };
+    }
+    return null;
+  }
+  if (times.includes(expiry)) return { time: expiry, label };
   let best: string | null = null;
   for (const time of times) {
-    if (typeof time !== "string") return null;
+    if (typeof time !== "string") continue;
     if (time <= expiry && (best == null || time > best)) best = time;
   }
-  return best;
+  if (best && withinDays(best, expiry, 4)) return { time: best, label };
+  return null;
 }

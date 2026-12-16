@@ -1,7 +1,7 @@
 import { sessionShadeRects, type SessionShade } from "@/lib/charts/extendedHours";
 import { CLOUD_BEAR, CLOUD_BULL, SESSION_AFTER_HOURS, SESSION_PREMARKET } from "@/lib/charts/palette";
 import { distToSegment, fibPrices, hexToRgba, type Drawing, type DrawPoint } from "@/lib/charts/drawings";
-import type { BandPoint, CloudPoint } from "@/lib/charts/model";
+import type { BandPoint, CloudPoint, ExpiryGuide } from "@/lib/charts/model";
 import type { ProfileBin } from "@/lib/charts/volumeProfile";
 import type { ChartTime } from "@/lib/charts/types";
 
@@ -64,6 +64,35 @@ function fillQuad(
   ctx.lineTo(x1, y1b);
   ctx.closePath();
   ctx.fill();
+}
+
+/** One dashed vertical at the expiry's own bar. The date sits at the top of the plot. */
+export function paintExpiryLines(
+  ctx: CanvasRenderingContext2D,
+  guides: readonly ExpiryGuide[],
+  xOf: (time: ChartTime) => number | null,
+  plotWidth: number,
+  plotHeight: number,
+) {
+  if (!guides.length || !(plotWidth > 0) || !(plotHeight > 0)) return;
+  ctx.save();
+  ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  for (const guide of guides) {
+    const x = xOf(guide.time);
+    if (x == null || !Number.isFinite(x) || x < 0 || x > plotWidth) continue;
+    ctx.strokeStyle = "#d4d4d8";
+    ctx.beginPath();
+    ctx.moveTo(x, 16);
+    ctx.lineTo(x, plotHeight);
+    ctx.stroke();
+    ctx.fillStyle = "#e4e4e7";
+    ctx.fillText(guide.label, x, 2);
+  }
+  ctx.restore();
 }
 
 export function paintSessionShades(

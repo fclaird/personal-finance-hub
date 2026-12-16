@@ -5,14 +5,14 @@ import { useEffect, useRef, useState } from "react";
 import { snapToOhlc, type Drawing, type DrawPoint, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import type { IndicatorVisibility, LineWidthSetting } from "@/lib/charts/indicatorSettings";
 import type { ChartModel } from "@/lib/charts/model";
-import { snapExpiryTime } from "@/lib/charts/model";
-import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT, EXPIRY_MARK } from "@/lib/charts/palette";
+import type { ExpiryGuide } from "@/lib/charts/model";
+import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT } from "@/lib/charts/palette";
 import type { ChartTool } from "@/lib/charts/tools";
 import { strikeMark, type BookOverlay } from "@/lib/charts/bookOverlay";
 import type { ProfileBin } from "@/lib/charts/volumeProfile";
 import { barsAfterOrigin, drawTimeFromLogical, shiftDrawTime } from "@/lib/charts/futureDraw";
 import type { ChartInterval, ChartTime } from "@/lib/charts/types";
-import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
+import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintExpiryLines, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
 import type { SessionShade } from "@/lib/charts/extendedHours";
 import { MAX_MA_LINES } from "@/lib/charts/indicatorSettings";
 
@@ -32,6 +32,8 @@ type StageProps = {
   onToggleLog: () => void;
   book: BookOverlay | null;
   bookVisible: boolean;
+  /** Dashed verticals at each option expiry. Not series markers. */
+  expiryGuides: readonly ExpiryGuide[];
   /** Cost basis and extended-hours prints. Drawn only when they sit inside the candle scale. */
   guides: GuideLine[];
   profile: ProfileBin[] | null;
@@ -209,47 +211,61 @@ export function ChartStage(props: StageProps) {
     const bag = bagRef.current;
     if (!bag) return;
     const { model, colors, settingsVisible } = props;
-    try {
-    bag.candles.setData(model.candleData as never);
-    bag.volume.setData(
-      model.volume.map((bar) => {
-        const show = bar.up ? settingsVisible.volumeUp : settingsVisible.volumeDown;
-        return show ? bar : { ...bar, value: 0 };
-      }) as never,
-    );
-    bag.volume.applyOptions({ visible: settingsVisible.volume });
+    const guard = (name: string, apply: () => void) => {
+      try {
+        apply();
+      } catch (error) {
+        console.error("chart series", name, error);
+      }
+    };
+    guard("candles", () => bag.candles.setData(model.candleData as never));
+    guard("volume", () => {
+      bag.volume.setData(
+        model.volume.map((bar) => {
+          const show = bar.up ? settingsVisible.volumeUp : settingsVisible.volumeDown;
+          return show ? bar : { ...bar, value: 0 };
+        }) as never,
+      );
+      bag.volume.applyOptions({ visible: settingsVisible.volume });
+    });
     for (let i = 0; i < bag.ma.length; i++) {
       const series = model.mas[i];
       const show = Boolean(series) && settingsVisible.ma[i] === true;
-      bag.ma[i]!.setData((series ?? []) as never);
-      bag.ma[i]!.applyOptions({
-        color: colors.ma[i] ?? "#ffffff",
-        lineWidth: colors.maWidth[i] ?? 2,
-        visible: show,
-        lastValueVisible: show,
+      guard(`ma-${i}`, () => {
+        bag.ma[i]!.setData((series ?? []) as never);
+        bag.ma[i]!.applyOptions({
+          color: colors.ma[i] ?? "#ffffff",
+          lineWidth: colors.maWidth[i] ?? 2,
+          visible: show,
+          lastValueVisible: show,
+        });
       });
     }
-    applyLine(bag.conversion, model.conversion, colors.conversion, colors.conversionWidth, settingsVisible.conversion);
-    applyLine(bag.base, model.base, colors.base, colors.baseWidth, settingsVisible.base);
-    applyLine(bag.spanA, model.spanA, colors.spanA, colors.spanAWidth, settingsVisible.spanA);
-    applyLine(bag.spanB, model.spanB, colors.spanB, colors.spanBWidth, settingsVisible.spanB);
-    applyLine(bag.lagging, model.lagging, colors.lagging, colors.laggingWidth, settingsVisible.lagging);
-    applyLine(bag.bbMid, model.bbMid, colors.bbMid, colors.bbMidWidth, settingsVisible.bbMid);
-    applyLine(bag.bbUp, model.bbUp, colors.bbUp, colors.bbUpWidth, settingsVisible.bbUp);
-    applyLine(bag.bbLo, model.bbLo, colors.bbLo, colors.bbLoWidth, settingsVisible.bbLo);
-    applyLine(bag.bmsbSma, model.bmsbSma, colors.bmsbSma, colors.bmsbSmaWidth, settingsVisible.bmsbSma);
-    applyLine(bag.bmsbEma, model.bmsbEma, colors.bmsbEma, colors.bmsbEmaWidth, settingsVisible.bmsbEma);
-    applyLine(bag.vwap, model.vwap, colors.vwap, colors.vwapWidth, settingsVisible.vwap);
-    bag.chart.priceScale("right").applyOptions({
-      scaleMargins: { top: 0.08, bottom: settingsVisible.volume ? 0.22 : 0.08 },
-      mode: props.logScale ? bag.lwc.PriceScaleMode.Logarithmic : bag.lwc.PriceScaleMode.Normal,
+    guard("conversion", () => applyLine(bag.conversion, model.conversion, colors.conversion, colors.conversionWidth, settingsVisible.conversion));
+    guard("base", () => applyLine(bag.base, model.base, colors.base, colors.baseWidth, settingsVisible.base));
+    guard("spanA", () => applyLine(bag.spanA, model.spanA, colors.spanA, colors.spanAWidth, settingsVisible.spanA));
+    guard("spanB", () => applyLine(bag.spanB, model.spanB, colors.spanB, colors.spanBWidth, settingsVisible.spanB));
+    guard("lagging", () => applyLine(bag.lagging, model.lagging, colors.lagging, colors.laggingWidth, settingsVisible.lagging));
+    guard("bbMid", () => applyLine(bag.bbMid, model.bbMid, colors.bbMid, colors.bbMidWidth, settingsVisible.bbMid));
+    guard("bbUp", () => applyLine(bag.bbUp, model.bbUp, colors.bbUp, colors.bbUpWidth, settingsVisible.bbUp));
+    guard("bbLo", () => applyLine(bag.bbLo, model.bbLo, colors.bbLo, colors.bbLoWidth, settingsVisible.bbLo));
+    guard("bmsbSma", () => applyLine(bag.bmsbSma, model.bmsbSma, colors.bmsbSma, colors.bmsbSmaWidth, settingsVisible.bmsbSma));
+    guard("bmsbEma", () => applyLine(bag.bmsbEma, model.bmsbEma, colors.bmsbEma, colors.bmsbEmaWidth, settingsVisible.bmsbEma));
+    guard("vwap", () => applyLine(bag.vwap, model.vwap, colors.vwap, colors.vwapWidth, settingsVisible.vwap));
+    guard("scale", () => {
+      bag.chart.priceScale("right").applyOptions({
+        scaleMargins: { top: 0.08, bottom: settingsVisible.volume ? 0.22 : 0.08 },
+        mode: props.logScale ? bag.lwc.PriceScaleMode.Logarithmic : bag.lwc.PriceScaleMode.Normal,
+      });
+      bag.chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 }, mode: bag.lwc.PriceScaleMode.Normal });
     });
-    bag.chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 }, mode: bag.lwc.PriceScaleMode.Normal });
-    for (const line of bag.priceLines) bag.candles.removePriceLine(line);
-    bag.priceLines = [];
-    if (props.bookVisible && props.book) {
+    guard("strikes", () => {
+      for (const line of bag.priceLines) bag.candles.removePriceLine(line);
+      bag.priceLines = [];
+      bag.markers.setMarkers([]);
+      if (!props.bookVisible || !props.book) return;
       for (const strike of props.book.strikes) {
-        if (strike.quantity === 0) continue;
+        if (strike.quantity === 0 || !Number.isFinite(strike.strike)) continue;
         const mark = strikeMark(strike.right, strike.quantity);
         bag.priceLines.push(
           bag.candles.createPriceLine({
@@ -262,34 +278,16 @@ export function ChartStage(props: StageProps) {
           }),
         );
       }
-      const seen = new Set<string>();
-      const markers = [];
-      for (const expiry of props.book.expiries) {
-        const time = snapExpiryTime(model.times, expiry);
-        if (time == null || seen.has(String(time))) continue;
-        seen.add(String(time));
-        markers.push({
-          time,
-          position: "aboveBar" as const,
-          color: EXPIRY_MARK,
-          shape: "arrowDown" as const,
-          text: expiry.slice(5),
-        });
+    });
+    guard("guides", () => syncGuides(bag, props.guides, hostRef.current?.clientHeight ?? 0));
+    guard("range", () => {
+      if (!bag.fitted && model.candles.length > 1) {
+        const n = model.candles.length;
+        bag.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 180), to: n + 8 });
+        bag.fitted = true;
       }
-      bag.markers.setMarkers(markers as never);
-    } else {
-      bag.markers.setMarkers([]);
-    }
-    syncGuides(bag, props.guides, hostRef.current?.clientHeight ?? 0);
-    if (!bag.fitted && model.candles.length > 1) {
-      const n = model.candles.length;
-      bag.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 180), to: n + 8 });
-      bag.fitted = true;
-    }
+    });
     paintRef.current();
-    } catch (error) {
-      console.error("chart series", error);
-    }
   }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale]);
 
   useEffect(() => {
@@ -333,6 +331,13 @@ export function ChartStage(props: StageProps) {
         height,
       );
     }
+    paintExpiryLines(
+      ctx,
+      current.expiryGuides,
+      (time) => coordinateForTime(bag, time, current),
+      bag.chart.timeScale().width(),
+      height,
+    );
     const p: Projector = {
       width,
       height,
@@ -531,7 +536,7 @@ export function ChartStage(props: StageProps) {
 
   useEffect(() => {
     paintRef.current();
-  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.sessionShades]);
+  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.sessionShades, props.expiryGuides]);
 
   return (
     <div ref={hostRef} className="absolute inset-0" data-chart-stage>

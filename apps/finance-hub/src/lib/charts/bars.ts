@@ -31,13 +31,22 @@ export function addBusinessDays(iso: string, days: number): string {
   return cursor;
 }
 
+const sessionDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/New_York",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 export function sessionDate(tsSec: number, timeZone = "America/New_York"): string {
+  const when = new Date(tsSec * 1000);
+  if (timeZone === "America/New_York") return sessionDateFormatter.format(when);
   return new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date(tsSec * 1000));
+  }).format(when);
 }
 
 export type NyParts = {
@@ -62,22 +71,23 @@ const EMPTY_NY: NyParts = {
   date: "1970-01-01",
 };
 
+const nyFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  weekday: "short",
+  hourCycle: "h23",
+});
+
 export function nyParts(tsSec: number): NyParts {
   if (!Number.isFinite(tsSec)) return EMPTY_NY;
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    weekday: "short",
-    hourCycle: "h23",
-  });
   const map: Record<string, string> = {};
   let parts: Intl.DateTimeFormatPart[];
   try {
-    parts = fmt.formatToParts(new Date(tsSec * 1000));
+    parts = nyFormatter.formatToParts(new Date(tsSec * 1000));
   } catch {
     return EMPTY_NY;
   }
@@ -122,30 +132,92 @@ function addCalendarDays(year: number, month: number, day: number, days: number)
   return { year: dt.getUTCFullYear(), month: dt.getUTCMonth() + 1, day: dt.getUTCDate() };
 }
 
-/** Next regular-session bar start after `tsSec`, stepping `stepMin` minutes. */
-export function nextRegularBar(tsSec: number, stepMin: number): number {
-  const candidate = tsSec + stepMin * 60;
-  const p = nyParts(candidate);
-  const weekend = p.weekday === "Sat" || p.weekday === "Sun";
-  if (!weekend && p.minutes >= OPEN_MIN && p.minutes < CLOSE_MIN) return candidate;
-  let y = p.year;
-  let m = p.month;
-  let d = p.day;
-  if (weekend || p.minutes >= OPEN_MIN) {
+function nextWeekday(year: number, month: number, day: number) {
+  let y = year;
+  let m = month;
+  let d = day;
+  for (let i = 0; i < 6; i++) {
     const n = addCalendarDays(y, m, d, 1);
     y = n.year;
     m = n.month;
     d = n.day;
-  }
-  for (let i = 0; i < 4; i++) {
     const wd = nyParts(zonedUtcSeconds(y, m, d, 12, 0)).weekday;
-    if (wd !== "Sat" && wd !== "Sun") break;
-    const n = addCalendarDays(y, m, d, 1);
+    if (wd !== "Sat" && wd !== "Sun") return { year: y, month: m, day: d };
+  }
+  return { year: y, month: m, day: d };
+}
+
+/**
+ * Next regular-session bar open strictly after `tsSec`.
+ * The grid is anchored at 9:30 America/New_York and steps `stepMin` minutes.
+ * A forming bar whose clock is off that grid (seconds, or a mid-bar print)
+ * still advances to the following grid time, never back onto the current one.
+ */
+export function nextRegularBar(tsSec: number, stepMin: number): number {
+  if (!Number.isFinite(tsSec)) return tsSec;
+  const stepSec = Math.max(1, Math.round(stepMin)) * 60;
+  const sessionSec = (CLOSE_MIN - OPEN_MIN) * 60;
+  let cursor = tsSec;
+  for (let guard = 0; guard < 8; guard++) {
+    const p = nyParts(cursor);
+    const weekend = p.weekday === "Sat" || p.weekday === "Sun";
+    if (weekend || p.minutes >= CLOSE_MIN) {
+      const n = nextWeekday(p.year, p.month, p.day);
+      const open = zonedUtcSeconds(n.year, n.month, n.day, 9, 30);
+      if (open > tsSec) return open;
+      cursor = open;
+      continue;
+    }
+    const open = zonedUtcSeconds(p.year, p.month, p.day, 9, 30);
+    if (open > tsSec) return open;
+    const steps = Math.floor((tsSec - open) / stepSec) + 1;
+    const next = open + steps * stepSec;
+    if (next > tsSec && next < open + sessionSec) return next;
+    cursor = open + sessionSec;
+  }
+  return tsSec + stepSec;
+}
+
+function previousWeekday(year: number, month: number, day: number) {
+  let y = year;
+  let m = month;
+  let d = day;
+  for (let i = 0; i < 6; i++) {
+    const n = addCalendarDays(y, m, d, -1);
     y = n.year;
     m = n.month;
     d = n.day;
+    const wd = nyParts(zonedUtcSeconds(y, m, d, 12, 0)).weekday;
+    if (wd !== "Sat" && wd !== "Sun") return { year: y, month: m, day: d };
   }
-  return zonedUtcSeconds(y, m, d, 9, 30);
+  return { year: y, month: m, day: d };
+}
+
+/** Previous regular-session bar open strictly before `tsSec`, on the same 9:30 grid. */
+export function previousRegularBar(tsSec: number, stepMin: number): number {
+  if (!Number.isFinite(tsSec)) return tsSec;
+  const stepSec = Math.max(1, Math.round(stepMin)) * 60;
+  const sessionSec = (CLOSE_MIN - OPEN_MIN) * 60;
+  const lastOf = (open: number) => open + Math.floor((sessionSec - 1) / stepSec) * stepSec;
+  let cursor = tsSec;
+  for (let guard = 0; guard < 8; guard++) {
+    const p = nyParts(cursor);
+    const weekend = p.weekday === "Sat" || p.weekday === "Sun";
+    const open = zonedUtcSeconds(p.year, p.month, p.day, 9, 30);
+    if (weekend || p.minutes < OPEN_MIN || open >= tsSec) {
+      const n = previousWeekday(p.year, p.month, p.day);
+      const prevOpen = zonedUtcSeconds(n.year, n.month, n.day, 9, 30);
+      const last = lastOf(prevOpen);
+      if (last < tsSec) return last;
+      cursor = prevOpen;
+      continue;
+    }
+    const steps = Math.floor((tsSec - open - 1) / stepSec);
+    const prev = open + Math.max(0, steps) * stepSec;
+    if (prev < tsSec && prev >= open) return prev;
+    cursor = open;
+  }
+  return tsSec - stepSec;
 }
 
 /** NY session date while the bar is inside 9:30–16:00, otherwise null. */
@@ -189,7 +261,9 @@ export function futureTimes(last: ChartCandle["time"], interval: ChartInterval, 
   const step = interval === "5m" ? 5 : interval === "15m" ? 15 : 60;
   let cursor = Number(last);
   for (let i = 0; i < count; i++) {
-    cursor = nextRegularBar(cursor, step);
+    const next = nextRegularBar(cursor, step);
+    if (!(typeof next === "number" && next > cursor)) break;
+    cursor = next;
     out.push(cursor);
   }
   return out;

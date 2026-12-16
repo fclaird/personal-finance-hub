@@ -1,11 +1,8 @@
-import { futureTimes, nyParts, zonedUtcSeconds } from "@/lib/charts/bars";
+import { futureTimes, previousRegularBar } from "@/lib/charts/bars";
 import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 
 /** About six months of sessions. Intraday uses the same calendar span in that bar size. */
 const FUTURE_SESSIONS = 126;
-
-const OPEN_MIN = 9 * 60 + 30;
-const CLOSE_MIN = 16 * 60;
 
 export function sessionBarsPerDay(interval: ChartInterval): number {
   if (interval === "5m") return 78;
@@ -51,37 +48,6 @@ function previousBusinessDay(iso: string): string {
   return dt.toISOString().slice(0, 10);
 }
 
-function addCalendarDays(year: number, month: number, day: number, days: number) {
-  const dt = new Date(Date.UTC(year, month - 1, day + days));
-  return { year: dt.getUTCFullYear(), month: dt.getUTCMonth() + 1, day: dt.getUTCDate() };
-}
-
-function previousRegularBar(tsSec: number, stepMin: number): number {
-  const candidate = tsSec - stepMin * 60;
-  const p = nyParts(candidate);
-  const weekend = p.weekday === "Sat" || p.weekday === "Sun";
-  if (!weekend && p.minutes >= OPEN_MIN && p.minutes < CLOSE_MIN) return candidate;
-  let y = p.year;
-  let m = p.month;
-  let d = p.day;
-  if (weekend || p.minutes < OPEN_MIN) {
-    const n = addCalendarDays(y, m, d, -1);
-    y = n.year;
-    m = n.month;
-    d = n.day;
-  }
-  for (let i = 0; i < 4; i++) {
-    const wd = nyParts(zonedUtcSeconds(y, m, d, 12, 0)).weekday;
-    if (wd !== "Sat" && wd !== "Sun") break;
-    const n = addCalendarDays(y, m, d, -1);
-    y = n.year;
-    m = n.month;
-    d = n.day;
-  }
-  const start = CLOSE_MIN - stepMin;
-  return zonedUtcSeconds(y, m, d, Math.floor(start / 60), start % 60);
-}
-
 function timeBarsBehind(last: ChartTime, interval: ChartInterval, bars: number): ChartTime | null {
   if (bars === 0) return last;
   if (interval === "1d" && typeof last === "string") {
@@ -102,7 +68,11 @@ function timeBarsBehind(last: ChartTime, interval: ChartInterval, bars: number):
   if (typeof last !== "number") return null;
   const step = interval === "5m" ? 5 : interval === "15m" ? 15 : 60;
   let cursor = last;
-  for (let i = 0; i < bars; i++) cursor = previousRegularBar(cursor, step);
+  for (let i = 0; i < bars; i++) {
+    const prev = previousRegularBar(cursor, step);
+    if (!(prev < cursor)) break;
+    cursor = prev;
+  }
   return cursor;
 }
 

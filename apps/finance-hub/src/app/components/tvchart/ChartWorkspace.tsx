@@ -20,7 +20,7 @@ import { extendedHoursLine, regularCloseForChart } from "@/lib/charts/extendedHo
 import { extendedSessionChange, latestExtendedClose, listExtendedPhase, regularCloseFromDaily } from "@/lib/charts/extendedQuote";
 import { formatChange, formatPx, sessionBadge } from "@/lib/charts/format";
 import { INDICATOR_SETTINGS_KEY, DEFAULT_INDICATORS, indicatorVisibility, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
-import { buildChartModel, candlesFitInterval } from "@/lib/charts/model";
+import { buildChartModel, candlesFitInterval, expiryGuide, type ExpiryGuide } from "@/lib/charts/model";
 import { PICKER_INTERVALS } from "@/lib/charts/intervals";
 import { sessionVwap } from "@/lib/charts/indicators";
 import type { ChartTool } from "@/lib/charts/tools";
@@ -524,6 +524,18 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     () => buildChartModel(displayCandles, interval, settings, aligned ? expiryUntil : null, interval === "1d" ? null : dailyCandles),
     [displayCandles, interval, settings, expiryUntil, aligned, dailyCandles],
   );
+  const expiryGuides = useMemo(() => {
+    if (!settings.book.visible || !book) return [];
+    const seen = new Set<string>();
+    const guides: ExpiryGuide[] = [];
+    for (const expiry of book.expiries) {
+      const guide = expiryGuide(model.times, interval, expiry);
+      if (!guide || seen.has(String(guide.time))) continue;
+      seen.add(String(guide.time));
+      guides.push(guide);
+    }
+    return guides;
+  }, [book, interval, model.times, settings.book.visible]);
   const legend = model.valuesAt(hover);
   const headerBar = legend.bar ?? model.valuesAt(null).bar;
   const headerChange = headerBar ? model.valuesAt(hover != null && legend.bar ? hover : null) : legend;
@@ -834,6 +846,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                 onFinished={() => setTool("crosshair")}
                 book={book}
                 bookVisible={settings.book.visible}
+                expiryGuides={expiryGuides}
                 guides={guides}
                 profile={profile}
                 profileVisible={settings.profile.visible && profile != null && profile.length > 0}
