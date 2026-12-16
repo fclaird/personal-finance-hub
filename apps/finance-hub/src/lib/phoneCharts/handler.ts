@@ -160,6 +160,7 @@ export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: Phon
   }
 
   if (path === "/api/candles") {
+    // Bars are the Bridge bundle or the Yahoo series. The live quote is not written onto the last bar.
     if (request.method !== "GET") return json({ ok: false, error: "method" }, 405);
     const symbol = phoneSymbol(url.searchParams.get("symbol") ?? "");
     const intervalRaw = url.searchParams.get("interval") ?? "";

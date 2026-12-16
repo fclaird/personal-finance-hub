@@ -8,7 +8,7 @@ import type { ChartCandle } from "@/lib/charts/types";
 import type { StorageInterval } from "@/lib/charts/yahooOhlcv";
 
 import { capBars, PHONE_INTERVALS, type PhoneCandleBook, type PhoneInterval, type PhoneQuote, type PhoneSeries } from "@/lib/phoneCharts/protocol";
-import { calendarBarIsCurrent, candlePatchPrice, patchLastCandle } from "@/lib/phoneCharts/readout";
+import { calendarBarIsCurrent, candlePatchPrice, candlePatchTimeMs, patchLastCandle } from "@/lib/phoneCharts/readout";
 
 const STORAGE: readonly StorageInterval[] = ["5m", "60m", "1d"];
 
@@ -22,15 +22,16 @@ function viewFor(interval: PhoneInterval, stored: readonly ChartCandle[]): Chart
   return stored.slice();
 }
 
-/** Grid-aligned bars, capped, with the live print on the last real bar. */
+/** Grid-aligned bars, capped. The live print is written on the last bar only when its own clock falls inside that bar. */
 export function barsForPhoneInterval(
   stored: readonly ChartCandle[],
   interval: PhoneInterval,
   price: number | null,
   nowMs: number,
+  priceTimeMs: number | null,
 ): ChartCandle[] {
   const view = alignedIntradayCandles(viewFor(interval, stored), interval);
-  return patchLastCandle(capBars(view, interval), price, interval, nowMs);
+  return patchLastCandle(capBars(view, interval), price, interval, nowMs, priceTimeMs);
 }
 
 /**
@@ -94,13 +95,16 @@ export async function loadPhoneCandles(
       if (candles.length === 0) continue;
       stored.set(storage, { candles, fetchedAt: readCacheMeta(db, symbol, storage)?.fetchedAt ?? null });
     }
-    const price = candlePatchPrice(deps.quotes?.[symbol], new Date(nowMs));
+    const now = new Date(nowMs);
+    const quote = deps.quotes?.[symbol];
+    const price = candlePatchPrice(quote, now);
+    const priceTimeMs = candlePatchTimeMs(quote, now);
     const observedAt = recentIntradayAsOf(stored.get("5m")?.candles, nowMs);
     const series: Partial<Record<PhoneInterval, PhoneSeries>> = {};
     for (const interval of PHONE_INTERVALS) {
       const slot = stored.get(storageFor(interval));
       if (!slot) continue;
-      const bars = barsForPhoneInterval(slot.candles, interval, price, nowMs);
+      const bars = barsForPhoneInterval(slot.candles, interval, price, nowMs, priceTimeMs);
       if (bars.length === 0) continue;
       series[interval] = { asOf: seriesDataAsOf(interval, bars, slot.fetchedAt, nowMs, observedAt), bars };
     }

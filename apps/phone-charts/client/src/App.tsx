@@ -241,6 +241,7 @@ export function App() {
   const desktopDrawings = symbol ? drawingsForSymbol(desktopBook, symbol) : [];
   const ribbon = ma && ma.lines.length > 0 ? ma.lines : DEFAULT_INDICATORS.ma;
   const ribbonOn = ma ? ma.visible : true;
+  // Bars are the series /api/candles returned. The quote is the readout and the guide lines only.
   const bars = chart?.bars ?? [];
   const last = bars[bars.length - 1];
   const prev = bars[bars.length - 2];

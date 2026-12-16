@@ -190,7 +190,7 @@ describe("phone series bars", () => {
       { time: hour, open: 147.5, high: 149, low: 147, close: 148.2, volume: 10 },
       { time: quote, open: 147.4989, high: 150.21, low: 147.4989, close: 150.21, volume: 0 },
     ];
-    const view = barsForPhoneInterval(bars, "60m", 150.21, now);
+    const view = barsForPhoneInterval(bars, "60m", 150.21, now, Date.parse("2026-12-16T22:24:09.000Z"));
     assert.deepEqual(
       view.map((row) => row.time),
       [extended, half, hour],
@@ -208,7 +208,7 @@ describe("phone series bars", () => {
     const start = Date.parse("2024-01-02T14:30:00.000Z") / 1000;
     const real = Array.from({ length: PHONE_BAR_CAP["60m"] + 50 }, (_, i) => bar(start + i * 1800, 100 + i));
     const junk = Array.from({ length: 80 }, (_, i) => bar(start + real.length * 1800 + 25 + i, 1, 0));
-    const view = barsForPhoneInterval([...real, ...junk], "60m", null, Date.parse("2024-06-01T00:00:00.000Z"));
+    const view = barsForPhoneInterval([...real, ...junk], "60m", null, Date.parse("2024-06-01T00:00:00.000Z"), null);
     assert.equal(view.length, PHONE_BAR_CAP["60m"]);
     assert.equal(view[0]!.time, real[50]!.time);
     assert.equal(view[view.length - 1]!.time, real[real.length - 1]!.time);
@@ -216,7 +216,7 @@ describe("phone series bars", () => {
 
   it("leaves a daily bar in place", () => {
     const daily = [bar("2026-12-16", 10, 0)];
-    const view = barsForPhoneInterval(daily, "1d", null, Date.parse("2026-12-16T22:00:00.000Z"));
+    const view = barsForPhoneInterval(daily, "1d", null, Date.parse("2026-12-16T22:00:00.000Z"), null);
     assert.equal(view.length, 1);
     assert.equal(view[0]!.time, "2026-12-16");
     assert.equal(view[0]!.volume, 0);

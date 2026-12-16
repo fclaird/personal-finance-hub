@@ -32,7 +32,9 @@ export type PhoneBookRow = {
 /**
  * Live quote for one symbol. `mark` is the Schwab mark (last when mark is absent).
  * `changePercent` is the broker fraction (0.01 = 1%), matching POST /api/quotes.
- * `extendedPrice` is the extended-hours print used by the chart line. No counts, quantities, or account ids.
+ * `extendedPrice` is the extended-hours print used by the chart line.
+ * `priceTime` is the ISO clock of mark/last. `extendedPriceTime` is the ISO clock of the extended print.
+ * Bundles pushed before those clocks omit the fields. No counts, quantities, or account ids.
  */
 export type PhoneQuote = {
   mark: number | null;
@@ -41,6 +43,10 @@ export type PhoneQuote = {
   change: number | null;
   changePercent: number | null;
   extendedPrice: number | null;
+  /** ISO time of `mark`, or of `last` when mark is absent. Omitted on older bundles. */
+  priceTime?: string | null;
+  /** ISO time of `extendedPrice`. Omitted on older bundles. */
+  extendedPriceTime?: string | null;
   updatedAt: string;
 };
 

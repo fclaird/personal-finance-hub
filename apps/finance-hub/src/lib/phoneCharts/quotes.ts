@@ -6,6 +6,7 @@ import { schwabQuoteObjectFromEntry } from "@/lib/schwab/quoteEntry";
 import type { SchwabQuotesResponse } from "@/lib/schwab/quotesFetch";
 
 import type { PhoneQuote } from "@/lib/phoneCharts/protocol";
+import { phoneQuoteTimeIso } from "@/lib/phoneCharts/quoteTime";
 
 function asNumber(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -17,6 +18,44 @@ function positive(value: number | null): number | null {
   return value != null && value > 0 ? value : null;
 }
 
+function layer(value: unknown): Record<string, unknown> | null {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  return null;
+}
+
+/** Quote layer only. Extended clocks stay on the extended layer so a stale print cannot inherit the other. */
+function quoteClock(entry: unknown): Record<string, unknown> | null {
+  const root = layer(entry);
+  if (!root) return null;
+  return layer(root.quote) ?? root;
+}
+
+/**
+ * Clock of mark/last on the quote layer.
+ * A mark that matches the last trade uses `quote.tradeTime`; a mark that differs uses `quote.quoteTime`.
+ * Last alone uses `quote.tradeTime`. Extended clocks are not read here.
+ */
+function regularPriceTime(clock: Record<string, unknown> | null): string | null {
+  if (!clock) return null;
+  const last = positive(asNumber(clock.lastPrice));
+  const mark = positive(asNumber(clock.mark));
+  if (mark == null && last == null) return null;
+  if (mark != null) {
+    const sameTrade = last != null && Math.abs(mark - last) < 0.0005;
+    return phoneQuoteTimeIso(sameTrade ? clock.tradeTime : clock.quoteTime);
+  }
+  return phoneQuoteTimeIso(clock.tradeTime);
+}
+
+function extendedPriceTime(entry: unknown): string | null {
+  const extended = layer(layer(entry)?.extended);
+  if (!extended) return null;
+  const last = positive(asNumber(extended.lastPrice));
+  if (last != null) return phoneQuoteTimeIso(extended.tradeTime);
+  if (positive(asNumber(extended.mark)) != null) return phoneQuoteTimeIso(extended.quoteTime);
+  return null;
+}
+
 export function emptyPhoneQuote(updatedAt: string): PhoneQuote {
   return {
     mark: null,
@@ -25,6 +64,8 @@ export function emptyPhoneQuote(updatedAt: string): PhoneQuote {
     change: null,
     changePercent: null,
     extendedPrice: null,
+    priceTime: null,
+    extendedPriceTime: null,
     updatedAt,
   };
 }
@@ -50,6 +91,8 @@ export function phoneQuoteFromSchwabEntry(entry: unknown, updatedAt: string): Ph
     change,
     changePercent,
     extendedPrice: extendedPriceFromSchwabEntry(entry),
+    priceTime: regularPriceTime(quoteClock(entry)),
+    extendedPriceTime: extendedPriceTime(entry),
     updatedAt,
   };
 }

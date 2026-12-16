@@ -226,6 +226,66 @@ describe("phone stale fallback", () => {
   });
 });
 
+describe("phone candles stay on the bundle", () => {
+  it("serves the bundle bars and does not paint the quote onto the last candle", async () => {
+    const kv = memoryKv();
+    const five = Date.parse("2026-12-16T22:45:00.000Z") / 1000;
+    const stray = Date.parse("2026-12-16T22:49:07.000Z") / 1000;
+    const now = Date.parse("2026-12-16T22:49:00.000Z");
+    const bar = { time: five, open: 147.1544, high: 147.3, low: 147.15, close: 147.15, volume: 10 };
+    const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+    const push: PhonePush = {
+      snapshot: {
+        asOf: new Date(now).toISOString(),
+        book: [{ symbol: "SPCX", bucket: ">15%", lines: [] }],
+        watchlist: [],
+        quotes: {
+          SPCX: {
+            mark: 147.2,
+            last: 147.09,
+            close: 149.25,
+            change: -2.05,
+            changePercent: -0.0137,
+            extendedPrice: 150.21,
+            extendedPriceTime: "2026-12-16T21:12:00.000Z",
+            updatedAt: new Date(now).toISOString(),
+          },
+        },
+      },
+      candles: {
+        SPCX: {
+          "5m": {
+            asOf: new Date(five * 1000).toISOString(),
+            bars: [bar, { time: stray, open: 150.21, high: 150.21, low: 150.21, close: 150.21, volume: 0 }],
+          },
+        },
+      },
+    };
+    const stored = await handlePhoneApi(
+      new Request("https://charts.pages.dev/api/push", { method: "POST", headers, body: JSON.stringify(push) }),
+      envFor(kv),
+    );
+    assert.equal(stored.status, 200);
+    let yahoo = 0;
+    const response = await handlePhoneApi(new Request("https://charts.pages.dev/api/candles?symbol=SPCX&interval=5m"), envFor(kv), {
+      now: () => now,
+      fetchYahoo: async () => {
+        yahoo += 1;
+        return null;
+      },
+    });
+    const body = await response.json();
+    assert.equal(body.source, "bridge");
+    assert.equal(yahoo, 0);
+    assert.equal(body.bars.length, 1);
+    assert.equal(body.bars[0].time, five);
+    assert.equal(body.bars[0].open, 147.1544);
+    assert.equal(body.bars[0].high, 147.3);
+    assert.equal(body.bars[0].low, 147.15);
+    assert.equal(body.bars[0].close, 147.15);
+  });
+});
+
 describe("phone push delivery", () => {
   it("skips when the url or token is unset and does not throw when the request fails", async () => {
     let called = false;

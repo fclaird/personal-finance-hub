@@ -19,6 +19,7 @@ import {
   type PhoneQuote,
   type PhoneSnapshot,
 } from "@/lib/phoneCharts/protocol";
+import { phoneQuoteTimeIso } from "@/lib/phoneCharts/quoteTime";
 
 const SENSITIVE_KEYS = new Set([
   "quantity",
@@ -93,6 +94,8 @@ function parseQuotes(raw: unknown): Record<string, PhoneQuote> | undefined {
     if (!symbol || !value || typeof value !== "object" || Array.isArray(value)) continue;
     const row = value as Record<string, unknown>;
     if (typeof row.updatedAt !== "string" || !Number.isFinite(Date.parse(row.updatedAt))) continue;
+    const priceTime = phoneQuoteTimeIso(row.priceTime);
+    const extendedPriceTime = phoneQuoteTimeIso(row.extendedPriceTime);
     out[symbol] = {
       mark: price(row.mark),
       last: price(row.last),
@@ -100,6 +103,8 @@ function parseQuotes(raw: unknown): Record<string, PhoneQuote> | undefined {
       change: num(row.change),
       changePercent: num(row.changePercent),
       extendedPrice: price(row.extendedPrice),
+      ...(priceTime ? { priceTime } : {}),
+      ...(extendedPriceTime ? { extendedPriceTime } : {}),
       updatedAt: row.updatedAt,
     };
   }

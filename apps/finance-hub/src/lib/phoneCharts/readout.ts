@@ -1,3 +1,4 @@
+import { addDaysIso, addMonthsIso, nyParts, zonedUtcSeconds } from "@/lib/charts/bars";
 import { listExtendedPhase, extendedSessionChange, type ListExtendedPhase } from "@/lib/charts/extendedQuote";
 import { dayChange, type DayChange } from "@/lib/charts/symbolList";
 import type { ChartCandle } from "@/lib/charts/types";
@@ -43,14 +44,29 @@ export function calendarBarIsCurrent(interval: PhoneInterval, barTime: string, n
   return false;
 }
 
+/** Extended print outside the cash session, otherwise the mark (last when mark is missing). */
+function usesExtendedPrint(quote: PhoneQuote, now: Date): boolean {
+  return listExtendedPhase(now) !== "regular" && positive(quote.extendedPrice) != null;
+}
+
 /** Price written onto the last bar: extended print outside the cash session, otherwise the mark. */
 export function candlePatchPrice(quote: PhoneQuote | null | undefined, now: Date): number | null {
   if (!quote) return null;
-  if (listExtendedPhase(now) !== "regular") {
-    const extended = positive(quote.extendedPrice);
-    if (extended) return extended;
-  }
+  if (usesExtendedPrint(quote, now)) return positive(quote.extendedPrice);
   return positive(quote.mark) ?? positive(quote.last);
+}
+
+/**
+ * Clock of the price `candlePatchPrice` selected.
+ * The fetch time on `updatedAt` is not a trade time and is not used.
+ */
+export function candlePatchTimeMs(quote: PhoneQuote | null | undefined, now: Date): number | null {
+  if (!quote) return null;
+  const raw = usesExtendedPrint(quote, now) ? quote.extendedPriceTime : quote.priceTime;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw !== "string" || raw.trim() === "") return null;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : null;
 }
 
 export function barAcceptsLivePrice(bar: ChartCandle, interval: PhoneInterval, nowMs: number): boolean {
@@ -62,19 +78,62 @@ export function barAcceptsLivePrice(bar: ChartCandle, interval: PhoneInterval, n
   return calendarBarIsCurrent(interval, bar.time, nowMs);
 }
 
+function nyMidnightMs(iso: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const [year, month, day] = iso.split("-").map(Number);
+  if (!year || !month || !day) return null;
+  return zonedUtcSeconds(year, month, day, 0, 0) * 1000;
+}
+
 /**
- * Move the last bar's close to the live print when that bar is the current one.
- * A series that stopped on an older session is left alone.
+ * Half-open window the last bar covers.
+ * 5m is [open, open+5m). 60m is [open, open+60m), except the last regular bar,
+ * which starts at 15:30 ET and ends at 16:00. Extended 60m bars stay hourly.
+ * Daily, weekly, and monthly bars cover their New York calendar period.
+ */
+function barWindowMs(bar: ChartCandle, interval: PhoneInterval): { startMs: number; endMs: number } | null {
+  if (typeof bar.time === "number") {
+    if (!Number.isFinite(bar.time)) return null;
+    const startMs = bar.time * 1000;
+    if (interval === "5m") return { startMs, endMs: startMs + 5 * 60 * 1000 };
+    if (interval === "60m") {
+      const spanMin = nyParts(bar.time).minutes === 15 * 60 + 30 ? 30 : 60;
+      return { startMs, endMs: startMs + spanMin * 60 * 1000 };
+    }
+    return null;
+  }
+  if (interval !== "1d" && interval !== "1wk" && interval !== "1mo") return null;
+  const startMs = nyMidnightMs(bar.time);
+  if (startMs == null) return null;
+  const endDate = interval === "1d" ? addDaysIso(bar.time, 1) : interval === "1wk" ? addDaysIso(bar.time, 7) : addMonthsIso(bar.time, 1);
+  const endMs = nyMidnightMs(endDate);
+  if (endMs == null || !(endMs > startMs)) return null;
+  return { startMs, endMs };
+}
+
+/** The print is inside the bar and later than the bar's own open. A print at the open is already in the bar. */
+function printBelongsOnBar(bar: ChartCandle, interval: PhoneInterval, priceTimeMs: number): boolean {
+  const window = barWindowMs(bar, interval);
+  if (!window || !Number.isFinite(priceTimeMs)) return false;
+  return priceTimeMs > window.startMs && priceTimeMs < window.endMs;
+}
+
+/**
+ * Move the last bar's close to the live print when that print's own clock falls
+ * inside the bar and is newer than the bar open. A missing clock leaves the bar
+ * alone. A series that stopped on an older session is left alone.
  */
 export function patchLastCandle(
   bars: readonly ChartCandle[],
   price: number | null,
   interval: PhoneInterval,
   nowMs: number,
+  priceTimeMs: number | null,
 ): ChartCandle[] {
   if (price == null || !(price > 0) || bars.length === 0) return bars.slice();
   const last = bars[bars.length - 1]!;
   if (!barAcceptsLivePrice(last, interval, nowMs)) return bars.slice();
+  if (priceTimeMs == null || !printBelongsOnBar(last, interval, priceTimeMs)) return bars.slice();
   const next = bars.slice();
   next[next.length - 1] = {
     ...last,

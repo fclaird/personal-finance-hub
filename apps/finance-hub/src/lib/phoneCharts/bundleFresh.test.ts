@@ -66,6 +66,7 @@ function quote(symbolMark = 146.75): PhoneQuote {
     change: symbolMark - 144.76,
     changePercent: (symbolMark - 144.76) / 144.76,
     extendedPrice: 147.1,
+    priceTime: "2026-12-14T16:52:00.000Z",
     updatedAt: PUSH_AS_OF,
   };
 }
