@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 
+import { withDeadline } from "@/lib/async/deadline";
 import { aggregateCandles, nyParts } from "@/lib/charts/bars";
 import { cacheIsFresh, readCacheMeta, readStoredCandles, writeStoredCandles } from "@/lib/charts/candleStore";
 import { fetchSchwabChartCandles } from "@/lib/charts/schwabOhlcv";
@@ -14,7 +15,12 @@ export type ChartLoad = {
   candles: ChartCandle[];
   meta: ChartQuoteMeta;
   fromCache: boolean;
+  /** True when the response is stored candles because the live fetch did not finish. */
+  stale: boolean;
 };
+
+/** Schwab price history shares a queue with the scheduler. Do not wait on it past this. */
+export const CHART_REFRESH_TIMEOUT_MS = 20_000;
 
 const EMPTY_META: ChartQuoteMeta = {
   name: null,
@@ -36,6 +42,8 @@ export type ChartCandleSource = {
   now?: () => number;
   fetchSchwab?: (symbol: string, interval: StorageInterval, nowMs: number) => Promise<ChartCandle[]>;
   fetchYahoo?: (symbol: string, interval: StorageInterval) => Promise<{ candles: ChartCandle[]; meta: ChartQuoteMeta }>;
+  /** Test seam. Production uses CHART_REFRESH_TIMEOUT_MS. */
+  timeoutMs?: number;
 };
 
 /** True while a live session should have a bar from the last few minutes, or the last bar is today's daily. */
@@ -135,19 +143,25 @@ export async function loadChartCandles(
   let candles = cached;
   let meta = metaRow?.meta ?? EMPTY_META;
   let fromCache = true;
+  let stale = false;
   if (!cacheIsFresh(metaRow?.fetchedAt ?? null, storage, nowMs) || cached.length === 0) {
     try {
-      const fetched = await refreshMerged(db, symbol, storage, cached, meta, nowMs, source);
+      const fetched = await withDeadline(source.timeoutMs ?? CHART_REFRESH_TIMEOUT_MS, () =>
+        refreshMerged(db, symbol, storage, cached, meta, nowMs, source),
+      );
       if (fetched.candles !== cached) {
         candles = fetched.candles;
         meta = fetched.meta;
         fromCache = false;
+      } else if (cached.length > 0) {
+        stale = true;
       }
     } catch (error) {
       logError(`chart_yahoo_${symbol}_${storage}`, error);
       if (candles.length === 0) throw error;
+      stale = true;
     }
   }
   const view = interval === "1wk" || interval === "1mo" ? aggregateCandles(candles, interval) : candles;
-  return { symbol, interval, candles: view, meta, fromCache };
+  return { symbol, interval, candles: view, meta, fromCache, stale };
 }

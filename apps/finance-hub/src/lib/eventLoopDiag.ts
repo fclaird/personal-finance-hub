@@ -5,6 +5,8 @@ import path from "node:path";
 import { monitorEventLoopDelay, PerformanceObserver, type IntervalHistogram } from "node:perf_hooks";
 import { Worker } from "node:worker_threads";
 
+import { logLine } from "@/lib/log";
+
 /** Log a lag spike when the 10s p99 crosses this. */
 export const EVENT_LOOP_LAG_P99_MS = 500;
 /** Soak harness fails above these. Logged on every 10s window that crosses either. */
@@ -75,6 +77,19 @@ export function bridgeLog(message: string, env: NodeJS.ProcessEnv = process.env)
 export function inflightJobs(): InflightJob[] {
   return [...inflight.values()];
 }
+
+/** Age of the oldest tracked job. Zero when nothing is in flight. */
+export function oldestInflightAgeMs(now = Date.now()): number {
+  let oldest = 0;
+  for (const job of inflight.values()) {
+    const age = now - job.startedAt;
+    if (age > oldest) oldest = age;
+  }
+  return oldest;
+}
+
+/** Inner scheduler steps. The outer tick has its own longer watchdog. */
+export const TRACKED_JOB_TIMEOUT_MS = 120_000;
 
 export function formatInflight(jobs: InflightJob[], now = Date.now()): string {
   if (jobs.length === 0) return "none";
@@ -186,20 +201,57 @@ export function yahooChartFromSlim(slim: YahooChartSlim | null): Record<string, 
 /**
  * Record a scheduled job. Start and end both go to bridge.log so a lag line
  * can name whoever is still in flight.
+ * `timeoutMs` 0 waits for the job (the scheduler watchdog covers that case).
+ * Any other value abandons the await, logs `job_timeout`, and drops this
+ * entry so a promise that never settles cannot stay in the lag line.
+ * The job function itself keeps running; a late rejection is ignored.
  */
-export async function runTracked<T>(name: string, fn: () => Promise<T> | T): Promise<T> {
+export async function runTracked<T>(
+  name: string,
+  fn: () => Promise<T> | T,
+  timeoutMs = TRACKED_JOB_TIMEOUT_MS,
+): Promise<T> {
   const startedAt = Date.now();
   const key = `${name}:${startedAt}:${inflight.size}`;
   inflight.set(key, { name, startedAt });
   bridgeLog(`job_start name=${name} start=${new Date(startedAt).toISOString()}`);
+  const work = Promise.resolve().then(fn);
+  work.then(
+    () => {},
+    () => {},
+  );
+  let timedOut = false;
+  let timer: NodeJS.Timeout | undefined;
   try {
-    return await fn();
+    if (!(timeoutMs > 0)) return await work;
+    return await new Promise<T>((resolve, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        const line = `job_timeout name=${name} ms=${Date.now() - startedAt}`;
+        logLine(line);
+        bridgeLog(line);
+        reject(new Error(line));
+      }, timeoutMs);
+      work.then(
+        (value) => {
+          if (timer) clearTimeout(timer);
+          resolve(value);
+        },
+        (err) => {
+          if (timer) clearTimeout(timer);
+          reject(err);
+        },
+      );
+    });
   } finally {
-    const endedAt = Date.now();
+    if (timer) clearTimeout(timer);
     inflight.delete(key);
-    bridgeLog(
-      `job_end name=${name} start=${new Date(startedAt).toISOString()} end=${new Date(endedAt).toISOString()} ms=${endedAt - startedAt}`,
-    );
+    if (!timedOut) {
+      const endedAt = Date.now();
+      bridgeLog(
+        `job_end name=${name} start=${new Date(startedAt).toISOString()} end=${new Date(endedAt).toISOString()} ms=${endedAt - startedAt}`,
+      );
+    }
   }
 }
 

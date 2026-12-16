@@ -1,13 +1,10 @@
-import { execFile } from "node:child_process";
 import path from "node:path";
-import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 
 import { sessionDate } from "@/lib/charts/bars";
 import type { ChartCandle, ChartQuoteMeta, ExtendedQuote } from "@/lib/charts/types";
 import { yahooChartSymbol } from "@/lib/market/yahooChartFetch";
-
-const execFileAsync = promisify(execFile);
+import { curlDeadlineArgs, execFileWithTimeout, fetchWithTimeout } from "@/lib/net/upstream";
 
 export type StorageInterval = "1d" | "5m" | "15m" | "60m";
 
@@ -176,21 +173,24 @@ export function yahooChartUrl(symbol: string, interval: StorageInterval): string
 
 async function fetchBytes(url: string): Promise<Uint8Array | null> {
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await execFileWithTimeout(
       "curl",
-      ["-sS", "--max-time", "20", "-H", "User-Agent: Mozilla/5.0", "-H", "Accept: application/json", url],
-      { maxBuffer: 12 * 1024 * 1024, encoding: "buffer" },
+      ["-sS", ...curlDeadlineArgs(), "-H", "User-Agent: Mozilla/5.0", "-H", "Accept: application/json", url],
+      { maxBuffer: 12 * 1024 * 1024, binary: true },
     );
     const bytes = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
     if (bytes.byteLength === 0) return null;
     return bytes;
   } catch {
-    const resp = await fetch(url, {
-      headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!resp.ok) return null;
-    return new Uint8Array(await resp.arrayBuffer());
+    try {
+      const resp = await fetchWithTimeout(url, {
+        headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
+      });
+      if (!resp.ok) return null;
+      return new Uint8Array(await resp.arrayBuffer());
+    } catch {
+      return null;
+    }
   }
 }
 

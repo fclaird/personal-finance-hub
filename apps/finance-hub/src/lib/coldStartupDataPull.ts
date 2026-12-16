@@ -14,6 +14,7 @@ declare global {
         lastTickAt: number;
         lastCheckpointAt: number;
         inFlight: boolean;
+        inFlightSince: number | null;
         overlapSkips: number;
         ticksStarted: number;
         stopGuard: (() => void) | null;

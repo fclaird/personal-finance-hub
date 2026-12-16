@@ -11,7 +11,26 @@ export const APP_LOG_MAX_BYTES = 8 * 1024 * 1024;
 /** One append cannot carry a Schwab HTML/JSON body. */
 export const APP_LOG_LINE_MAX_CHARS = 400;
 
-function getLogPath() {
+function explicitLogPath(): string | null {
+  const override = process.env.FINANCE_HUB_APP_LOG;
+  if (!override || override === "0" || override === "1" || override === "off") return null;
+  return override;
+}
+
+function runningUnderTestRunner(): boolean {
+  if (process.env.FINANCE_HUB_APP_LOG === "0" || process.env.FINANCE_HUB_APP_LOG === "off") return true;
+  const args = [...process.execArgv, ...process.argv];
+  return args.some((arg) => arg === "--test" || arg.startsWith("--test="));
+}
+
+/**
+ * Real app log, a path from FINANCE_HUB_APP_LOG, or null when this process is a test.
+ * `npm test` used to append glance_cache_warm failures to ~/.local/share/finance-hub/logs/app.log.
+ */
+export function resolveAppLogPath(): string | null {
+  const explicit = explicitLogPath();
+  if (explicit) return explicit;
+  if (runningUnderTestRunner()) return null;
   return path.join(getAppDataDir(), "logs", "app.log");
 }
 
@@ -54,8 +73,10 @@ export function appendAppLog(logPath: string, message: string, maxBytes = APP_LO
 }
 
 export function logLine(message: string) {
+  const logPath = resolveAppLogPath();
+  if (!logPath) return;
   try {
-    appendAppLog(getLogPath(), message);
+    appendAppLog(logPath, message);
   } catch {
     // Best-effort logging only.
   }

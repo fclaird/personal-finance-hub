@@ -20,6 +20,7 @@ export type CandleLoad = {
   candles: ChartCandle[];
   meta: ChartQuoteMeta;
   fromCache: boolean;
+  stale?: boolean;
 };
 
 export type CandleLoader = (symbol: string, interval: ChartInterval) => Promise<CandleLoad>;

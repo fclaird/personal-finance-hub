@@ -99,6 +99,13 @@ describe("dev watchdog", () => {
     assert.equal(healthProbeFailure(null, 100), "unresponsive");
     assert.equal(healthProbeFailure({ ok: true, memory: { heapUsed: 50 } }, 100), null);
     assert.equal(healthProbeFailure({ ok: true, memory: { heapUsed: 200 } }, 100), "heap");
+    assert.equal(
+      healthProbeFailure(
+        { ok: true, degraded: true, memory: { heapUsed: 50 }, scheduler: { inFlight: true, inFlightAgeMs: 86_400_000 } },
+        100,
+      ),
+      null,
+    );
   });
 
   it("collects only descendants, children first", () => {

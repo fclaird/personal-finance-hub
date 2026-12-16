@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { buildHealthReport, countOpenHandles, type HealthSchedulerSnapshot } from "./healthReport";
+import { buildHealthReport, countOpenHandles, SCHEDULER_STUCK_AFTER_MS, type HealthSchedulerSnapshot } from "./healthReport";
 
 const scheduler: HealthSchedulerSnapshot = {
   started: true,
@@ -35,6 +35,8 @@ describe("buildHealthReport", () => {
     assert.equal(report.handles.requests, 2);
     assert.equal(report.scheduler.overlapSkips, 42);
     assert.equal(report.scheduler.inFlight, true);
+    assert.equal(report.degraded, false);
+    assert.equal(report.scheduler.inFlightAgeMs, 0);
     assert.equal(report.walBytes, 4096);
     assert.equal("dbPath" in report, false);
   });
@@ -52,6 +54,36 @@ describe("buildHealthReport", () => {
       dbPath: "/tmp/finance-hub.sqlite",
     });
     assert.equal(report.dbPath, "/tmp/finance-hub.sqlite");
+  });
+
+  it("flags a stuck scheduler job without dropping ok", () => {
+    const stuck = buildHealthReport({
+      vitals: {
+        pid: 1,
+        uptimeSec: 90_000,
+        memory: { rss: 1, heapUsed: 1, heapTotal: 1, external: 0 },
+        handles: { active: 1, requests: 0 },
+      },
+      scheduler: { ...scheduler, inFlightAgeMs: SCHEDULER_STUCK_AFTER_MS + 1 },
+      latestMigration: null,
+    });
+    assert.equal(stuck.ok, true);
+    assert.equal(stuck.degraded, true);
+    assert.equal(stuck.scheduler.inFlightAgeMs, SCHEDULER_STUCK_AFTER_MS + 1);
+
+    const abandoned = buildHealthReport({
+      vitals: {
+        pid: 1,
+        uptimeSec: 90_000,
+        memory: { rss: 1, heapUsed: 1, heapTotal: 1, external: 0 },
+        handles: { active: 1, requests: 0 },
+      },
+      scheduler: { ...scheduler, inFlight: false, inFlightAgeMs: 0, oldestJobAgeMs: SCHEDULER_STUCK_AFTER_MS + 5 },
+      latestMigration: null,
+    });
+    assert.equal(abandoned.ok, true);
+    assert.equal(abandoned.degraded, true);
+    assert.equal(abandoned.scheduler.oldestJobAgeMs, SCHEDULER_STUCK_AFTER_MS + 5);
   });
 
   it("counts live process handles", () => {

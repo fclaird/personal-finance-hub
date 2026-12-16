@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { readCachedLatestMigration } from "@/lib/db";
 import { readWalFileBytes } from "@/lib/dbPragmas";
+import { oldestInflightAgeMs } from "@/lib/eventLoopDiag";
 import { buildHealthReport, readProcessVitals } from "@/lib/healthReport";
 import { getDbPath } from "@/lib/paths";
 import { quoteCacheSize } from "@/lib/schwab/quotesFetch";
@@ -27,6 +28,8 @@ export async function GET() {
         lastTickAt: scheduler.lastTickAt,
         lastSlowRunAt: scheduler.lastSlowRunAt,
         lastAccountValueRunAt: scheduler.lastAccountValueRunAt,
+        inFlightAgeMs: scheduler.inFlightAgeMs,
+        oldestJobAgeMs: oldestInflightAgeMs(),
       },
       latestMigration: readCachedLatestMigration(),
       walBytes: readWalFileBytes(getDbPath()),

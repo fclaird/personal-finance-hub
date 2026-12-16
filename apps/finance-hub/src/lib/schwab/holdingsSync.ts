@@ -315,6 +315,9 @@ export async function runSchwabHoldingsSync(
 
     const mode = opts?.dataMode ?? "schwab";
     try {
+      // These price-history calls share the market-data queue with chart candles.
+      // This is the first await after holding_snapshots_pruned. A fetch that never
+      // settled left schwab_holdings (and every later candle request) pending.
       await ensureBenchmarkHistory("SPY");
       await ensureBenchmarkHistory("QQQ");
       await ensureBenchmarkHistory("IWM");

@@ -55,7 +55,11 @@ export function planRestart({ pid, cwd, root, selfPid, command, childCommands })
   return { ok: true, pid: child };
 }
 
-/** Health answered, but the dev heap has grown past the watchdog cap. */
+/**
+ * Health answered, but the dev heap has grown past the watchdog cap.
+ * `degraded: true` is still ok. A stuck scheduler must not make launchd
+ * kill the process; the tick watchdog already abandoned the job.
+ */
 export function healthProbeFailure(report, heapLimitBytes) {
   if (!report || report.ok !== true) return "unresponsive";
   const heap = report.memory && report.memory.heapUsed;

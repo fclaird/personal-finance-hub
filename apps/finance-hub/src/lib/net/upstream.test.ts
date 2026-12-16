@@ -60,4 +60,26 @@ describe("upstream deadlines", () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  it("rejects when headers arrive and the body never ends", async () => {
+    const sockets = new Set<Socket>();
+    const server = http.createServer((req, res) => {
+      req.resume();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.write('{"ok":');
+    });
+    server.on("connection", (socket) => {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+    });
+    const port = await listen(server);
+    try {
+      const started = Date.now();
+      await assert.rejects(fetchWithTimeout(`http://127.0.0.1:${port}/pricehistory`, {}, 80), /timeout after 80ms/);
+      assert.ok(Date.now() - started < 1_500);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });
