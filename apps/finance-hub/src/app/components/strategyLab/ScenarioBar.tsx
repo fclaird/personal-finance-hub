@@ -44,14 +44,23 @@ export function ScenarioBar({
   const [note, setNote] = useState<string | null>(null);
   const [snapshots, setSnapshots] = useState<{ id: string; summary: string }[]>([]);
   const [snapshotId, setSnapshotId] = useState("");
+  const listedSnapshots = symbol.trim() ? snapshots : [];
 
   useEffect(() => {
-    void fetch(`/api/strategy-lab/snapshots?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" })
+    const sym = symbol.trim();
+    if (!sym) return;
+    let cancelled = false;
+    void fetch(`/api/strategy-lab/snapshots?symbol=${encodeURIComponent(sym)}`, { cache: "no-store" })
       .then((resp) => resp.json())
       .then((body: { ok?: boolean; snapshots?: { id: string; summary: string }[] }) => {
-        if (body.ok) setSnapshots(body.snapshots ?? []);
+        if (!cancelled && body.ok) setSnapshots(body.snapshots ?? []);
       })
-      .catch(() => setSnapshots([]));
+      .catch(() => {
+        if (!cancelled) setSnapshots([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [symbol, note]);
 
   useEffect(() => {
@@ -210,7 +219,7 @@ export function ScenarioBar({
           className={`mt-1 block max-w-56 px-2 py-1.5 text-sm ${labControl}`}
         >
           <option value="">Choose</option>
-          {snapshots.map((item) => (
+          {listedSnapshots.map((item) => (
             <option key={item.id} value={item.id}>
               {item.summary}
             </option>
