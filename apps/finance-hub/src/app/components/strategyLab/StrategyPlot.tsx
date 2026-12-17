@@ -219,6 +219,7 @@ export function StrategyPlot({
   chartSize = "fit",
   onChartSize,
   stockBasis = "capital",
+  pnlAdjust,
 }: {
   title: string;
   metric: string;
@@ -258,10 +259,12 @@ export function StrategyPlot({
   onChartSize?: (size: ChartSize) => void;
   /** Session-only. Capital is the sized stock line. Hundred is 100 shares, the synthetic scale. */
   stockBasis?: "capital" | "hundred";
+  /** Remap plotted P&L. Does not change the stored curves or the scenario. */
+  pnlAdjust?: (curve: CurveView, spot: number, pnl: number) => number;
 }) {
   const rows = useMemo(
-    () => rowsOverride ?? buildChartRows(evaluation, curves, chrome.showStock, stockBasis),
-    [rowsOverride, evaluation, curves, chrome.showStock, stockBasis],
+    () => rowsOverride ?? buildChartRows(evaluation, curves, chrome.showStock, stockBasis, pnlAdjust),
+    [rowsOverride, evaluation, curves, chrome.showStock, stockBasis, pnlAdjust],
   );
   const frame = useMemo(
     () => chartFrame(rows, curves, evaluation.spotWindow, chrome.yAxis, profitCrossovers, role === "pnl" ? "profit" : "data", evaluation.spot),
@@ -833,6 +836,7 @@ function buildChartRows(
   curves: readonly CurveView[],
   showStock: boolean,
   stockBasis: "capital" | "hundred",
+  pnlAdjust?: (curve: CurveView, spot: number, pnl: number) => number,
 ): ChartRow[] {
   const priced = evaluation.structures.filter(isPlottableStructure);
   const spots = evaluation.axis.length > 0 ? evaluation.axis : (priced[0]?.curves[0]?.points.map((point) => point.spot) ?? []);
@@ -844,7 +848,8 @@ function buildChartRows(
       const points = priced
         .find((item) => item.spec.id === curve.structureId)
         ?.curves.find((item) => item.horizonId === curve.horizonId)?.points;
-      const pnl = points ? samplePnl(points, spot) : null;
+      const sampled = points ? samplePnl(points, spot) : null;
+      const pnl = sampled == null ? null : pnlAdjust ? pnlAdjust(curve, spot, sampled) : sampled;
       if (pnl != null) row[curve.key] = pnl;
     }
     if (stock) {

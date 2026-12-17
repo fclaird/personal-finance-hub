@@ -909,6 +909,11 @@ export function packageCostOf(row: {
   return structurePackageCost(row.legs, row.debit, row.risk, row.spec.capitalOverride).cost;
 }
 
+/** Stock is marked at spot and has no vol. Only an option missing IV blocks a pre-expiry curve. */
+function optionMissingIv(legs: readonly PricedLeg[]): boolean {
+  return legs.some((leg) => leg.instrument !== "stock" && leg.iv == null);
+}
+
 function attachCurves(
   priced: readonly PricedStructure[],
   horizons: readonly HorizonView[],
@@ -925,7 +930,7 @@ function attachCurves(
       .filter((h) => h.structureId == null || h.structureId === structure.spec.id)
       .map((h) => {
         const settled = calendarDaysBetween(h.date, structure.spec.expiry) <= 0;
-        if (!settled && structure.legs.some((leg) => leg.iv == null)) return null;
+        if (!settled && optionMissingIv(structure.legs)) return null;
         const points = axis.map((spot) => {
           const value = markAt(
             chain,
@@ -946,10 +951,11 @@ function attachCurves(
         return { horizonId: h.id, points };
       })
       .filter((c): c is { horizonId: string; points: CurvePoint[] } => c != null);
+    const horizonsSettled = horizons.every((h) => calendarDaysBetween(h.date, structure.spec.expiry) <= 0);
     if (
       warnMissingIv &&
-      structure.legs.some((leg) => leg.iv == null) &&
-      !structure.legs.every((leg) => leg.iv != null || horizons.every((h) => calendarDaysBetween(h.date, structure.spec.expiry) <= 0))
+      optionMissingIv(structure.legs) &&
+      !structure.legs.every((leg) => leg.instrument === "stock" || leg.iv != null || horizonsSettled)
     ) {
       issues.push({
         severity: "warn",
@@ -1089,7 +1095,8 @@ export function evaluateLab(lab: LabScenario, chain: OptionChain): LabEvaluation
     }
     const midPerShare = netFromLegs(quoted.legs, "mid");
     const naturalPerShare = netFromLegs(quoted.legs, "natural");
-    if (spec.entry.kind === "natural" && naturalPerShare == null) {
+    const stockOnly = spec.legs.every((leg) => leg.instrument === "stock");
+    if (spec.entry.kind === "natural" && !stockOnly && naturalPerShare == null) {
       issues.push({
         severity: "warn",
         structureId: spec.id,
@@ -1104,13 +1111,15 @@ export function evaluateLab(lab: LabScenario, chain: OptionChain): LabEvaluation
       issues.push({ severity: "block", structureId: spec.id, code: "no-entry", message: "No entry price." });
       continue;
     }
-    const usedPerShare = fromBook
+    let usedPerShare = fromBook
       ? fromBook.optionPerShare
       : spec.entry.kind === "limit"
         ? spec.entry.netPerShare
         : spec.entry.kind === "natural"
           ? naturalPerShare
           : midPerShare;
+    // Shares have no option mid. The package debit is the share average.
+    if (usedPerShare == null && stockOnly && stockEntryDollars(spec.legs) !== 0) usedPerShare = 0;
     if (usedPerShare == null) {
       blocked.push({ status: "blocked", spec, reason: "No entry price." });
       issues.push({ severity: "block", structureId: spec.id, code: "no-entry", message: "No entry price." });
