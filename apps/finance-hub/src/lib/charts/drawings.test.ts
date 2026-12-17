@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { DEFAULT_INDICATORS, sanitizeIndicatorSettings } from "@/lib/charts/indicatorSettings";
-import { distToSegment, fibPrices, hexToRgba, parallelEnd, parseDrawingDocument, snapToOhlc } from "@/lib/charts/drawings";
+import { distToSegment, drawingsOnChart, fibPrices, hexToRgba, parallelEnd, parseDrawingDocument, snapToOhlc } from "@/lib/charts/drawings";
 
 describe("drawing geometry", () => {
   it("computes fib prices from the two anchors", () => {
@@ -84,6 +84,39 @@ describe("drawing geometry", () => {
       ],
     });
     assert.equal(extended?.drawings[0]?.type === "trend" ? extended.drawings[0].extend : null, "both");
+  });
+
+  it("keeps every drawing when the chart interval changes", () => {
+    const saved = parseDrawingDocument({
+      version: 1,
+      locked: false,
+      hidden: false,
+      drawings: [
+        {
+          id: "daily",
+          type: "trend",
+          a: { time: "2024-01-02", price: 100 },
+          b: { time: "2024-02-02", price: 120 },
+          color: "#E4E4E7",
+          width: 2,
+          dash: "solid",
+        },
+        {
+          id: "intra",
+          type: "ray",
+          a: { time: 1_704_196_200, price: 10 },
+          b: { time: 1_704_199_200, price: 11 },
+          color: "#E4E4E7",
+          width: 1,
+          dash: "solid",
+        },
+      ],
+    });
+    assert.ok(saved);
+    assert.deepEqual(
+      drawingsOnChart(saved.drawings).map((drawing) => drawing.id),
+      ["daily", "intra"],
+    );
   });
 });
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { snapToOhlc, type Drawing, type DrawPoint, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
+import { drawingsOnChart, snapToOhlc, type Drawing, type DrawPoint, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import type { IndicatorVisibility, LineWidthSetting } from "@/lib/charts/indicatorSettings";
 import type { ChartModel } from "@/lib/charts/model";
 import type { ExpiryGuide } from "@/lib/charts/model";
@@ -10,7 +10,8 @@ import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT 
 import type { ChartTool } from "@/lib/charts/tools";
 import { strikeMark, type BookOverlay } from "@/lib/charts/bookOverlay";
 import type { ProfileBin } from "@/lib/charts/volumeProfile";
-import { barsAfterOrigin, drawTimeFromLogical, shiftDrawTime } from "@/lib/charts/futureDraw";
+import { coordinateFromLogical, drawingLogicalIndex, shiftDrawingAnchor } from "@/lib/charts/drawingAlign";
+import { drawTimeFromLogical } from "@/lib/charts/futureDraw";
 import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintExpiryLines, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
 import type { SessionShade } from "@/lib/charts/extendedHours";
@@ -353,7 +354,7 @@ export function ChartStage(props: StageProps) {
         down: current.settingsVisible.profileDown,
       });
     }
-    const drawings = current.drawingsHidden ? [] : current.drawings;
+    const drawings = current.drawingsHidden ? [] : drawingsOnChart(current.drawings);
     const pending = draftRef.current;
     const preview = pending && pending.kind === current.tool ? previewDrawing(pending, current.pen) : null;
     paintDrawings(ctx, preview ? drawings.concat(preview) : drawings, selectedId, p);
@@ -700,18 +701,15 @@ function coordinateForTime(
   time: ChartTime,
   current: { model: ChartModel; interval: ChartInterval },
 ): number | null {
-  try {
-    const direct = bag.chart.timeScale().timeToCoordinate(time as never);
-    if (direct != null) return direct;
-  } catch {
-    // A time that is not on the series throws or returns null. Step past the last bar below.
-  }
-  const times = current.model.times;
-  const origin = times[times.length - 1];
-  if (origin == null) return null;
-  const ahead = barsAfterOrigin(origin, time, current.interval);
-  if (ahead == null || ahead <= 0) return null;
-  return bag.chart.timeScale().logicalToCoordinate((times.length - 1 + ahead) as never);
+  const index = drawingLogicalIndex(time, current.model.times, current.interval);
+  if (index == null) return null;
+  return coordinateFromLogical(index, (logical) => {
+    try {
+      return bag.chart.timeScale().logicalToCoordinate(logical as never);
+    } catch {
+      return null;
+    }
+  });
 }
 
 function moveDrawing(
@@ -729,23 +727,10 @@ function moveDrawing(
     return orig;
   }
   const dPrice = point.price - start.price;
-  const from = times.findIndex((time) => time === start.time);
-  const to = times.findIndex((time) => time === point.time);
-  const shift =
-    from >= 0 && to >= 0 ? to - from : Math.round((barsAfterOrigin(start.time, point.time, interval) ?? 0) - (barsAfterOrigin(point.time, start.time, interval) ?? 0));
-  const moved = (source: DrawPoint): DrawPoint => {
-    const index = times.findIndex((time) => time === source.time);
-    if (index >= 0) {
-      const nextIndex = index + shift;
-      if (nextIndex >= 0 && nextIndex < times.length) return { time: times[nextIndex]!, price: source.price + dPrice };
-      if (nextIndex >= times.length) {
-        const time = shiftDrawTime(times[times.length - 1]!, interval, nextIndex - (times.length - 1)) ?? source.time;
-        return { time, price: source.price + dPrice };
-      }
-    }
-    const time = shiftDrawTime(source.time, interval, shift) ?? source.time;
-    return { time, price: source.price + dPrice };
-  };
+  const startIndex = drawingLogicalIndex(start.time, times, interval);
+  const pointIndex = drawingLogicalIndex(point.time, times, interval);
+  const shift = startIndex == null || pointIndex == null ? 0 : Math.round(pointIndex - startIndex);
+  const moved = (source: DrawPoint): DrawPoint => shiftDrawingAnchor(source, times, interval, shift, dPrice);
   if (orig.type === "hline" || orig.type === "text") return { ...orig, a: moved(orig.a) };
   if (orig.type === "channel") return { ...orig, a: moved(orig.a), b: moved(orig.b), c: moved(orig.c) };
   return { ...orig, a: moved(orig.a), b: moved(orig.b) };

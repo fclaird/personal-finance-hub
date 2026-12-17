@@ -130,6 +130,11 @@ export function emptyDrawingDocument(): DrawingDocument {
   return { version: 1, locked: false, hidden: false, drawings: [] };
 }
 
+/** Every saved drawing is shown on every candle interval. Projection places the anchors. */
+export function drawingsOnChart<T extends Drawing>(drawings: readonly T[]): T[] {
+  return drawings.slice();
+}
+
 export function parseDrawingDocument(raw: unknown): DrawingDocument | null {
   const parsed = documentSchema.safeParse(raw);
   return parsed.success ? parsed.data : null;

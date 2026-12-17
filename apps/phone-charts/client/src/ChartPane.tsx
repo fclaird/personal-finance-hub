@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
-import { drawingBarIndex } from "@/lib/charts/drawingAlign";
-import { DEFAULT_DRAW_STYLE, type Drawing, type DrawPoint, type TrendExtend } from "@/lib/charts/drawings";
+import { coordinateFromLogical, drawingBarIndex } from "@/lib/charts/drawingAlign";
+import { DEFAULT_DRAW_STYLE, drawingsOnChart, type Drawing, type DrawPoint, type TrendExtend } from "@/lib/charts/drawings";
 import { ema, sma } from "@/lib/charts/indicators";
 import { DEFAULT_INDICATORS, MAX_MA_LINES, type MaBasis, type MaType } from "@/lib/charts/indicatorSettings";
 import { alignMaToChart, dailyMaByDate, weeklyMaByDate } from "@/lib/charts/maBasis";
@@ -273,15 +273,16 @@ export function ChartPane({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    const projector = makeProjector(bag, width, height, barsRef.current);
+    const projector = makeProjector(bag, width, height, barsRef.current, intervalRef.current);
     paintProfile(ctx, profileRef.current, CANDLE_UP, CANDLE_DOWN, projector, { up: true, down: true });
-    if (desktopRef.current.length > 0) paintDrawings(ctx, desktopRef.current, null, projector);
+    if (desktopRef.current.length > 0) paintDrawings(ctx, drawingsOnChart(desktopRef.current), null, projector);
     const pending = draftRef.current;
     const preview: Drawing | null =
       pending?.cursor != null
         ? { id: "preview", type: "trend", a: pending.a, b: pending.cursor, extend: extendRef.current, ...DEFAULT_DRAW_STYLE }
         : null;
-    paintDrawings(ctx, preview ? drawRef.current.concat(preview) : drawRef.current, null, projector);
+    const phoneDrawings = drawingsOnChart(drawRef.current);
+    paintDrawings(ctx, preview ? phoneDrawings.concat(preview) : phoneDrawings, null, projector);
   }
 
   paintRef.current = paint;
@@ -464,18 +465,26 @@ function syncPhoneGuides(bag: Bag, cost: PhoneCost | null, quote: PhoneQuote | n
   );
 }
 
-function makeProjector(bag: Bag, width: number, height: number, bars: readonly ChartCandle[]): Projector {
+function makeProjector(
+  bag: Bag,
+  width: number,
+  height: number,
+  bars: readonly ChartCandle[],
+  interval: ChartInterval,
+): Projector {
   return {
     width,
     height,
     x: (time) => {
-      const index = drawingBarIndex(time, bars);
+      const index = drawingBarIndex(time, bars, interval);
       if (index == null) return null;
-      try {
-        return bag.chart.timeScale().logicalToCoordinate(index as never);
-      } catch {
-        return null;
-      }
+      return coordinateFromLogical(index, (logical) => {
+        try {
+          return bag.chart.timeScale().logicalToCoordinate(logical as never);
+        } catch {
+          return null;
+        }
+      });
     },
     y: (price) => bag.series.priceToCoordinate(price),
   };
