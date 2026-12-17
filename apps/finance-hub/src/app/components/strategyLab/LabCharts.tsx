@@ -11,19 +11,24 @@ import {
   CHART_MODES,
   defaultChartChrome,
   displayedCurves,
+  hasSharesAndOptions,
   isPlottableStructure,
+  isStockOnlyStructure,
   initialChartSelection,
   positiveCrossovers,
   readChartSettings,
   reconcileChartSelection,
   selectDate,
   setChartMode,
+  projectOptionsOnlyPnl,
   setStructures,
   shortHorizon,
+  STOCK_ONLY_WATERFALL_NOTE,
   writeChartSettings,
   type ChartChrome,
   type ChartMode,
   type ChartSelection,
+  type CurveView,
 } from "@/lib/strategyLab/chartDisplay";
 import { sameView, sharePriceWindow, type ChartView } from "@/lib/strategyLab/chartView";
 import {
@@ -100,6 +105,7 @@ export function LabCharts({
   const [linkPlots, setLinkPlots] = useState(true);
   const [chartSize, setChartSize] = useState<ChartSize>("fit");
   const [hundredShareStock, setHundredShareStock] = useState(false);
+  const [waterfallValue, setWaterfallValue] = useState<"total" | "options">("total");
   const [deltaIds, setDeltaIds] = useState<readonly string[] | null>(null);
   const hydrated = useRef(false);
   const pnlHomeRef = useRef<ChartView | null>(null);
@@ -179,6 +185,14 @@ export function LabCharts({
     (sel: ChartSelection) =>
       displayedCurves(evaluation, sel, { colorMode: chrome.colorMode, stroke: chrome.stroke, thickness: chrome.thickness }),
     [evaluation, chrome.colorMode, chrome.stroke, chrome.thickness],
+  );
+  const optionsAdjust = useCallback(
+    (curve: CurveView, spot: number, pnl: number) => {
+      const row = evaluation.structures.find((item) => item.status === "priced" && item.spec.id === curve.structureId);
+      if (!row || row.status !== "priced" || !hasSharesAndOptions(row)) return pnl;
+      return projectOptionsOnlyPnl(row, spot, pnl, evaluation.spot);
+    },
+    [evaluation],
   );
   const pnlCurves = useMemo(() => paintCurves(selection), [paintCurves, selection]);
   const activeDelta = linkPlots || deltaIds == null ? selection.structureIds : deltaIds;
@@ -356,6 +370,11 @@ export function LabCharts({
 
   const dateChoices = [...evaluation.horizons].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.settlement ? 1 : -1));
   const waterfall = selection.mode === "waterfall";
+  const selectedPriced = priced.filter((row) => selection.structureIds.includes(row.spec.id));
+  const waterfallRow = selectedPriced.find((row) => row.spec.id === selection.focusStructureId) ?? selectedPriced[0] ?? null;
+  const stockOnlyWaterfall = waterfall && waterfallRow != null && isStockOnlyStructure(waterfallRow);
+  const mixedWaterfall = waterfall && waterfallRow != null && hasSharesAndOptions(waterfallRow);
+  const showOptionsOnly = mixedWaterfall && waterfallValue === "options";
 
   const commitWindow = (minText: string, maxText: string) => {
     const min = Number(minText);
@@ -397,7 +416,19 @@ export function LabCharts({
           </button>
         ))}
       </div>
-      <p className="text-xs text-zinc-700 dark:text-zinc-300">{MODE_HINT[selection.mode]}</p>
+      <p className="text-xs text-zinc-700 dark:text-zinc-300">
+        {stockOnlyWaterfall ? STOCK_ONLY_WATERFALL_NOTE : MODE_HINT[selection.mode]}
+      </p>
+      {mixedWaterfall ? (
+        <WaterfallValueToggle
+          value={waterfallValue}
+          onChange={(value) => {
+            setWaterfallValue(value);
+            setView(null);
+            if (chrome.yAxis.kind !== "auto") restyle({ ...chrome, yAxis: { kind: "auto" } });
+          }}
+        />
+      ) : null}
 
       {waterfall ? null : (
         <div className="space-y-1.5" role="group" aria-label="Date">
@@ -599,6 +630,7 @@ export function LabCharts({
             chartSize={chartSize}
             onChartSize={setChartSize}
             stockBasis={hundredShareStock ? "hundred" : "capital"}
+            pnlAdjust={showOptionsOnly ? optionsAdjust : undefined}
             annotate={!waterfall}
             header={
               <PlotChips
@@ -924,6 +956,46 @@ function ChartLookControls({
           P&L Y manual
         </TextButton>
       )}
+    </div>
+  );
+}
+
+function WaterfallValueToggle({
+  value,
+  onChange,
+}: {
+  value: "total" | "options";
+  onChange: (value: "total" | "options") => void;
+}) {
+  const choices = [
+    { id: "total" as const, label: "Total P&L" },
+    { id: "options" as const, label: "Options only" },
+  ];
+  return (
+    <div
+      className="inline-flex rounded-full border border-zinc-500 bg-white p-0.5 dark:border-zinc-400 dark:bg-zinc-900"
+      role="group"
+      aria-label="Waterfall P&L"
+      data-waterfall-value={value}
+    >
+      {choices.map((choice) => {
+        const on = value === choice.id;
+        return (
+          <button
+            key={choice.id}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(choice.id)}
+            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+              on
+                ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                : "text-zinc-800 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-zinc-100"
+            }`}
+          >
+            {choice.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
