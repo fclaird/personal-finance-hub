@@ -15,6 +15,9 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(root, "../finance-hub/src"),
+      // Chart helpers live in finance-hub source. Node resolves their imports
+      // from that tree, which is not installed in a phone-charts-only build.
+      zod: path.resolve(root, "node_modules/zod"),
     },
   },
   server: {

@@ -16,6 +16,7 @@ import type { ChartCandle, ChartInterval, ChartTime } from "@/lib/charts/types";
 import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib/charts/volumeProfile";
 import { paintDrawings, paintProfile, type Projector } from "@/app/components/tvchart/paintOverlay";
 import type { PhoneCost, PhoneLine, PhoneQuote } from "@/lib/phoneCharts/protocol";
+import { autoscaleOnSeriesChange, bindPriceAxisTouch, PRICE_AXIS_MIN_PX, type ScaleMode, type ScaleReading } from "./priceScaleTouch";
 
 type Tool = "crosshair" | "trend";
 
@@ -34,6 +35,7 @@ type Draft = { a: DrawPoint; cursor: DrawPoint | null };
 export function ChartPane({
   bars,
   interval,
+  seriesKey,
   dailyBars,
   smaOn,
   lines,
@@ -49,6 +51,8 @@ export function ChartPane({
 }: {
   bars: ChartCandle[];
   interval: ChartInterval;
+  /** `${symbol}:${interval}`. A change returns the price scale to autoscale. */
+  seriesKey: string;
   dailyBars: readonly ChartCandle[];
   smaOn: readonly boolean[];
   lines: readonly PhoneLine[];
@@ -78,6 +82,8 @@ export function ChartPane({
   const onToolRef = useRef(onTool);
   const paintRef = useRef<() => void>(() => {});
   const fitKey = useRef("");
+  const seriesKeyRef = useRef<string | null>(null);
+  const axisTouchRef = useRef<{ resetSeries(): void } | null>(null);
   const profileRef = useRef<ReturnType<typeof volumeProfile>>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [profile, setProfile] = useState<ReturnType<typeof volumeProfile>>([]);
@@ -112,7 +118,7 @@ export function ChartPane({
         localization: {
           timeFormatter: intraday ? formatPhoneCrosshair : undefined,
         },
-        rightPriceScale: { borderColor: CHART_BORDER },
+        rightPriceScale: { borderColor: CHART_BORDER, minimumWidth: PRICE_AXIS_MIN_PX, autoScale: true },
         timeScale: {
           borderColor: CHART_BORDER,
           timeVisible: intraday,
@@ -121,7 +127,12 @@ export function ChartPane({
           tickMarkFormatter: formatPhoneTick,
         },
         handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
-        handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+        handleScale: {
+          axisPressedMouseMove: { time: true, price: true },
+          axisDoubleClickReset: { time: true, price: true },
+          mouseWheel: true,
+          pinch: true,
+        },
         kineticScroll: { mouse: false, touch: true },
       });
       const series = chart.addSeries(lwc.CandlestickSeries, {
@@ -189,7 +200,14 @@ export function ChartPane({
     const draw = tool === "trend";
     bag.chart.applyOptions({
       handleScroll: draw ? false : { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
-      handleScale: draw ? false : { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+      handleScale: draw
+        ? false
+        : {
+            axisPressedMouseMove: { time: true, price: true },
+            axisDoubleClickReset: { time: true, price: true },
+            mouseWheel: true,
+            pinch: true,
+          },
       kineticScroll: { mouse: false, touch: !draw },
     });
   }, [tool, ready]);
@@ -211,6 +229,11 @@ export function ChartPane({
           tickMarkFormatter: formatPhoneTick,
         },
       });
+    }
+    if (autoscaleOnSeriesChange(seriesKeyRef.current, seriesKey)) {
+      seriesKeyRef.current = seriesKey;
+      axisTouchRef.current?.resetSeries();
+      bag.chart.priceScale("right").setAutoScale(true);
     }
     bag.series.setData(bars.map((bar) => ({ time: bar.time as never, open: bar.open, high: bar.high, low: bar.low, close: bar.close })));
     const closes = bars.map((bar) => bar.close);
@@ -246,7 +269,7 @@ export function ChartPane({
       bag.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, count - 120), to: count + 4 });
     }
     paintRef.current();
-  }, [ready, bars, dailyBars, interval, smaOn, lines, ma, cost, quote]);
+  }, [ready, bars, dailyBars, interval, seriesKey, smaOn, lines, ma, cost, quote]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -288,6 +311,57 @@ export function ChartPane({
   useEffect(() => {
     paintRef.current();
   });
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || !bagRef.current) return;
+    const binding = bindPriceAxisTouch(host, {
+      read(): ScaleReading | null {
+        const bag = bagRef.current;
+        const node = hostRef.current;
+        if (!bag || !node) return null;
+        const scale = bag.chart.priceScale("right");
+        const visible = scale.getVisibleRange();
+        if (!visible || !(visible.to > visible.from)) return null;
+        let timeAxisHeight = 28;
+        try {
+          timeAxisHeight = bag.chart.timeScale().height();
+        } catch {
+          timeAxisHeight = 28;
+        }
+        const mode: ScaleMode = scale.options().mode === bag.lwc.PriceScaleMode.Logarithmic ? "log" : "linear";
+        return {
+          plotWidth: node.clientWidth,
+          plotHeight: node.clientHeight,
+          scaleWidth: scale.width(),
+          timeAxisHeight,
+          range: { from: visible.from, to: visible.to },
+          mode,
+        };
+      },
+      apply(internal) {
+        const bag = bagRef.current;
+        const node = hostRef.current;
+        if (!bag || !node) return;
+        bag.chart.priceScale("right").setVisibleRange(internal);
+        syncPhoneGuides(bag, costRef.current, quoteRef.current, intervalRef.current, node.clientHeight);
+        paintRef.current();
+      },
+      reset() {
+        const bag = bagRef.current;
+        const node = hostRef.current;
+        if (!bag || !node) return;
+        bag.chart.priceScale("right").setAutoScale(true);
+        syncPhoneGuides(bag, costRef.current, quoteRef.current, intervalRef.current, node.clientHeight);
+        paintRef.current();
+      },
+    });
+    axisTouchRef.current = binding;
+    return () => {
+      binding.destroy();
+      if (axisTouchRef.current === binding) axisTouchRef.current = null;
+    };
+  }, [ready]);
 
   useEffect(() => {
     const host = hostRef.current;

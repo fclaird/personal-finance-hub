@@ -25,3 +25,20 @@ jobs:
       - run: npm run test
       - run: npm run lint
       - run: node scripts/check-api-routes.mjs
+
+  phone-charts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/phone-charts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/phone-charts/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build
