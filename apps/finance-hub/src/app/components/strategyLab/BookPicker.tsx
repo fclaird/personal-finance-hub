@@ -15,7 +15,7 @@ import {
   type CheckState,
 } from "@/lib/strategyLab/bookCost";
 import type { LabEdit, StructureSpec } from "@/lib/strategyLab/lab";
-import { labCard, labControl, labLabel } from "@/lib/strategyLab/palette";
+import { labCard, labControl, labLabel, labPrimaryButton, labSecondaryAction } from "@/lib/strategyLab/palette";
 
 type BookResponse = {
   readonly ok?: boolean;
@@ -119,6 +119,7 @@ export function BookPicker({
   structures,
   masked,
   onUnderlyingSelected,
+  onTickerPicked,
   onSave,
   onView,
 }: {
@@ -127,6 +128,7 @@ export function BookPicker({
   structures: readonly StructureSpec[];
   masked: boolean;
   onUnderlyingSelected?: (symbol: string) => void;
+  onTickerPicked?: (symbol: string) => void;
   onSave: (edits: readonly LabEdit[], view: "overlay" | "alone") => boolean | Promise<boolean>;
   onView: (id: string, view: "overlay" | "alone") => void;
 }) {
@@ -214,6 +216,7 @@ export function BookPicker({
       setSymbol(next);
       setPending(null);
       setNote(null);
+      onTickerPicked?.(next);
       return;
     }
     setPending(next);
@@ -225,6 +228,7 @@ export function BookPicker({
     setSelected(new Set());
     setPending(null);
     setNote(null);
+    onTickerPicked?.(pending);
   }
 
   async function save(view: "overlay" | "alone") {
@@ -390,10 +394,18 @@ export function BookPicker({
                 className={`mt-1 block w-48 px-2 py-1.5 text-sm ${labControl}`}
               />
             </label>
-            <button type="button" className={`px-3 py-1.5 text-xs font-semibold ${labControl}`} onClick={() => save("overlay")}>
+            <button
+              type="button"
+              className={`px-4 py-1.5 text-xs ${labPrimaryButton} ${selected.size === 0 ? "opacity-80" : ""}`}
+              onClick={() => save("overlay")}
+            >
               Save and overlay
             </button>
-            <button type="button" className={`px-3 py-1.5 text-xs font-semibold ${labControl}`} onClick={() => save("alone")}>
+            <button
+              type="button"
+              className={`px-4 py-1.5 text-xs ${labSecondaryAction} ${selected.size === 0 ? "opacity-80" : ""}`}
+              onClick={() => save("alone")}
+            >
               Save alone
             </button>
           </div>
