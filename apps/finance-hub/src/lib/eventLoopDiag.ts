@@ -5,6 +5,7 @@ import path from "node:path";
 import { monitorEventLoopDelay, PerformanceObserver, type IntervalHistogram } from "node:perf_hooks";
 import { Worker } from "node:worker_threads";
 
+import { JOURNAL_SIZE_LIMIT_BYTES } from "@/lib/dbPragmas";
 import { logLine } from "@/lib/log";
 
 /** Log a lag spike when the 10s p99 crosses this. */
@@ -403,7 +404,9 @@ function checkpointWorkerPath(): string {
 export function checkpointWalOffThread(dbPath: string): Promise<WalCheckpointOffThreadResult> {
   if (checkpointInFlight) return checkpointInFlight;
   const pending = new Promise<WalCheckpointOffThreadResult>((resolve, reject) => {
-    const worker = new Worker(checkpointWorkerPath(), { workerData: { dbPath } });
+    const worker = new Worker(checkpointWorkerPath(), {
+      workerData: { dbPath, journalSizeLimit: JOURNAL_SIZE_LIMIT_BYTES },
+    });
     let settled = false;
     const finish = (err: Error | null, result?: WalCheckpointOffThreadResult) => {
       if (settled) return;

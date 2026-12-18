@@ -11,22 +11,24 @@ export function pruneHoldingSnapshots(
   keepPerAccount = DEFAULT_KEEP_PER_ACCOUNT,
 ): number {
   if (keepPerAccount < 1) return 0;
+  // The correlated COUNT was one scan of the account's snapshots per row.
+  // Rank once. Newest is the highest as_of, then the highest id, matching the
+  // old "newer" comparison.
   const result = db
     .prepare(
       `
       DELETE FROM holding_snapshots
       WHERE id IN (
-        SELECT hs.id
-        FROM holding_snapshots hs
-        WHERE (
-          SELECT COUNT(*)
-          FROM holding_snapshots newer
-          WHERE newer.account_id = hs.account_id
-            AND (
-              newer.as_of > hs.as_of
-              OR (newer.as_of = hs.as_of AND newer.id > hs.id)
-            )
-        ) >= @keep
+        SELECT id FROM (
+          SELECT
+            id,
+            ROW_NUMBER() OVER (
+              PARTITION BY account_id
+              ORDER BY as_of DESC, id DESC
+            ) AS rn
+          FROM holding_snapshots
+        )
+        WHERE rn > @keep
       )
     `,
     )

@@ -321,7 +321,9 @@ export async function runSchwabHoldingsSync(
       await ensureBenchmarkHistory("SPY");
       await ensureBenchmarkHistory("QQQ");
       await ensureBenchmarkHistory("IWM");
+      await yieldEventLoop();
       upsertWeekEndingPortfolioSnapshots(db, mode, "weekly_job");
+      await yieldEventLoop();
       recordAllocationDailyCloseModes(db, lastCompletedNyWeekday(), [mode]);
     } catch (e) {
       logError("portfolio_snapshot_after_schwab_sync", e);

@@ -51,12 +51,17 @@ export function writeQuoteCloses(
 ): { written: number; unchanged: number } {
   if (rows.length === 0) return { written: 0, unchanged: 0 };
   const existing = new Map<string, number>();
+  // Primary key is (provider, symbol, date). A date-wide .all() cannot use it
+  // and scanned every historical close. Greeks used to call that once per option.
   const select = db.prepare(
-    `SELECT symbol, close FROM price_points WHERE provider = 'schwab' AND date = ?`,
+    `SELECT close FROM price_points WHERE provider = 'schwab' AND symbol = ? AND date = ?`,
   );
-  for (const date of new Set(rows.map((row) => row.date))) {
-    const found = select.all(date) as Array<{ symbol: string; close: number }>;
-    for (const row of found) existing.set(`${date}|${row.symbol.toUpperCase()}`, row.close);
+  for (const row of rows) {
+    const symbol = row.symbol.toUpperCase();
+    const key = `${row.date}|${symbol}`;
+    if (existing.has(key)) continue;
+    const found = select.get(symbol, row.date) as { close: number } | undefined;
+    if (found) existing.set(key, found.close);
   }
   const upsert = db.prepare(`
     INSERT INTO price_points (provider, symbol, date, close)
