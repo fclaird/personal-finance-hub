@@ -1,4 +1,5 @@
 import { scheduleColdStartupDataPullOnce } from "@/lib/coldStartupDataPull";
+import { readWalFileBytes } from "@/lib/dbPragmas";
 import { getDbPath } from "@/lib/paths";
 import {
   bridgeLog,
@@ -37,15 +38,26 @@ const META_MS = 60_000;
 const SLOW_MS = 600_000;
 /** RTH account_value_points sync between full slow bundles (portfolio glance). */
 const ACCOUNT_VALUE_RTH_MS = 180_000;
-/** Copying the WAL into the main database every minute rewrote the same pages. */
-export const WAL_CHECKPOINT_INTERVAL_MS = 10 * 60_000;
+/**
+ * Fold the WAL once a minute, on the worker. A 10-minute gap let it reach the
+ * 32 MiB journal cap; copying that much held the database lock long enough to
+ * stall the request thread. Byte threshold catches a burst between ticks.
+ */
+export const WAL_CHECKPOINT_INTERVAL_MS = 60_000;
+export const WAL_CHECKPOINT_BYTES = 1024 * 1024;
 /**
  * A tick that is still awaited after this is abandoned. The overlap flag is
  * cleared so the next minute can run. Health reports degraded a minute earlier.
  */
 export const SCHEDULER_TICK_TIMEOUT_MS = 4 * 60_000;
 
-export function shouldCheckpointWal(now: number, lastAt: number, intervalMs = WAL_CHECKPOINT_INTERVAL_MS): boolean {
+export function shouldCheckpointWal(
+  now: number,
+  lastAt: number,
+  intervalMs = WAL_CHECKPOINT_INTERVAL_MS,
+  walBytes: number | null = null,
+): boolean {
+  if (walBytes != null && walBytes >= WAL_CHECKPOINT_BYTES) return true;
   return now - lastAt >= intervalMs;
 }
 
@@ -203,7 +215,8 @@ async function productionTick(s: SchedulerState): Promise<void> {
     );
     void runPhoneChartsTick().catch((e) => logError("scheduler_phone_sync_failed", e));
     const now = Date.now();
-    if (shouldCheckpointWal(now, s.lastCheckpointAt ?? 0)) {
+    const walBytes = readWalFileBytes(getDbPath());
+    if (shouldCheckpointWal(now, s.lastCheckpointAt ?? 0, WAL_CHECKPOINT_INTERVAL_MS, walBytes)) {
       try {
         const checkpoint = await runTracked("wal_checkpoint", () => checkpointWalOffThread(getDbPath()));
         s.lastCheckpointAt = now;
@@ -215,8 +228,10 @@ async function productionTick(s: SchedulerState): Promise<void> {
       }
     }
   }, 0);
-  // Outside the overlap lock. warmGlanceCache yields before its SQLite work,
-  // so this tick can finish and the next minute can run the other jobs.
+  // Outside the overlap lock so a long market fetch does not skip the next
+  // Schwab tick. warmGlanceCache waits out an in-flight tick before it reads
+  // SQLite: both jobs share one synchronous connection, and a long .all() in
+  // either one freezes HTTP until it returns.
   void runTracked("glance_warm", () => warmGlanceCache()).catch((e) => logError("scheduler_glance_warm_failed", e));
 }
 

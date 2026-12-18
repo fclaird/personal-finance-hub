@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 
 import type { PortfolioValuePoint } from "@/lib/analytics/performance";
-import { getPortfolioValueSeriesByBucket } from "@/lib/analytics/performance";
+import { getPortfolioValueSeriesByBucket, latestPortfolioValueByBucket } from "@/lib/analytics/performance";
 import type { DataMode } from "@/lib/dataMode";
 import { newId } from "@/lib/id";
 import type { ExtraPerformanceBenchmarkId } from "@/lib/market/performanceBenchmarks";
@@ -217,10 +217,10 @@ export function upsertWeekEndingPortfolioSnapshots(
   let n = 0;
 
   for (const bucket of BUCKETS) {
-    const series = getPortfolioValueSeriesByBucket(bucket, mode);
-    if (series.length === 0) continue;
-    const last = series[series.length - 1]!;
-    if (!Number.isFinite(last.totalMarketValue) || last.totalMarketValue <= 0) continue;
+    // The passed connection, not getDb(). A full history read here blocked the
+    // holdings job for seconds and only the newest total is stored.
+    const last = latestPortfolioValueByBucket(db, bucket, mode);
+    if (!last || !Number.isFinite(last.totalMarketValue) || last.totalMarketValue <= 0) continue;
 
     upsert.run({
       id: newId("psnap"),

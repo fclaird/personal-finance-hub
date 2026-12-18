@@ -86,6 +86,48 @@ test("decideGlanceWarm skips an unchanged fingerprint and throttles a change ins
   );
 });
 
+test("warmGlanceCache waits out an in-flight scheduler tick before reading SQLite", async () => {
+  const db = createTestDb();
+  const now = new Date("2026-12-09T15:00:00.000Z");
+  stampValue(db, now.toISOString(), 10);
+  const clock: GlanceWarmClock = { lastAt: 0, fingerprint: null };
+  const previous = globalThis.__fhScheduler;
+  globalThis.__fhScheduler = {
+    started: true,
+    metaIntervalId: null,
+    lastSlowRunAt: 0,
+    lastAccountValueRunAt: 0,
+    lastTickAt: 0,
+    lastCheckpointAt: 0,
+    inFlight: true,
+    inFlightSince: Date.now(),
+    overlapSkips: 0,
+    ticksStarted: 1,
+    stopGuard: null,
+  };
+  let built = false;
+  try {
+    const pending = warmGlanceCache(now, {
+      db,
+      rth: true,
+      clock,
+      build: async () => {
+        built = true;
+        return payload(now);
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.equal(built, false);
+    globalThis.__fhScheduler.inFlight = false;
+    const result = await pending;
+    assert.equal(result.warmed, true);
+    assert.equal(built, true);
+  } finally {
+    globalThis.__fhScheduler = previous;
+    db.close();
+  }
+});
+
 test("warmGlanceCache skips when holdings and quotes have not changed", async () => {
   const db = createTestDb();
   stampValue(db, "2026-12-09T15:00:00.000Z", 100);

@@ -380,8 +380,22 @@ export type GlanceWarmResult = {
   reason: GlanceWarmReason;
 };
 
+async function pauseWhileSchedulerTickRuns(): Promise<void> {
+  // glance_warm is started after the tick releases its overlap lock, then keeps
+  // running into the next minute. A synchronous read here and a synchronous
+  // read in that tick share one connection and freeze the event loop. Wait the
+  // tick out, yielding so HTTP can run, but don't sit past the job watchdog.
+  const started = Date.now();
+  while (Date.now() - started < 15_000) {
+    const tick = (globalThis as { __fhScheduler?: { inFlight?: boolean } }).__fhScheduler;
+    if (!tick?.inFlight) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 export async function warmGlanceCache(now: Date = new Date(), deps: GlanceWarmDeps = {}): Promise<GlanceWarmResult> {
   await yieldEventLoop();
+  await pauseWhileSchedulerTickRuns();
   const db = deps.db ?? getDb();
   const clock = deps.clock ?? glanceWarmClock;
   const rth = deps.rth ?? isUsEquityRegularSessionOpen(now);
@@ -395,6 +409,7 @@ export async function warmGlanceCache(now: Date = new Date(), deps: GlanceWarmDe
   let stored = 0;
   for (const flavor of FLAVOR_IDS) {
     await yieldEventLoop();
+    await pauseWhileSchedulerTickRuns();
     try {
       const sessionYmd = glanceSessionYmd(now);
       if (build) {
