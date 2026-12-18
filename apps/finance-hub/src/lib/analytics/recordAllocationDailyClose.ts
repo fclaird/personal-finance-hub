@@ -8,42 +8,36 @@ import { getUnderlyingExposureByBucket } from "@/lib/analytics/optionsExposure";
 
 export type AllocationDailyScope = "net" | AnalyticsBucketKey;
 
-function mergeNetFromBuckets(
+/**
+ * One pass over the latest book. The previous loop called the exposure query
+ * once per scope (net plus four buckets), and each call scanned positions again.
+ */
+function exposureByScope(
   db: Database.Database,
   mode: DataMode,
-  flavor: FlavorId = "main",
-): Map<string, { spot: number; synthetic: number }> {
-  const buckets = getUnderlyingExposureByBucket(mode, undefined, flavor, db);
+  flavor: FlavorId,
+): Map<AllocationDailyScope, Map<string, { spot: number; synthetic: number }>> {
+  const byScope = new Map<AllocationDailyScope, Map<string, { spot: number; synthetic: number }>>();
   const net = new Map<string, { spot: number; synthetic: number }>();
-  for (const b of buckets) {
-    for (const r of b.exposure) {
-      const sym = (r.underlyingSymbol ?? "").trim().toUpperCase();
+  for (const bucket of getUnderlyingExposureByBucket(mode, undefined, flavor, db)) {
+    const rows = new Map<string, { spot: number; synthetic: number }>();
+    for (const row of bucket.exposure) {
+      const sym = (row.underlyingSymbol ?? "").trim().toUpperCase();
       if (!sym) continue;
+      const value = { spot: row.spotMarketValue, synthetic: row.syntheticMarketValue };
+      rows.set(sym, value);
       const cur = net.get(sym) ?? { spot: 0, synthetic: 0 };
-      cur.spot += r.spotMarketValue;
-      cur.synthetic += r.syntheticMarketValue;
+      cur.spot += value.spot;
+      cur.synthetic += value.synthetic;
       net.set(sym, cur);
     }
+    byScope.set(bucket.bucketKey, rows);
   }
-  return net;
-}
-
-function mapFromBucket(
-  db: Database.Database,
-  mode: DataMode,
-  scope: AnalyticsBucketKey,
-  flavor: FlavorId = "main",
-): Map<string, { spot: number; synthetic: number }> {
-  const buckets = getUnderlyingExposureByBucket(mode, undefined, flavor, db);
-  const b = buckets.find((x) => x.bucketKey === scope);
-  const m = new Map<string, { spot: number; synthetic: number }>();
-  if (!b) return m;
-  for (const r of b.exposure) {
-    const sym = (r.underlyingSymbol ?? "").trim().toUpperCase();
-    if (!sym) continue;
-    m.set(sym, { spot: r.spotMarketValue, synthetic: r.syntheticMarketValue });
+  byScope.set("net", net);
+  for (const scope of ["brokerage", "retirement", "529"] as const) {
+    if (!byScope.has(scope)) byScope.set(scope, new Map());
   }
-  return m;
+  return byScope;
 }
 
 /**
@@ -72,13 +66,7 @@ export function recordAllocationDailyClose(
   }
 
   const scopes: AllocationDailyScope[] = ["net", "brokerage", "retirement", "529"];
-  const byScope = new Map<AllocationDailyScope, Map<string, { spot: number; synthetic: number }>>();
-  for (const scope of scopes) {
-    byScope.set(
-      scope,
-      scope === "net" ? mergeNetFromBuckets(db, mode, flavor) : mapFromBucket(db, mode, scope, flavor),
-    );
-  }
+  const byScope = exposureByScope(db, mode, flavor);
 
   const createdAt = now.toISOString().slice(0, 19).replace("T", " ");
   const upsert = db.prepare(`

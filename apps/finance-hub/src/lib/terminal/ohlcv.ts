@@ -304,15 +304,24 @@ export function persistOhlcvCandles(
   candles: OhlcvWriteRow[],
 ): { written: number; unchanged: number } {
   if (candles.length === 0) return { written: 0, unchanged: 0 };
+  let minTs = candles[0]!.ts_ms;
+  let maxTs = candles[0]!.ts_ms;
+  for (const candle of candles) {
+    if (candle.ts_ms < minTs) minTs = candle.ts_ms;
+    if (candle.ts_ms > maxTs) maxTs = candle.ts_ms;
+  }
+  // The primary key is (provider, symbol, interval, ts_ms). Loading every bar
+  // ever stored for the symbol scanned years of 5-minute history on each refresh.
   const existing = db
     .prepare(
       `
       SELECT ts_ms, open, high, low, close, volume
       FROM ohlcv_points
       WHERE provider = 'schwab' AND symbol = ? AND interval = ?
+        AND ts_ms >= ? AND ts_ms <= ?
     `,
     )
-    .all(symbol, interval) as OhlcvWriteRow[];
+    .all(symbol, interval, minTs, maxTs) as OhlcvWriteRow[];
   const byTs = new Map(existing.map((row) => [row.ts_ms, row]));
   const upsert = db.prepare(`
     INSERT INTO ohlcv_points (provider, symbol, interval, ts_ms, open, high, low, close, volume)
@@ -354,18 +363,29 @@ export function getCachedCandles(
 ): Candle[] {
   const db = getDb();
   const sym = (symbol ?? "").trim().toUpperCase();
+  // `(@since IS NULL OR ts_ms >= @since)` keeps SQLite from range-scanning the
+  // primary key, so a one-day read walked the symbol's whole history.
+  const bounds: string[] = [];
+  const args: Array<string | number> = [sym, interval];
+  if (sinceMs != null) {
+    bounds.push("ts_ms >= ?");
+    args.push(sinceMs);
+  }
+  if (untilMs != null) {
+    bounds.push("ts_ms <= ?");
+    args.push(untilMs);
+  }
+  const where = bounds.length ? ` AND ${bounds.join(" AND ")}` : "";
   const rows = db
     .prepare(
       `
       SELECT ts_ms AS tsMs, open, high, low, close, volume
       FROM ohlcv_points
-      WHERE provider='schwab' AND symbol=? AND interval=?
-        AND (@since IS NULL OR ts_ms >= @since)
-        AND (@until IS NULL OR ts_ms <= @until)
+      WHERE provider='schwab' AND symbol=? AND interval=?${where}
       ORDER BY ts_ms ASC
     `,
     )
-    .all({ since: sinceMs ?? null, until: untilMs ?? null }, sym, interval) as Array<{
+    .all(...args) as Array<{
     tsMs: number;
     open: number;
     high: number;

@@ -172,12 +172,11 @@ export async function syncSchwabBrokerTransactions(options?: {
 
   let classified = 0;
   if (touchedIds.size > 0) {
-    let classifiedBatch = 0;
+    const pace = createSlicePacer();
     for (const id of touchedIds) {
       reclassifyBrokerTransactionRow(db, id);
       classified++;
-      classifiedBatch += 1;
-      if (classifiedBatch % 25 === 0) await yieldEventLoop();
+      await pace();
     }
 
     try {
