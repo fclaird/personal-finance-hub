@@ -6,7 +6,7 @@ import { formatPx } from "@/lib/charts/format";
 import { maLineLabel, MAX_MA_LINES, resetIndicator, type IndicatorSettings, type LineWidthSetting, type MaBasis, type MaSetting, type MaType } from "@/lib/charts/indicatorSettings";
 import type { LegendValues } from "@/lib/charts/model";
 
-export type ChartGearId = "ma" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile" | null;
+export type ChartGearId = "ma" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile" | "homily" | null;
 
 const RIBBON_COLORS = ["#FFFFFF", "#2962FF", "#F23645", "#E53935", "#22D3EE", "#E879F9", "#FBBF24", "#34D399"];
 
@@ -283,7 +283,100 @@ export function ChartLegend({
         onEye={() => onChange({ ...settings, extendedLine: { visible: !settings.extendedLine.visible } })}
         onGear={() => onGear(null)}
       />
+      <Row
+        label="Homily suite"
+        color="#E53935"
+        value={settings.homily.visible ? homilyLegend(settings) : "Off"}
+        visible={settings.homily.visible}
+        gearOpen={openGear === "homily"}
+        onEye={() => onChange({ ...settings, homily: { ...settings.homily, visible: !settings.homily.visible } })}
+        onGear={() => onGear(openGear === "homily" ? null : "homily")}
+      >
+        <HomilyToggle label="MACD 12 26 9" on={settings.homily.macd} onToggle={(macd) => patchHomily(settings, onChange, { macd })} />
+        <HomilyToggle label="RSI 9 14 24" on={settings.homily.rsi} onToggle={(rsi) => patchHomily(settings, onChange, { rsi })} />
+        <HomilyToggle label="MCDX" on={settings.homily.mcdx} onToggle={(mcdx) => patchHomily(settings, onChange, { mcdx })} />
+        <label className="col-span-2 flex items-center gap-1.5 text-[10px] text-zinc-200">
+          MCDX mode
+          <select
+            aria-label="MCDX mode"
+            value={settings.homily.mcdxMode}
+            onChange={(event) => patchHomily(settings, onChange, { mcdxMode: event.target.value === "cyq" ? "cyq" : "rsi" })}
+            className="h-7 rounded border border-zinc-400 bg-zinc-900 px-1 text-xs text-zinc-100"
+            style={{ colorScheme: "dark" }}
+          >
+            <option value="rsi">RSI</option>
+            <option value="cyq">CYQ</option>
+          </select>
+        </label>
+        <HomilyToggle label="TE Trend Expert" on={settings.homily.te} onToggle={(te) => patchHomily(settings, onChange, { te })} />
+        <HomilyToggle label="BBE ribbon" on={settings.homily.bbe} onToggle={(bbe) => patchHomily(settings, onChange, { bbe })} />
+        <HomilyToggle label="GCAND candles" on={settings.homily.gcand} onToggle={(gcand) => patchHomily(settings, onChange, { gcand })} />
+        <HomilyToggle label="Chip distribution" on={settings.homily.cyq} onToggle={(cyq) => patchHomily(settings, onChange, { cyq })} />
+        <HomilyToggle label="HVN rays" on={settings.homily.hvn} onToggle={(hvn) => patchHomily(settings, onChange, { hvn })} />
+        <button
+          type="button"
+          className="col-span-2 h-8 rounded border border-zinc-400 bg-zinc-900 text-xs text-zinc-100"
+          onClick={() =>
+            onChange({
+              ...settings,
+              homily: {
+                visible: true,
+                macd: true,
+                rsi: true,
+                mcdx: true,
+                mcdxMode: settings.homily.mcdxMode,
+                te: true,
+                bbe: true,
+                gcand: true,
+                cyq: true,
+                hvn: true,
+              },
+            })
+          }
+        >
+          Turn on full suite
+        </button>
+        <ResetButton label="Homily suite" onClick={() => onChange(resetIndicator(settings, "homily"))} />
+      </Row>
     </div>
+  );
+}
+
+function homilyLegend(settings: IndicatorSettings): string {
+  const h = settings.homily;
+  const parts = [
+    h.macd ? "MACD" : null,
+    h.rsi ? "RSI" : null,
+    h.mcdx ? "MCDX" : null,
+    h.te ? "TE" : null,
+    h.bbe ? "BBE" : null,
+    h.gcand ? "GCAND" : null,
+    h.cyq ? "CYQ" : null,
+    h.hvn ? "HVN" : null,
+  ].filter(Boolean);
+  return parts.join(" ") || "On";
+}
+
+function patchHomily(
+  settings: IndicatorSettings,
+  onChange: (next: IndicatorSettings) => void,
+  patch: Partial<IndicatorSettings["homily"]>,
+) {
+  onChange({ ...settings, homily: { ...settings.homily, ...patch } });
+}
+
+function HomilyToggle({ label, on, onToggle }: { label: string; on: boolean; onToggle: (next: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      aria-label={`${on ? "Hide" : "Show"} ${label}`}
+      onClick={() => onToggle(!on)}
+      className="col-span-2 flex h-7 items-center justify-between rounded border border-zinc-400 bg-zinc-900 px-2 text-[10px] text-zinc-100"
+    >
+      <span>{label}</span>
+      <span>{on ? "On" : "Off"}</span>
+    </button>
   );
 }
 

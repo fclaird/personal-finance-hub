@@ -14,6 +14,16 @@ import { coordinateFromLogical, drawingLogicalIndex, shiftDrawingAnchor } from "
 import { drawTimeFromLogical } from "@/lib/charts/futureDraw";
 import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintExpiryLines, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
+import { paintBbeRibbon, paintChipDistribution, paintHvnRays } from "@/app/components/tvchart/paintHomily";
+import type { BbeRibbonPoint, GcandColor } from "@/lib/charts/homily/bbe";
+import type { CyqSnapshot } from "@/lib/charts/homily/cyq";
+import type { HvnRay } from "@/lib/charts/homily/hvn";
+import {
+  HOMILY_GCAND_BEAR,
+  HOMILY_GCAND_BULL,
+  HOMILY_GCAND_TURN_DOWN,
+  HOMILY_GCAND_TURN_UP,
+} from "@/lib/charts/homily/palette";
 import type { SessionShade } from "@/lib/charts/extendedHours";
 import { MAX_MA_LINES } from "@/lib/charts/indicatorSettings";
 
@@ -72,6 +82,10 @@ type StageProps = {
   onDrawingsChange: (next: Drawing[]) => void;
   onSelect: (id: string | null) => void;
   sessionShades: SessionShade[];
+  homilyRibbon: readonly BbeRibbonPoint[] | null;
+  homilyGcand: ReadonlyArray<GcandColor | null> | null;
+  homilyHvn: readonly HvnRay[];
+  homilyCyq: CyqSnapshot | null;
 };
 
 type Draft =
@@ -219,7 +233,7 @@ export function ChartStage(props: StageProps) {
         console.error("chart series", name, error);
       }
     };
-    guard("candles", () => bag.candles.setData(model.candleData as never));
+    guard("candles", () => bag.candles.setData(gcandCandleData(model.candleData, props.homilyGcand) as never));
     guard("volume", () => {
       bag.volume.setData(
         model.volume.map((bar) => {
@@ -289,7 +303,7 @@ export function ChartStage(props: StageProps) {
       }
     });
     paintRef.current();
-  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale]);
+  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale, props.homilyGcand]);
 
   useEffect(() => {
     const bag = bagRef.current;
@@ -348,6 +362,9 @@ export function ChartStage(props: StageProps) {
     if (current.settingsVisible.bmsbFill) paintBands(ctx, current.model.bmsbFill, "rgba(0, 230, 118, 0.16)", p);
     if (current.settingsVisible.bbFill) paintBands(ctx, current.model.bbFill, "rgba(255, 193, 7, 0.14)", p);
     if (current.settingsVisible.cloud) paintCloud(ctx, current.model.cloud, p);
+    if (current.homilyRibbon) paintBbeRibbon(ctx, current.homilyRibbon, current.model.times, p);
+    if (current.homilyHvn.length > 0) paintHvnRays(ctx, current.homilyHvn, p);
+    if (current.homilyCyq) paintChipDistribution(ctx, current.homilyCyq, p);
     if (current.profileVisible && current.profile) {
       paintProfile(ctx, current.profile, current.profileUp, current.profileDown, p, {
         up: current.settingsVisible.profileUp,
@@ -537,7 +554,7 @@ export function ChartStage(props: StageProps) {
 
   useEffect(() => {
     paintRef.current();
-  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.sessionShades, props.expiryGuides]);
+  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.sessionShades, props.expiryGuides, props.homilyRibbon, props.homilyHvn, props.homilyCyq]);
 
   return (
     <div ref={hostRef} className="absolute inset-0" data-chart-stage>
@@ -588,6 +605,30 @@ type LineSeries = {
   setData: (data: never) => void;
   applyOptions: (options: { color?: string; lineWidth?: 1 | 2 | 3 | 4; visible?: boolean; lastValueVisible?: boolean }) => void;
 };
+
+function gcandColor(kind: GcandColor): string {
+  if (kind === "turnUp") return HOMILY_GCAND_TURN_UP;
+  if (kind === "turnDown") return HOMILY_GCAND_TURN_DOWN;
+  if (kind === "bull") return HOMILY_GCAND_BULL;
+  return HOMILY_GCAND_BEAR;
+}
+
+/** Recolor candles in place. OHLC values stay the same, so the price scale does not move. */
+function gcandCandleData(
+  rows: ChartModel["candleData"],
+  colors: ReadonlyArray<GcandColor | null> | null,
+): ChartModel["candleData"] | Array<ChartModel["candleData"][number] & { color?: string; borderColor?: string; wickColor?: string }> {
+  if (!colors) return rows;
+  let bar = 0;
+  return rows.map((row) => {
+    if (row.open == null) return row;
+    const kind = colors[bar];
+    bar += 1;
+    if (!kind) return row;
+    const color = gcandColor(kind);
+    return { ...row, color, borderColor: color, wickColor: color };
+  });
+}
 
 function applyLine(series: LineSeries, data: Array<{ time: ChartTime; value: number }>, color: string, width: LineWidthSetting, visible: boolean) {
   series.setData(data as never);

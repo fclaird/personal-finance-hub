@@ -7,6 +7,7 @@ import { ChartLegend, type ChartGearId } from "@/app/components/tvchart/ChartLeg
 import { ChartSidePanel } from "@/app/components/tvchart/ChartSidePanel";
 import { ChartStage } from "@/app/components/tvchart/ChartStage";
 import { ChartToolbar } from "@/app/components/tvchart/ChartToolbar";
+import { HomilyPanes } from "@/app/components/tvchart/HomilyPanes";
 import { latestSessionBars, regularSessionKey, sessionDate } from "@/lib/charts/bars";
 import { bookTickers, type BookOverlay } from "@/lib/charts/bookOverlay";
 import { hiddenChartBookSymbols } from "@/lib/charts/chartBookFilter";
@@ -19,7 +20,9 @@ import { extendedSessionShades, filterRegularSession } from "@/lib/charts/extend
 import { extendedHoursLine, regularCloseForChart } from "@/lib/charts/extendedHoursLine";
 import { extendedSessionChange, latestExtendedClose, listExtendedPhase, regularCloseFromDaily } from "@/lib/charts/extendedQuote";
 import { formatChange, formatPx, sessionBadge } from "@/lib/charts/format";
-import { INDICATOR_SETTINGS_KEY, DEFAULT_INDICATORS, indicatorVisibility, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
+import { INDICATOR_SETTINGS_KEY, DEFAULT_INDICATORS, homilyDrawn, indicatorVisibility, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
+import { computeHomilySuite } from "@/lib/charts/homily/suite";
+import { floatSharesFromFundamentals } from "@/lib/charts/homily/floatShares";
 import { buildChartModel, candlesFitInterval, expiryGuide, type ExpiryGuide } from "@/lib/charts/model";
 import { PICKER_INTERVALS } from "@/lib/charts/intervals";
 import { sessionVwap } from "@/lib/charts/indicators";
@@ -82,6 +85,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [clock, setClock] = useState(() => Date.now());
   const [book, setBook] = useState<BookOverlay | null>(null);
   const [costBasis, setCostBasis] = useState<StockCostBasis | null>(null);
+  const [floatShares, setFloatShares] = useState<number | null>(null);
   const [bookSymbols, setBookSymbols] = useState<string[]>([]);
   const [watchlist, setWatchlist] = useState<string[]>([]);
   const [trendExtend, setTrendExtend] = useState<TrendExtend>("none");
@@ -269,23 +273,39 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         if (!cancel) setDocument(emptyDrawingDocument());
       });
     setCostBasis(null);
+    setFloatShares(null);
     void fetch(`/api/charts/overlay?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" })
-      .then((response) => response.json() as Promise<BookOverlay & { ok: boolean; costBasis?: StockCostBasis | null }>)
+      .then((response) => response.json() as Promise<BookOverlay & { ok: boolean; costBasis?: StockCostBasis | null; floatShares?: number | null }>)
       .then((body) => {
         if (cancel) return;
         if (!body.ok) {
           setBook(null);
           setCostBasis(null);
+          setFloatShares(null);
           return;
         }
         setBook({ symbol: body.symbol, strikes: body.strikes ?? [], expiries: body.expiries ?? [] });
         const basis = body.costBasis;
         setCostBasis(basis && basis.shares > 0 && basis.price > 0 ? basis : null);
+        if (typeof body.floatShares === "number" && body.floatShares > 0) {
+          setFloatShares(body.floatShares);
+          return;
+        }
+        void fetch(`/api/terminal/company?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" })
+          .then((response) => response.json() as Promise<{ raw?: unknown }>)
+          .then((company) => {
+            if (cancel) return;
+            setFloatShares(floatSharesFromFundamentals(company.raw ?? company).shares);
+          })
+          .catch(() => {
+            if (!cancel) setFloatShares(null);
+          });
       })
       .catch(() => {
         if (!cancel) {
           setBook(null);
           setCostBasis(null);
+          setFloatShares(null);
         }
       });
     void fetch("/api/positions", { cache: "no-store" })
@@ -554,6 +574,34 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     if (!settings.profile.visible || profileBars.length === 0) return null;
     return volumeProfile(profileBars, visibleProfileBinCount(visibleRange?.height || 640));
   }, [profileBars, settings.profile.visible, visibleRange?.height]);
+  const homilyFlags = useMemo(() => homilyDrawn(settings), [settings]);
+  const homily = useMemo(
+    () =>
+      computeHomilySuite(
+        displayCandles,
+        {
+          macd: homilyFlags.macd,
+          rsi: homilyFlags.rsi,
+          mcdx: homilyFlags.mcdx,
+          te: homilyFlags.te,
+          bbe: homilyFlags.bbe,
+          gcand: homilyFlags.gcand,
+          cyq: homilyFlags.cyq,
+          hvn: homilyFlags.hvn,
+          mcdxMode: homilyFlags.mcdxMode,
+        },
+        floatShares,
+      ),
+    [displayCandles, homilyFlags, floatShares],
+  );
+  const homilyPaneKinds = useMemo(() => {
+    const panes: Array<"te" | "mcdx" | "macd" | "rsi"> = [];
+    if (homilyFlags.te) panes.push("te");
+    if (homilyFlags.mcdx) panes.push("mcdx");
+    if (homilyFlags.macd) panes.push("macd");
+    if (homilyFlags.rsi) panes.push("rsi");
+    return panes;
+  }, [homilyFlags]);
   const sessionVwapValue = useMemo(() => {
     if (!sessionBars.length) return null;
     const series = sessionVwap(
@@ -830,50 +878,66 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
               });
             }}
           />
-          <div className="relative min-h-0 min-w-0 flex-1">
-            {aligned && candles.length > 0 ? (
-              <ChartStage
-                key={`${symbol}-${interval}-${intradayChart && extendedHours ? "ext" : "rth"}`}
-                model={model}
-                interval={interval}
-                tool={tool}
-                magnet={magnet}
-                locked={document.locked}
-                drawingsHidden={document.hidden}
-                drawings={document.drawings}
-                pen={{ color: activePen.color, width: activePen.width, dash: activePen.dash }}
-                trendExtend={trendExtend}
-                onFinished={() => setTool("crosshair")}
-                book={book}
-                bookVisible={settings.book.visible}
-                expiryGuides={expiryGuides}
-                guides={guides}
-                profile={profile}
-                profileVisible={settings.profile.visible && profile != null && profile.length > 0}
-                profileUp={settings.profile.up || CANDLE_UP}
-                profileDown={settings.profile.down || CANDLE_DOWN}
-                settingsVisible={stageVisible}
-                colors={stageColors}
-                onHover={setHover}
-                onSelect={onSelect}
-                onDrawingsChange={(drawings) => updateDocument({ ...document, drawings })}
-                onVisibleRange={setVisibleRange}
-                sessionShades={sessionShades}
-                logScale={logScale}
-                onToggleLog={() => setLogScale((value) => !value)}
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="relative min-h-0 min-w-0 flex-1">
+              {aligned && candles.length > 0 ? (
+                <ChartStage
+                  key={`${symbol}-${interval}-${intradayChart && extendedHours ? "ext" : "rth"}-${homilyPaneKinds.length > 0 ? "homily" : "plain"}`}
+                  model={model}
+                  interval={interval}
+                  tool={tool}
+                  magnet={magnet}
+                  locked={document.locked}
+                  drawingsHidden={document.hidden}
+                  drawings={document.drawings}
+                  pen={{ color: activePen.color, width: activePen.width, dash: activePen.dash }}
+                  trendExtend={trendExtend}
+                  onFinished={() => setTool("crosshair")}
+                  book={book}
+                  bookVisible={settings.book.visible}
+                  expiryGuides={expiryGuides}
+                  guides={guides}
+                  profile={profile}
+                  profileVisible={settings.profile.visible && profile != null && profile.length > 0}
+                  profileUp={settings.profile.up || CANDLE_UP}
+                  profileDown={settings.profile.down || CANDLE_DOWN}
+                  settingsVisible={stageVisible}
+                  colors={stageColors}
+                  onHover={setHover}
+                  onSelect={onSelect}
+                  onDrawingsChange={(drawings) => updateDocument({ ...document, drawings })}
+                  onVisibleRange={setVisibleRange}
+                  sessionShades={sessionShades}
+                  logScale={logScale}
+                  onToggleLog={() => setLogScale((value) => !value)}
+                  homilyRibbon={homilyFlags.bbe ? homily.ribbon : null}
+                  homilyGcand={homilyFlags.gcand ? homily.gcand : null}
+                  homilyHvn={homilyFlags.hvn ? homily.hvn : []}
+                  homilyCyq={homilyFlags.cyq ? homily.cyq : null}
+                />
+              ) : (
+                <div className="flex h-full items-center justify-center text-sm text-zinc-300">{loading ? "Loading candles…" : (error ?? "No candles")}</div>
+              )}
+              <ChartLegend
+                settings={settings}
+                values={legend.bar ? legend : model.valuesAt(null)}
+                vwapNote={settings.vwap.visible ? vwapNote : null}
+                profileBins={profile?.length ?? null}
+                openGear={gear}
+                onGear={setGear}
+                onChange={changeSettings}
               />
-            ) : (
-              <div className="flex h-full items-center justify-center text-sm text-zinc-300">{loading ? "Loading candles…" : (error ?? "No candles")}</div>
-            )}
-            <ChartLegend
-              settings={settings}
-              values={legend.bar ? legend : model.valuesAt(null)}
-              vwapNote={settings.vwap.visible ? vwapNote : null}
-              profileBins={profile?.length ?? null}
-              openGear={gear}
-              onGear={setGear}
-              onChange={changeSettings}
-            />
+            </div>
+            {aligned && candles.length > 0 && homilyPaneKinds.length > 0 ? (
+              <HomilyPanes
+                candles={displayCandles}
+                suite={homily}
+                panes={homilyPaneKinds}
+                visibleRange={visibleRange}
+                hover={hover}
+                mcdxMode={homilyFlags.mcdxMode}
+              />
+            ) : null}
           </div>
           <ChartSidePanel
             active={symbol}
