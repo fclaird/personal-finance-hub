@@ -6,7 +6,8 @@
   "scripts": {
     "build": "vite build && node scripts/build-worker.mjs",
     "dev": "vite",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "lint": "tsc --noEmit -p ."
   },
   "dependencies": {
     "lightweight-charts": "^5.3.0",

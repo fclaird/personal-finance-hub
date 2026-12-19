@@ -4,7 +4,7 @@ import { migrateChartPrefs, type ChartPrefs } from "@/lib/charts/chartPrefs";
 
 const KEY = "prefs";
 
-/** The Charts prefs blob, mirrored so the phone push can read the MA ribbon. */
+/** The Charts prefs blob, mirrored so the phone push can read the MA ribbon and Ichimoku. */
 export function readStoredChartPrefs(db: Database.Database): ChartPrefs | null {
   const table = db.prepare(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'chart_ui_prefs'`).get();
   if (!table) return null;

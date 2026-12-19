@@ -15,5 +15,6 @@
       "@/*": ["../finance-hub/src/*"]
     }
   },
-  "include": ["src", "client/src"]
+  "include": ["src", "client/src"],
+  "exclude": ["client/src/**/*.test.ts", "test"]
 }

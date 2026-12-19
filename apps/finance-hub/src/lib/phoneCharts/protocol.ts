@@ -83,11 +83,43 @@ export type PhoneMaRibbon = {
   lines: PhoneMaLine[];
 };
 
+export type PhoneLineWidth = 1 | 2 | 3 | 4;
+
+/**
+ * Desktop Ichimoku periods, line visibility, and colors.
+ * Omitted until the Charts page has saved settings. Older bundles leave this off.
+ */
+export type PhoneIchimoku = {
+  visible: boolean;
+  conversion: number;
+  base: number;
+  span: number;
+  displacement: number;
+  width: PhoneLineWidth;
+  conversionColor: string;
+  baseColor: string;
+  spanAColor: string;
+  spanBColor: string;
+  laggingColor: string;
+  conversionVisible: boolean;
+  baseVisible: boolean;
+  spanAVisible: boolean;
+  spanBVisible: boolean;
+  laggingVisible: boolean;
+  cloudVisible: boolean;
+  conversionWidth: PhoneLineWidth;
+  baseWidth: PhoneLineWidth;
+  spanAWidth: PhoneLineWidth;
+  spanBWidth: PhoneLineWidth;
+  laggingWidth: PhoneLineWidth;
+};
+
 export type PhonePush = {
   snapshot: PhoneSnapshot;
   candles: PhoneCandleBook;
   drawings?: PhoneDrawingBook;
   ma?: PhoneMaRibbon;
+  ichimoku?: PhoneIchimoku;
 };
 
 /** Recent bars only. Long enough for a 200-period average, short enough for one KV value. */

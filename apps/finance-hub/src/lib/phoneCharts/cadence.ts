@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { stableDrawingBook } from "@/lib/phoneCharts/drawings";
-import type { PhoneMaRibbon, PhonePush } from "@/lib/phoneCharts/protocol";
+import type { PhoneIchimoku, PhoneMaRibbon, PhonePush } from "@/lib/phoneCharts/protocol";
 
 /**
  * At most one push per five minutes while the cash session is open.
@@ -42,6 +42,8 @@ export function phoneContentHash(push: PhonePush): string {
   };
   const ma = stableMa(push.ma);
   if (ma) payload.ma = ma;
+  const ichimoku = stableIchimoku(push.ichimoku);
+  if (ichimoku) payload.ichimoku = ichimoku;
   return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
 }
 
@@ -57,6 +59,18 @@ function stableMa(ma: PhoneMaRibbon | undefined): PhoneMaRibbon | null {
       width: line.width,
       visible: line.visible,
     })),
+  };
+}
+
+function stableIchimoku(ichimoku: PhoneIchimoku | undefined): PhoneIchimoku | null {
+  if (!ichimoku) return null;
+  return {
+    ...ichimoku,
+    conversionColor: ichimoku.conversionColor.toUpperCase(),
+    baseColor: ichimoku.baseColor.toUpperCase(),
+    spanAColor: ichimoku.spanAColor.toUpperCase(),
+    spanBColor: ichimoku.spanBColor.toUpperCase(),
+    laggingColor: ichimoku.laggingColor.toUpperCase(),
   };
 }
 

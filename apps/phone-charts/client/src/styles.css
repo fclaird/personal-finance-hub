@@ -78,6 +78,25 @@ h1 {
   color: #fafafa;
 }
 
+.bubble {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 12px;
+  background: #18181b;
+  color: #fafafa;
+  border: 1px solid #a1a1aa;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.bubble.on,
+.bubble[aria-expanded="true"] {
+  background: #27272a;
+  border-color: #f4f4f5;
+}
+
 .px, .chg, .ext { font-variant-numeric: tabular-nums; }
 
 .px { font-size: 13px; color: #fafafa; }
@@ -93,7 +112,7 @@ h1 {
 
 .meta.stale { color: #fbbf24; }
 
-.meta {
+.title-row .meta {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
@@ -198,4 +217,94 @@ h1 {
   color: #d4d4d8;
   background: #18181b;
   border-color: #a1a1aa;
+}
+
+.picker-back {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: flex-end;
+}
+
+.picker-sheet {
+  width: 100%;
+  max-height: min(72dvh, 560px);
+  background: #18181b;
+  color: #e4e4e7;
+  border-top: 1px solid #a1a1aa;
+  border-radius: 16px 16px 0 0;
+  padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.picker-head strong {
+  color: #fafafa;
+  font-size: 15px;
+}
+
+.picker-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.picker-list {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.picker-group h2 {
+  margin: 0 0 6px;
+  color: #d4d4d8;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.picker-row {
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 6px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 10px;
+  background: #18181b;
+  color: #fafafa;
+  border: 1px solid #a1a1aa;
+  font-size: 15px;
+}
+
+.picker-row.on {
+  background: #27272a;
+  border-color: #f4f4f5;
+}
+
+.picker-px {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  color: #e4e4e7;
+  font-size: 13px;
+}
+
+.picker-empty {
+  margin: 8px 0;
+  color: #d4d4d8;
 }
