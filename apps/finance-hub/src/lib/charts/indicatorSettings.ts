@@ -117,6 +117,39 @@ export type IndicatorSettings = {
   costBasis: { visible: boolean };
   /** Extended print on daily and higher charts. Missing on older saves stays on. */
   extendedLine: { visible: boolean };
+  /**
+   * Optional Homily-style suite. Missing on older saves stays fully off so the
+   * 20D/50D/200D ribbon, 200W toggle, and Ichimoku defaults do not change.
+   */
+  homily: HomilySettings;
+};
+
+export type HomilyMcdxMode = "rsi" | "cyq";
+
+export type HomilySettings = {
+  visible: boolean;
+  macd: boolean;
+  rsi: boolean;
+  mcdx: boolean;
+  mcdxMode: HomilyMcdxMode;
+  te: boolean;
+  bbe: boolean;
+  gcand: boolean;
+  cyq: boolean;
+  hvn: boolean;
+};
+
+export const DEFAULT_HOMILY: HomilySettings = {
+  visible: false,
+  macd: false,
+  rsi: false,
+  mcdx: false,
+  mcdxMode: "rsi",
+  te: false,
+  bbe: false,
+  gcand: false,
+  cyq: false,
+  hvn: false,
 };
 
 export const DEFAULT_INDICATORS: IndicatorSettings = {
@@ -181,6 +214,7 @@ export const DEFAULT_INDICATORS: IndicatorSettings = {
   book: { visible: true },
   costBasis: { visible: true },
   extendedLine: { visible: true },
+  homily: { ...DEFAULT_HOMILY },
 };
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -223,6 +257,7 @@ export function sanitizeIndicatorSettings(raw: unknown): IndicatorSettings {
   const book = src.book && typeof src.book === "object" ? (src.book as Record<string, unknown>) : {};
   const costBasis = src.costBasis && typeof src.costBasis === "object" ? (src.costBasis as Record<string, unknown>) : {};
   const extendedLine = src.extendedLine && typeof src.extendedLine === "object" ? (src.extendedLine as Record<string, unknown>) : {};
+  const homily = src.homily && typeof src.homily === "object" ? (src.homily as Record<string, unknown>) : {};
   return {
     maVisible,
     ma,
@@ -302,6 +337,18 @@ export function sanitizeIndicatorSettings(raw: unknown): IndicatorSettings {
     book: { visible: flag(book.visible, base.book.visible) },
     costBasis: { visible: flag(costBasis.visible, base.costBasis.visible) },
     extendedLine: { visible: flag(extendedLine.visible, base.extendedLine.visible) },
+    homily: {
+      visible: flag(homily.visible, base.homily.visible),
+      macd: flag(homily.macd, base.homily.macd),
+      rsi: flag(homily.rsi, base.homily.rsi),
+      mcdx: flag(homily.mcdx, base.homily.mcdx),
+      mcdxMode: homily.mcdxMode === "cyq" ? "cyq" : "rsi",
+      te: flag(homily.te, base.homily.te),
+      bbe: flag(homily.bbe, base.homily.bbe),
+      gcand: flag(homily.gcand, base.homily.gcand),
+      cyq: flag(homily.cyq, base.homily.cyq),
+      hvn: flag(homily.hvn, base.homily.hvn),
+    },
   };
 }
 
@@ -326,7 +373,7 @@ export function writeIndicatorSettings(storage: Pick<SettingsStorage, "setItem">
   storage.setItem(INDICATOR_SETTINGS_KEY, JSON.stringify(sanitizeIndicatorSettings(settings)));
 }
 
-export type IndicatorResetKey = "ma" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile";
+export type IndicatorResetKey = "ma" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile" | "homily";
 
 export function resetIndicator(settings: IndicatorSettings, key: IndicatorResetKey, maIndex?: number): IndicatorSettings {
   if (key === "ma") {
@@ -345,7 +392,26 @@ export function resetIndicator(settings: IndicatorSettings, key: IndicatorResetK
   if (key === "bmsb") return { ...settings, bmsb: { ...DEFAULT_INDICATORS.bmsb } };
   if (key === "vwap") return { ...settings, vwap: { ...DEFAULT_INDICATORS.vwap } };
   if (key === "volume") return { ...settings, volume: { ...DEFAULT_INDICATORS.volume } };
-  return { ...settings, profile: { ...DEFAULT_INDICATORS.profile } };
+  if (key === "profile") return { ...settings, profile: { ...DEFAULT_INDICATORS.profile } };
+  return { ...settings, homily: { ...DEFAULT_HOMILY } };
+}
+
+export function homilyDrawn(settings: IndicatorSettings) {
+  const h = settings.homily;
+  const on = h.visible;
+  return {
+    macd: on && h.macd,
+    rsi: on && h.rsi,
+    mcdx: on && h.mcdx,
+    te: on && h.te,
+    bbe: on && h.bbe,
+    gcand: on && h.gcand,
+    cyq: on && h.cyq,
+    hvn: on && h.hvn,
+    mcdxMode: h.mcdxMode,
+    anyPane: on && (h.macd || h.rsi || h.mcdx || h.te),
+    any: on && (h.macd || h.rsi || h.mcdx || h.te || h.bbe || h.gcand || h.cyq || h.hvn),
+  };
 }
 
 function sanitizeMaList(raw: unknown[]): MaSetting[] {
@@ -399,6 +465,7 @@ export function indicatorVisibility(settings: IndicatorSettings) {
     volumeDown: shown(settings.volume.visible, settings.volume.downVisible),
     profileUp: shown(settings.profile.visible, settings.profile.upVisible),
     profileDown: shown(settings.profile.visible, settings.profile.downVisible),
+    homily: homilyDrawn(settings),
   };
 }
 
