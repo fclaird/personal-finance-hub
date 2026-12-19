@@ -10,6 +10,7 @@ export const PHONE_LIST_KEY = "fh.phone.list.v1";
 export const PHONE_SYMBOL_KEY = "fh.phone.symbol.v1";
 export const PHONE_DRAW_KEY = "fh.phone.drawings.v1";
 export const PHONE_DESKTOP_LINES_KEY = "fh.phone.desktopLines.v1";
+export const PHONE_ICHIMOKU_KEY = "fh.phone.ichimoku.v1";
 
 type Storage = {
   getItem(key: string): string | null;
@@ -51,6 +52,23 @@ export function readPhoneDesktopLines(storage: Storage): boolean {
 
 export function writePhoneDesktopLines(storage: Storage, visible: boolean): void {
   storage.setItem(PHONE_DESKTOP_LINES_KEY, visible ? "1" : "0");
+}
+
+/** Phone Cloud toggle. Unset falls back to the synced desktop Ichimoku visibility. */
+export function readPhoneIchimoku(storage: Storage, desktopVisible: boolean): boolean {
+  const raw = storage.getItem(PHONE_ICHIMOKU_KEY);
+  if (raw === "1") return true;
+  if (raw === "0") return false;
+  return desktopVisible;
+}
+
+export function writePhoneIchimoku(storage: Storage, visible: boolean): void {
+  storage.setItem(PHONE_ICHIMOKU_KEY, visible ? "1" : "0");
+}
+
+export function phoneIchimokuStored(storage: Storage): boolean {
+  const raw = storage.getItem(PHONE_ICHIMOKU_KEY);
+  return raw === "1" || raw === "0";
 }
 
 export function readPhoneExtend(storage: Storage): TrendExtend {

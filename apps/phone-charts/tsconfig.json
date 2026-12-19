@@ -17,5 +17,5 @@
     }
   },
   "include": ["src", "client/src"],
-  "exclude": ["client/src/**/*.test.ts"]
+  "exclude": ["client/src/**/*.test.ts", "test"]
 }

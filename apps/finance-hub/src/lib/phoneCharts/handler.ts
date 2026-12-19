@@ -156,6 +156,7 @@ export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: Phon
       snapshot: bundle.snapshot,
       drawings: bundle.drawings ?? {},
       ...(bundle.ma ? { ma: bundle.ma } : {}),
+      ...(bundle.ichimoku ? { ichimoku: bundle.ichimoku } : {}),
     });
   }
 
