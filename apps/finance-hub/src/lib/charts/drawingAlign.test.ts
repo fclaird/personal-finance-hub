@@ -234,6 +234,34 @@ describe("screen coordinate for an off-series anchor", () => {
     assert.equal(coordinateFromLogical(Number.NaN, () => 0), null);
   });
 
+  it("looks up 5000 anchors on a 2500-bar series well under 150ms", () => {
+    const dailyTimes = businessDays("2016-01-04", 2500);
+    const daily = bars(dailyTimes);
+    const dailyStarted = Date.now();
+    for (let i = 0; i < 5000; i++) {
+      const index = i % dailyTimes.length;
+      assert.equal(drawingLogicalIndex(dailyTimes[index]!, daily, "1d"), index);
+    }
+    const dailyMs = Date.now() - dailyStarted;
+    assert.ok(dailyMs < 150, `daily lookups took ${dailyMs}ms`);
+
+    const intradayTimes: number[] = [];
+    let day = "2016-01-04";
+    while (intradayTimes.length < 2500) {
+      intradayTimes.push(...sessionBars(day, "5m"));
+      day = addBusinessDays(day, 1);
+    }
+    intradayTimes.length = 2500;
+    const intraday = bars(intradayTimes);
+    const intradayStarted = Date.now();
+    for (let i = 0; i < 5000; i++) {
+      const index = i % intradayTimes.length;
+      assert.equal(drawingLogicalIndex(intradayTimes[index]!, intraday, "5m"), index);
+    }
+    const intradayMs = Date.now() - intradayStarted;
+    assert.ok(intradayMs < 150, `intraday lookups took ${intradayMs}ms`);
+  });
+
   it("leaves candle autoscale on the bars when a drawing price is far away", () => {
     const bars = [
       { low: 90, high: 110 },

@@ -7,6 +7,20 @@ const OPEN_MIN = 9 * 60 + 30;
 const CLOSE_MIN = 16 * 60;
 const INDEX_EPS = 1e-4;
 
+type BarLike = { time: ChartTime } | ChartTime;
+
+type SeriesCache = {
+  length: number;
+  first: ChartTime | undefined;
+  last: ChartTime | undefined;
+  times: ChartTime[];
+  calendarKeys: number[] | null;
+  intradayKeys: number[] | null;
+};
+
+/** Parsed keys for one series array. Paint looks up thousands of times per frame. */
+const seriesCache = new WeakMap<object, SeriesCache>();
+
 /**
  * Logical index of a drawing anchor on the active candle series.
  * Calendar bars are `YYYY-MM-DD` (weeks start Monday, months start on the 1st).
@@ -17,24 +31,24 @@ const INDEX_EPS = 1e-4;
  */
 export function drawingLogicalIndex(
   time: ChartTime,
-  bars: readonly ({ time: ChartTime } | ChartTime)[],
+  bars: readonly BarLike[],
   interval: ChartInterval,
 ): number | null {
-  const times = readTimes(bars);
-  if (times == null || times.length === 0) return null;
-  if (isIntradayInterval(interval)) return intradayIndex(time, times, interval);
-  return calendarIndex(time, times, interval);
+  const series = seriesOf(bars);
+  if (series == null || series.times.length === 0) return null;
+  if (isIntradayInterval(interval)) return intradayIndex(time, series, interval);
+  return calendarIndex(time, series, interval);
 }
 
 /** @see drawingLogicalIndex. Interval is inferred when a caller does not know it. */
 export function drawingBarIndex(
   time: ChartTime,
-  bars: readonly ({ time: ChartTime } | ChartTime)[],
+  bars: readonly BarLike[],
   interval?: ChartInterval,
 ): number | null {
-  const times = readTimes(bars);
-  if (times == null || times.length === 0) return null;
-  return drawingLogicalIndex(time, times, interval ?? inferInterval(times));
+  const series = seriesOf(bars);
+  if (series == null || series.times.length === 0) return null;
+  return drawingLogicalIndex(time, bars, interval ?? inferInterval(series.times));
 }
 
 /**
@@ -119,20 +133,57 @@ function readCoordinate(logicalToCoordinate: (logical: number) => number | null,
   }
 }
 
-function readTimes(bars: readonly ({ time: ChartTime } | ChartTime)[]): ChartTime[] | null {
+function barTime(bar: BarLike | undefined): ChartTime | undefined {
+  if (bar == null) return undefined;
+  if (typeof bar === "string" || typeof bar === "number") return bar;
+  if (typeof bar.time === "string" || typeof bar.time === "number") return bar.time;
+  return undefined;
+}
+
+function readTimes(bars: readonly BarLike[]): ChartTime[] | null {
   const out: ChartTime[] = [];
   for (const bar of bars) {
-    if (typeof bar === "string" || typeof bar === "number") {
-      out.push(bar);
-      continue;
-    }
-    if (bar && (typeof bar.time === "string" || typeof bar.time === "number")) {
-      out.push(bar.time);
-      continue;
-    }
-    return null;
+    const time = barTime(bar);
+    if (time == null) return null;
+    out.push(time);
   }
   return out;
+}
+
+function seriesOf(bars: readonly BarLike[]): SeriesCache | null {
+  const length = bars.length;
+  const first = barTime(bars[0]);
+  const last = barTime(bars[length - 1]);
+  const cached = seriesCache.get(bars);
+  if (cached && cached.length === length && cached.first === first && cached.last === last) return cached;
+  const times = readTimes(bars);
+  if (times == null) return null;
+  const calendarKeys = calendarKeysOf(times);
+  const intradayKeys = intradayKeysOf(times);
+  const next: SeriesCache = { length, first, last, times, calendarKeys, intradayKeys };
+  seriesCache.set(bars, next);
+  return next;
+}
+
+function calendarKeysOf(times: readonly ChartTime[]): number[] | null {
+  const keys: number[] = [];
+  for (const time of times) {
+    if (typeof time !== "string") return null;
+    const key = dayNumber(time);
+    if (key == null || !Number.isFinite(key)) return null;
+    keys.push(key);
+  }
+  return keys;
+}
+
+function intradayKeysOf(times: readonly ChartTime[]): number[] | null {
+  const keys: number[] = [];
+  for (const time of times) {
+    const key = epochSeconds(time);
+    if (key == null || !Number.isFinite(key)) return null;
+    keys.push(key);
+  }
+  return keys;
 }
 
 function inferInterval(times: readonly ChartTime[]): ChartInterval {
@@ -153,15 +204,10 @@ function inferInterval(times: readonly ChartTime[]): ChartInterval {
   return "1d";
 }
 
-function intradayIndex(time: ChartTime, times: readonly ChartTime[], interval: ChartInterval): number | null {
+function intradayIndex(time: ChartTime, series: SeriesCache, interval: ChartInterval): number | null {
   const target = epochSeconds(time);
-  if (target == null) return null;
-  const keys: number[] = [];
-  for (const bar of times) {
-    const key = epochSeconds(bar);
-    if (key == null) return null;
-    keys.push(key);
-  }
+  const keys = series.intradayKeys;
+  if (target == null || keys == null) return null;
   const last = keys.length - 1;
   if (keys.length === 1) {
     if (target === keys[0]) return 0;
@@ -172,25 +218,19 @@ function intradayIndex(time: ChartTime, times: readonly ChartTime[], interval: C
   return interpolate(target, keys);
 }
 
-function calendarIndex(time: ChartTime, times: readonly ChartTime[], interval: ChartInterval): number | null {
+function calendarIndex(time: ChartTime, series: SeriesCache, interval: ChartInterval): number | null {
   const day = calendarDay(time);
   if (day == null) return null;
   const target = dayNumber(day);
-  if (target == null) return null;
-  const keys: number[] = [];
-  for (const bar of times) {
-    if (typeof bar !== "string") return null;
-    const key = dayNumber(bar);
-    if (key == null) return null;
-    keys.push(key);
-  }
+  const keys = series.calendarKeys;
+  if (target == null || keys == null) return null;
   const last = keys.length - 1;
   if (keys.length === 1) {
     if (target === keys[0]) return 0;
-    return calendarDelta(String(times[0]), day, interval);
+    return calendarDelta(String(series.times[0]), day, interval);
   }
-  if (target < keys[0]!) return calendarDelta(String(times[0]), day, interval);
-  if (target > keys[last]!) return last + calendarDelta(String(times[last]), day, interval);
+  if (target < keys[0]!) return calendarDelta(String(series.times[0]), day, interval);
+  if (target > keys[last]!) return last + calendarDelta(String(series.times[last]), day, interval);
   return interpolate(target, keys);
 }
 
@@ -369,7 +409,7 @@ function dateAlong(a: string, b: string, frac: number): string {
 }
 
 function interpolate(target: number, keys: readonly number[]): number | null {
-  if (keys.length === 0 || keys.some((key) => !Number.isFinite(key))) return null;
+  if (keys.length === 0) return null;
   if (keys.length === 1) return target === keys[0] ? 0 : null;
   const first = keys[0]!;
   if (target <= first) {
