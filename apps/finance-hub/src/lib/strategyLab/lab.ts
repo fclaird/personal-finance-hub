@@ -279,6 +279,8 @@ export type LabEvaluation = {
   readonly horizons: readonly HorizonView[];
   readonly structures: readonly StructureEval[];
   readonly stock: readonly { readonly horizonId: string; readonly points: readonly CurvePoint[] }[];
+  /** Dollars the straight-stock line uses when no chart focus overrides it. */
+  readonly stockCapital: number;
   readonly issues: readonly LabIssue[];
   readonly basis: Basis;
   readonly match: MatchedBasis | null;
@@ -1042,6 +1044,31 @@ function sizeOf(
   return { status: "sized", packages, invested: basis.capital, idleCash: 0, ...exposureStats(packages, basis.capital, delta, spot) };
 }
 
+function sizedInvested(row: PricedStructure): number {
+  if (row.sizing.status === "needsCapitalOverride") return 0;
+  return row.sizing.invested;
+}
+
+/**
+ * Straight-stock dollars for the current basis.
+ * perPackage uses the first structure with a positive deployed amount.
+ * Chart focus can override that later; evaluation itself has no focused structure.
+ */
+export function stockComparisonCapital(
+  basis: Basis,
+  match: MatchedBasis | null,
+  spot: number,
+  structures: readonly PricedStructure[],
+): number {
+  if (basis.kind === "equalCapital") return basis.capital;
+  if (basis.kind === "matchExpensive" && match != null && match.capital > 0) return match.capital;
+  for (const row of structures) {
+    const invested = sizedInvested(row);
+    if (invested > 0) return invested;
+  }
+  return spot * 100;
+}
+
 function matchedBasis(basis: Basis, rows: readonly PricedStructure[]): MatchedBasis | null {
   if (basis.kind !== "matchExpensive") return null;
   let best: { capital: number; label: string } | null = null;
@@ -1227,7 +1254,7 @@ export function evaluateLab(lab: LabScenario, chain: OptionChain): LabEvaluation
   }
 
   const metric = basisMetric(lab.basis, match);
-  const capital = lab.basis.kind === "equalCapital" ? lab.basis.capital : (match?.capital ?? chain.spot * 100);
+  const capital = stockComparisonCapital(lab.basis, match, chain.spot, sized);
   const expiryBoards = expiryBoardsOf(sized, metric, lab.compareStock, chain.spot, capital);
   const anchorSpots = [chain.spot, ...axisExtras, ...expiryBoards.flatMap((board) => board.crossovers.map((crossover) => crossover.spot))];
   let fitted = fitSpotWindow(anchorSpots);
@@ -1264,6 +1291,7 @@ export function evaluateLab(lab: LabScenario, chain: OptionChain): LabEvaluation
     horizons,
     structures,
     stock,
+    stockCapital: capital,
     issues,
     basis: lab.basis,
     match,

@@ -20,7 +20,6 @@ import {
   crossoverCallouts,
   isPlottableStructure,
   samplePnl,
-  shortHorizon,
   stockHorizonId,
   type ChartChrome,
   type CurveView,
@@ -39,9 +38,16 @@ import {
   type ChartPoint,
   type ChartView,
 } from "@/lib/strategyLab/chartView";
-import { comparisonCapital } from "@/lib/strategyLab/deltaCurves";
 import { capitalExpiryPnl, type ExpiryBoard, type ExpiryZone, type LabEvaluation, type PricedStructure } from "@/lib/strategyLab/lab";
 import { LAB_PALETTE, seriesColor } from "@/lib/strategyLab/palette";
+import {
+  dollarEdgeVsStock,
+  formatStockEdge,
+  plottedStockPnl,
+  stockBenchmarkView,
+  type StockBenchmarkBasis,
+  type StockBenchmarkView,
+} from "@/lib/strategyLab/stockBenchmark";
 
 export type ChartRow = { spot: number; stock?: number } & Record<string, number | undefined>;
 
@@ -121,6 +127,9 @@ function ChartTip({
   names,
   expiryBlock = true,
   seriesOrder = false,
+  stockView,
+  focusedKey,
+  curves,
 }: {
   active?: boolean;
   payload?: Array<{ name?: string; dataKey?: string | number; value?: number; color?: string; payload?: ChartRow }>;
@@ -130,6 +139,9 @@ function ChartTip({
   expiryBlock?: boolean;
   /** Keep Today through Expiry in ramp order. Value order puts the largest P&L first. */
   seriesOrder?: boolean;
+  stockView?: StockBenchmarkView | null;
+  focusedKey?: string | null;
+  curves?: readonly CurveView[];
 }) {
   if (!active || !payload?.length) return null;
   const spot = payload[0]?.payload?.spot;
@@ -138,14 +150,32 @@ function ChartTip({
     const right = typeof b.value === "number" && Number.isFinite(b.value) ? b.value : Number.NEGATIVE_INFINITY;
     return right - left;
   });
+  const stockPnl = payload.find((item) => item.dataKey === "stock")?.value;
+  const edgeCurve =
+    (focusedKey ? curves?.find((curve) => curve.key === focusedKey) : null) ??
+    curves?.find((curve) => payload.some((item) => item.dataKey === curve.key)) ??
+    null;
+  const edgePnl = edgeCurve ? payload.find((item) => item.dataKey === edgeCurve.key)?.value : undefined;
+  const showEdge =
+    stockView != null &&
+    typeof stockPnl === "number" &&
+    Number.isFinite(stockPnl) &&
+    typeof edgePnl === "number" &&
+    Number.isFinite(edgePnl);
   return (
     <div className="max-w-xs rounded-md border border-zinc-500 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 shadow-lg">
       <div className="tabular-nums text-zinc-50">Spot {spot != null ? spot.toFixed(2) : ""}</div>
+      {stockView ? <div className="tabular-nums text-zinc-300">{stockView.label}</div> : null}
       {rows.map((item, index) => (
         <div key={seriesReactKey(item, index)} className="tabular-nums" style={{ color: item.color }}>
           {item.name} {money(typeof item.value === "number" ? item.value : undefined, mask)}
         </div>
       ))}
+      {showEdge && edgeCurve ? (
+        <div className="mt-1 tabular-nums text-zinc-100">
+          {edgeCurve.name} {formatStockEdge(dollarEdgeVsStock(edgePnl, stockPnl), mask)}
+        </div>
+      ) : null}
       {expiryBlock && spot != null ? (
         <div className="mt-1 border-t border-zinc-600 pt-1">
           <div className="text-zinc-300">At expiry</div>
@@ -219,6 +249,8 @@ export function StrategyPlot({
   chartSize = "fit",
   onChartSize,
   stockBasis = "capital",
+  stockFocusId = null,
+  stockOptionsOnly = false,
   pnlAdjust,
 }: {
   title: string;
@@ -258,13 +290,26 @@ export function StrategyPlot({
   chartSize?: ChartSize;
   onChartSize?: (size: ChartSize) => void;
   /** Session-only. Capital is the sized stock line. Hundred is 100 shares, the synthetic scale. */
-  stockBasis?: "capital" | "hundred";
+  stockBasis?: StockBenchmarkBasis;
+  /** Focused structure whose deployed dollars size the 100% stock line in per-package mode. */
+  stockFocusId?: string | null;
+  /** Options-only waterfall: size 100% stock to the options capital, not the shares beside them. */
+  stockOptionsOnly?: boolean;
   /** Remap plotted P&L. Does not change the stored curves or the scenario. */
   pnlAdjust?: (curve: CurveView, spot: number, pnl: number) => number;
 }) {
+  const stockView = useMemo(
+    () =>
+      stockBenchmarkView(evaluation, {
+        basis: stockBasis,
+        focusStructureId: stockFocusId,
+        optionsOnly: stockOptionsOnly,
+      }),
+    [evaluation, stockBasis, stockFocusId, stockOptionsOnly],
+  );
   const rows = useMemo(
-    () => rowsOverride ?? buildChartRows(evaluation, curves, chrome.showStock, stockBasis, pnlAdjust),
-    [rowsOverride, evaluation, curves, chrome.showStock, stockBasis, pnlAdjust],
+    () => rowsOverride ?? buildChartRows(evaluation, curves, chrome.showStock, stockView, pnlAdjust),
+    [rowsOverride, evaluation, curves, chrome.showStock, stockView, pnlAdjust],
   );
   const frame = useMemo(
     () => chartFrame(rows, curves, evaluation.spotWindow, chrome.yAxis, profitCrossovers, role === "pnl" ? "profit" : "data", evaluation.spot),
@@ -374,8 +419,7 @@ export function StrategyPlot({
   const stockId = builtIn && chrome.showStock ? stockHorizonId(evaluation, curves) : null;
   const stock = stockId ? evaluation.stock.find((series) => series.horizonId === stockId) : undefined;
   const showStockLine = builtIn ? Boolean(stock) : rows.some((row) => typeof row.stock === "number");
-  const stockLabel =
-    stockName ?? (stockId ? `Stock · ${shortHorizon(evaluation.horizons.find((horizon) => horizon.id === stockId)?.label ?? "Stock")}` : "Stock");
+  const stockLabel = stockName ?? stockView.label;
   const yTicks = niceAxis(shown.yMin, shown.yMax).ticks.filter((tick) => tick >= shown.yMin - 1e-6 && tick <= shown.yMax + 1e-6);
   const formatTick = (value: number) => (formatY ? formatY(value) : masked ? "XXXXX" : formatSignedUsd2(value));
   const xSpan = shown.xMax - shown.xMin;
@@ -595,7 +639,20 @@ export function StrategyPlot({
               tickLine={{ stroke: LAB_PALETTE.axisLine }}
             />
             <Tooltip
-              content={tooltip ?? <ChartTip mask={masked} structures={marked} names={displayNames} expiryBlock={showExpiryTip} seriesOrder={tipSeriesOrder} />}
+              content={
+                tooltip ?? (
+                  <ChartTip
+                    mask={masked}
+                    structures={marked}
+                    names={displayNames}
+                    expiryBlock={showExpiryTip}
+                    seriesOrder={tipSeriesOrder}
+                    stockView={role === "pnl" && showStockLine ? stockView : null}
+                    focusedKey={focusedKey}
+                    curves={curves}
+                  />
+                )
+              }
               cursor={{ stroke: LAB_PALETTE.spot, strokeWidth: 1.5 }}
             />
             {zones.map((zone) => (
@@ -756,7 +813,7 @@ export function StrategyPlot({
         {showStockLine ? (
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-300">
             <Swatch color={LAB_PALETTE.stock} width={LAB_PALETTE.stockLine} dash="6 4" />
-            Stock
+            {stockView.label}
           </span>
         ) : null}
       </div>
@@ -835,7 +892,7 @@ function buildChartRows(
   evaluation: LabEvaluation,
   curves: readonly CurveView[],
   showStock: boolean,
-  stockBasis: "capital" | "hundred",
+  stockView: StockBenchmarkView,
   pnlAdjust?: (curve: CurveView, spot: number, pnl: number) => number,
 ): ChartRow[] {
   const priced = evaluation.structures.filter(isPlottableStructure);
@@ -852,20 +909,9 @@ function buildChartRows(
       const pnl = sampled == null ? null : pnlAdjust ? pnlAdjust(curve, spot, sampled) : sampled;
       if (pnl != null) row[curve.key] = pnl;
     }
-    if (stock) {
-      const pnl = samplePnl(stock.points, spot);
-      if (pnl != null) row.stock = stockBasis === "hundred" ? hundredSharePnl(pnl, evaluation) : pnl;
-    }
+    if (stock) row.stock = plottedStockPnl(spot, evaluation, stockView);
     return row;
   });
-}
-
-function hundredSharePnl(capitalPnl: number, evaluation: LabEvaluation): number {
-  if (!(evaluation.spot > 0)) return capitalPnl;
-  const capital = comparisonCapital(evaluation);
-  const held = capital / evaluation.spot;
-  if (!(held > 0)) return capitalPnl;
-  return capitalPnl * (100 / held);
 }
 
 function chartFrame(
