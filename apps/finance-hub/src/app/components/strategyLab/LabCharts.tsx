@@ -43,6 +43,7 @@ import {
 import { packageCostOf, zeroPackageNotice, type LabEdit, type LabEvaluation, type PricedStructure, type StructureEval } from "@/lib/strategyLab/lab";
 import { applyPlotAction, type PlotAction, type PlotChart } from "@/lib/strategyLab/plotSelection";
 import { labControl, labLabel, seriesColor } from "@/lib/strategyLab/palette";
+import { stockBenchmarkView } from "@/lib/strategyLab/stockBenchmark";
 
 const MODE_HINT: Record<ChartMode, string> = {
   waterfall: "Three-month steps from today, then monthly and weekly steps in the final three months. Expiry is the thick bright line. Hover a price to read each date.",
@@ -305,12 +306,18 @@ export function LabCharts({
         if (value != null) row[curve.key] = value;
       }
       if (chrome.showStock) {
-        const stock = sampleStockDelta(evaluation, spot, deltaScale, deltaMeasure);
+        const stock = sampleStockDelta(
+          evaluation,
+          spot,
+          deltaScale,
+          deltaMeasure,
+          selection.focusStructureId,
+        );
         if (stock != null) row.stock = stock;
       }
       return row;
     });
-  }, [evaluation, deltaCurves, deltaScale, deltaMeasure, chrome.showStock]);
+  }, [evaluation, deltaCurves, deltaScale, deltaMeasure, chrome.showStock, selection.focusStructureId]);
   const stepKeys = useMemo(() => {
     const keys = new Set<string>();
     for (const curve of deltaCurves) {
@@ -375,6 +382,12 @@ export function LabCharts({
   const stockOnlyWaterfall = waterfall && waterfallRow != null && isStockOnlyStructure(waterfallRow);
   const mixedWaterfall = waterfall && waterfallRow != null && hasSharesAndOptions(waterfallRow);
   const showOptionsOnly = mixedWaterfall && waterfallValue === "options";
+  const stockFocusId = waterfall ? (waterfallRow?.spec.id ?? selection.focusStructureId) : selection.focusStructureId;
+  const stockView = stockBenchmarkView(evaluation, {
+    basis: hundredShareStock ? "hundred" : "capital",
+    focusStructureId: stockFocusId,
+    optionsOnly: showOptionsOnly,
+  });
 
   const commitWindow = (minText: string, maxText: string) => {
     const min = Number(minText);
@@ -476,9 +489,14 @@ export function LabCharts({
             restyle({ ...chrome, showStock });
             onEdit({ kind: "setShowStock", show: showStock });
           }}
-          label="Stock"
+          label="vs 100% stock"
         />
         <Toggle on={hundredShareStock} onClick={() => setHundredShareStock((on) => !on)} label="100 shares" />
+        {chrome.showStock ? (
+          <span className="rounded-full border border-zinc-400 bg-zinc-900 px-3 py-1.5 text-xs font-semibold tabular-nums text-zinc-100">
+            {stockView.label}
+          </span>
+        ) : null}
         <label className={labLabel}>
           Min spot
           <input
@@ -625,11 +643,12 @@ export function LabCharts({
             useLook={useLook}
             showExpiryTip={!waterfall}
             tipSeriesOrder={waterfall}
-            stockName={waterfall ? "Stock" : undefined}
             role="pnl"
             chartSize={chartSize}
             onChartSize={setChartSize}
             stockBasis={hundredShareStock ? "hundred" : "capital"}
+            stockFocusId={stockFocusId}
+            stockOptionsOnly={showOptionsOnly}
             pnlAdjust={showOptionsOnly ? optionsAdjust : undefined}
             annotate={!waterfall}
             header={
@@ -749,8 +768,9 @@ export function LabCharts({
             }
             annotate={false}
             forceStrikes
-            stockName="Stock"
+            stockName={hundredShareStock ? "100 shares" : "100% stock"}
             role="delta"
+            stockFocusId={stockFocusId}
             chartSize={chartSize}
             onChartSize={setChartSize}
           />

@@ -1,5 +1,6 @@
 import { calendarDaysBetween, type IsoDate, type OptionRight } from "@/lib/optionChain/chain";
 import type { Assumptions, LabEvaluation } from "@/lib/strategyLab/lab";
+import { straightStockCapital } from "@/lib/strategyLab/stockBenchmark";
 import { packageShareDelta } from "@/lib/strategyLab/internal/pricing";
 import { MODEL_DIVIDEND_YIELD, MODEL_RATE } from "@/lib/strategyLab/modelAssumptions";
 import { FLAT_DELTA_SHARES, positionLeverage } from "@/lib/strategyLab/targetMetrics";
@@ -82,9 +83,11 @@ export function presentDelta(
   return scaled;
 }
 
-export function comparisonCapital(evaluation: Pick<LabEvaluation, "basis" | "match" | "spot">): number {
-  if (evaluation.basis.kind === "equalCapital") return evaluation.basis.capital;
-  return evaluation.match?.capital ?? evaluation.spot * 100;
+export function comparisonCapital(
+  evaluation: Pick<LabEvaluation, "basis" | "match" | "spot" | "structures">,
+  focusStructureId?: string | null,
+): number {
+  return straightStockCapital(evaluation, focusStructureId);
 }
 
 function pricedRow(evaluation: LabEvaluation, structureId: string) {
@@ -144,9 +147,10 @@ export function sampleStockDelta(
   spot: number,
   scale: DeltaScale,
   measure: DeltaMeasure,
+  focusStructureId?: string | null,
 ): number | null {
   if (!(evaluation.spot > 0)) return null;
-  const capital = comparisonCapital(evaluation);
+  const capital = comparisonCapital(evaluation, focusStructureId);
   const shares = capital / evaluation.spot;
   return presentDelta(shares, 1, capital, spot, scale, measure);
 }
