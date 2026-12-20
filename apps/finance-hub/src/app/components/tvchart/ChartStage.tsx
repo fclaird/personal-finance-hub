@@ -742,6 +742,17 @@ function coordinateForTime(
   time: ChartTime,
   current: { model: ChartModel; interval: ChartInterval },
 ): number | null {
+  const first = current.model.times[0];
+  // A date string and a unix time are different series clocks. Only an exact
+  // same-type bar should take the chart's own time coordinate.
+  if (first != null && typeof time === typeof first) {
+    try {
+      const direct = bag.chart.timeScale().timeToCoordinate(time as never);
+      if (direct != null && Number.isFinite(direct)) return direct;
+    } catch {
+      // Cross-timeframe anchors, off-bar times, and times outside the series fall through.
+    }
+  }
   const index = drawingLogicalIndex(time, current.model.times, current.interval);
   if (index == null) return null;
   return coordinateFromLogical(index, (logical) => {

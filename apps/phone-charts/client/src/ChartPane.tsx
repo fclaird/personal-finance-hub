@@ -640,6 +640,15 @@ function makeProjector(
     width,
     height,
     x: (time) => {
+      const first = bars[0]?.time;
+      if (first != null && typeof time === typeof first) {
+        try {
+          const direct = bag.chart.timeScale().timeToCoordinate(time as never);
+          if (direct != null && Number.isFinite(direct)) return direct;
+        } catch {
+          // Cross-timeframe anchors and times outside the series fall through.
+        }
+      }
       const index = drawingBarIndex(time, bars, interval);
       if (index == null) return null;
       return coordinateFromLogical(index, (logical) => {
