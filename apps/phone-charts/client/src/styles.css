@@ -161,6 +161,8 @@ h1 {
   position: absolute;
   inset: 0;
   touch-action: none;
+  container-type: inline-size;
+  background: #131722;
 }
 
 .overlay {
@@ -168,6 +170,10 @@ h1 {
   inset: 0;
   z-index: 2;
   pointer-events: none;
+}
+
+[data-chart-watermark] {
+  z-index: 0;
 }
 
 .empty {

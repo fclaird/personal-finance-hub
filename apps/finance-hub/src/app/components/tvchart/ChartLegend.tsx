@@ -3,7 +3,19 @@
 import type { ReactNode } from "react";
 
 import { formatPx } from "@/lib/charts/format";
-import { maLineLabel, MAX_MA_LINES, resetIndicator, type IndicatorSettings, type LineWidthSetting, type MaBasis, type MaSetting, type MaType } from "@/lib/charts/indicatorSettings";
+import {
+  clampProfileOpacity,
+  maLineLabel,
+  MAX_MA_LINES,
+  PROFILE_OPACITY_MAX,
+  PROFILE_OPACITY_MIN,
+  resetIndicator,
+  type IndicatorSettings,
+  type LineWidthSetting,
+  type MaBasis,
+  type MaSetting,
+  type MaType,
+} from "@/lib/charts/indicatorSettings";
 import type { LegendValues } from "@/lib/charts/model";
 
 export type ChartGearId = "ma" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile" | null;
@@ -254,6 +266,28 @@ export function ChartLegend({
           color={settings.profile.down}
           onColor={(down) => onChange({ ...settings, profile: { ...settings.profile, down } })}
         />
+        <label className="col-span-2 flex flex-col gap-1 text-[10px] text-zinc-300">
+          <span className="flex items-center justify-between">
+            Opacity
+            <span className="tabular-nums text-zinc-100">{settings.profile.opacity}%</span>
+          </span>
+          <input
+            type="range"
+            min={PROFILE_OPACITY_MIN}
+            max={PROFILE_OPACITY_MAX}
+            step={1}
+            value={settings.profile.opacity}
+            aria-label="Volume profile opacity"
+            onChange={(event) =>
+              onChange({
+                ...settings,
+                profile: { ...settings.profile, opacity: clampProfileOpacity(Number(event.target.value)) },
+              })
+            }
+            className="h-8 w-full cursor-pointer rounded border border-zinc-400 bg-zinc-900 px-2 accent-zinc-200"
+            style={{ colorScheme: "dark" }}
+          />
+        </label>
         <ResetButton label="Volume profile" onClick={() => onChange(resetIndicator(settings, "profile"))} />
       </Row>
       <Row

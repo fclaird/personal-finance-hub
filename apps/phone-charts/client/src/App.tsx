@@ -403,6 +403,7 @@ export function App() {
         {symbol && bars.length > 0 ? (
           <ChartPane
             key={`${symbol}:${interval}`}
+            symbol={symbol}
             bars={bars}
             interval={interval}
             dailyBars={interval === "1d" ? bars : dailyBars}

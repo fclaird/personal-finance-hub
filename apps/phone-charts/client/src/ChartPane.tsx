@@ -7,14 +7,21 @@ import { DEFAULT_INDICATORS, MAX_MA_LINES, type MaBasis, type MaType } from "@/l
 import { alignMaToChart, dailyMaByDate, weeklyMaByDate } from "@/lib/charts/maBasis";
 import { phoneCrosshairFormatter, phoneTickMarkFormatter } from "@/lib/phoneCharts/axisLabel";
 import type { PhoneMaRibbon } from "@/lib/phoneCharts/protocol";
-import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT } from "@/lib/charts/palette";
+import { CANDLE_DOWN, CANDLE_UP, CHART_BORDER, CHART_GRID, CHART_TEXT } from "@/lib/charts/palette";
 import { COST_BASIS_COLOR } from "@/lib/charts/costBasis";
 import { extendedHoursLine } from "@/lib/charts/extendedHoursLine";
 import { listExtendedPhase } from "@/lib/charts/extendedQuote";
 import { strikeMark } from "@/lib/charts/strikeMark";
 import type { ChartCandle, ChartInterval, ChartTime } from "@/lib/charts/types";
-import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib/charts/volumeProfile";
+import {
+  initialChartVisibleRange,
+  profilePlotPaddingPx,
+  visibleCandleSlice,
+  visibleProfileBinCount,
+  volumeProfile,
+} from "@/lib/charts/volumeProfile";
 import { paintDrawings, paintProfile, type Projector } from "@/app/components/tvchart/paintOverlay";
+import { ChartWatermark } from "@/app/components/tvchart/ChartWatermark";
 import type { PhoneCost, PhoneLine, PhoneQuote } from "@/lib/phoneCharts/protocol";
 
 type Tool = "crosshair" | "trend";
@@ -32,6 +39,7 @@ function formatPhoneTick(time: AxisTime, tickMarkType: number): string | null {
 type Draft = { a: DrawPoint; cursor: DrawPoint | null };
 
 export function ChartPane({
+  symbol,
   bars,
   interval,
   dailyBars,
@@ -47,6 +55,7 @@ export function ChartPane({
   onDrawings,
   onTool,
 }: {
+  symbol: string;
   bars: ChartCandle[];
   interval: ChartInterval;
   dailyBars: readonly ChartCandle[];
@@ -106,7 +115,7 @@ export function ChartPane({
       const intraday = typeof barsRef.current[0]?.time === "number";
       const chart = lwc.createChart(hostRef.current, {
         autoSize: true,
-        layout: { background: { type: lwc.ColorType.Solid, color: CHART_BG }, textColor: CHART_TEXT, fontSize: 11 },
+        layout: { background: { type: lwc.ColorType.Solid, color: "rgba(0,0,0,0)" }, textColor: CHART_TEXT, fontSize: 11 },
         grid: { vertLines: { color: CHART_GRID }, horzLines: { color: CHART_GRID } },
         crosshair: { mode: lwc.CrosshairMode.Normal },
         localization: {
@@ -118,6 +127,7 @@ export function ChartPane({
           timeVisible: intraday,
           secondsVisible: false,
           rightOffset: 4,
+          rightOffsetPixels: 0,
           tickMarkFormatter: formatPhoneTick,
         },
         handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
@@ -152,6 +162,7 @@ export function ChartPane({
         guideLines: [],
         guideKey: "",
         scaleMode: intraday ? "intraday" : "daily",
+        padKey: "",
       };
       bagRef.current = bag;
       const report = () => {
@@ -241,10 +252,27 @@ export function ChartPane({
     syncPhoneGuides(bag, cost, quote, interval, hostRef.current?.clientHeight ?? 0);
     const count = bars.length;
     const key = `${count}:${String(bars[0]?.time)}:${String(bars[count - 1]?.time)}`;
+    const host = hostRef.current;
+    const chartWidth = host?.clientWidth ?? 0;
+    const plotWidth = bag.chart.timeScale().width();
+    const spacing = bag.chart.timeScale().options().barSpacing;
+    const paddingPx = profilePlotPaddingPx(chartWidth, plotWidth);
+    bag.chart.timeScale().applyOptions({ rightOffsetPixels: paddingPx });
     if (fitKey.current !== key) {
       fitKey.current = key;
-      bag.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, count - 120), to: count + 4 });
+      bag.chart.timeScale().setVisibleLogicalRange(
+        initialChartVisibleRange({
+          barCount: count,
+          lookback: 120,
+          compactExtra: 4,
+          profileVisible: true,
+          chartWidth,
+          plotWidth,
+          barSpacing: typeof spacing === "number" ? spacing : 6,
+        }),
+      );
     }
+    bag.padKey = `${chartWidth}:${plotWidth}:${count}`;
     paintRef.current();
   }, [ready, bars, dailyBars, interval, smaOn, lines, ma, cost, quote]);
 
@@ -364,8 +392,26 @@ export function ChartPane({
     };
   }, [ready]);
 
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const observer = new ResizeObserver(() => {
+      const bag = bagRef.current;
+      if (!bag) return;
+      const chartWidth = host.clientWidth;
+      const plotWidth = bag.chart.timeScale().width();
+      const padKey = `${chartWidth}:${plotWidth}:${barsRef.current.length}`;
+      if (bag.padKey === padKey) return;
+      bag.padKey = padKey;
+      bag.chart.timeScale().applyOptions({ rightOffsetPixels: profilePlotPaddingPx(chartWidth, plotWidth) });
+    });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [ready]);
+
   return (
     <div ref={hostRef} className="stage" data-testid="chart">
+      <ChartWatermark symbol={symbol} />
       <canvas ref={canvasRef} className="overlay" />
     </div>
   );
@@ -380,6 +426,7 @@ type Bag = {
   guideLines: import("lightweight-charts").IPriceLine[];
   guideKey: string;
   scaleMode: "intraday" | "daily";
+  padKey: string;
 };
 
 function ribbonValues(

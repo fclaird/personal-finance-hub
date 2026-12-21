@@ -119,6 +119,34 @@ describe("indicator settings application", () => {
     assert.equal(drawn.profileUp, false);
     assert.equal(drawn.profileDown, true);
   });
+
+  it("defaults a missing volume-profile opacity and clamps a saved value", () => {
+    const missing = sanitizeIndicatorSettings({
+      profile: { visible: true, up: "#089981", down: "#F23645" },
+    });
+    assert.equal(missing.profile.opacity, 85);
+    assert.equal(missing.profile.visible, true);
+    const low = sanitizeIndicatorSettings({ profile: { ...DEFAULT_INDICATORS.profile, opacity: 4 } });
+    const high = sanitizeIndicatorSettings({ profile: { ...DEFAULT_INDICATORS.profile, opacity: 140 } });
+    const kept = sanitizeIndicatorSettings({ profile: { ...DEFAULT_INDICATORS.profile, opacity: 42 } });
+    assert.equal(low.profile.opacity, 10);
+    assert.equal(high.profile.opacity, 100);
+    assert.equal(kept.profile.opacity, 42);
+  });
+
+  it("stores volume-profile opacity and restores it after a reload", () => {
+    const storage = memoryStorage();
+    writeIndicatorSettings(
+      storage,
+      sanitizeIndicatorSettings({
+        ...DEFAULT_INDICATORS,
+        profile: { ...DEFAULT_INDICATORS.profile, visible: true, opacity: 35 },
+      }),
+    );
+    const restored = readIndicatorSettings(storage);
+    assert.equal(restored.profile.visible, true);
+    assert.equal(restored.profile.opacity, 35);
+  });
 });
 
 describe("moving-average ribbon", () => {

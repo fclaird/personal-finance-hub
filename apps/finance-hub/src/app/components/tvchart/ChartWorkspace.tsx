@@ -834,6 +834,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
             {aligned && candles.length > 0 ? (
               <ChartStage
                 key={`${symbol}-${interval}-${intradayChart && extendedHours ? "ext" : "rth"}`}
+                ticker={symbol}
                 model={model}
                 interval={interval}
                 tool={tool}
@@ -852,6 +853,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                 profileVisible={settings.profile.visible && profile != null && profile.length > 0}
                 profileUp={settings.profile.up || CANDLE_UP}
                 profileDown={settings.profile.down || CANDLE_DOWN}
+                profileOpacity={settings.profile.opacity}
                 settingsVisible={stageVisible}
                 colors={stageColors}
                 onHover={setHover}

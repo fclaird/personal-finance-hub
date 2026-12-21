@@ -9,7 +9,13 @@ import type { ExpiryGuide } from "@/lib/charts/model";
 import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT } from "@/lib/charts/palette";
 import type { ChartTool } from "@/lib/charts/tools";
 import { strikeMark, type BookOverlay } from "@/lib/charts/bookOverlay";
-import type { ProfileBin } from "@/lib/charts/volumeProfile";
+import {
+  initialChartVisibleRange,
+  lastVisibleOverlayIndex,
+  profilePlotPaddingPx,
+  type ProfileBin,
+} from "@/lib/charts/volumeProfile";
+import { ChartWatermark } from "@/app/components/tvchart/ChartWatermark";
 import { barsAfterOrigin, drawTimeFromLogical, shiftDrawTime } from "@/lib/charts/futureDraw";
 import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintExpiryLines, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
@@ -17,6 +23,7 @@ import type { SessionShade } from "@/lib/charts/extendedHours";
 import { MAX_MA_LINES } from "@/lib/charts/indicatorSettings";
 
 type StageProps = {
+  ticker: string;
   model: ChartModel;
   interval: ChartInterval;
   tool: ChartTool;
@@ -40,6 +47,7 @@ type StageProps = {
   profileVisible: boolean;
   profileUp: string;
   profileDown: string;
+  profileOpacity: number;
   settingsVisible: IndicatorVisibility;
   colors: {
     ma: string[];
@@ -107,7 +115,7 @@ export function ChartStage(props: StageProps) {
       if (disposed || !hostRef.current) return;
       const chart = lwc.createChart(hostRef.current, {
         autoSize: true,
-        layout: { background: { type: lwc.ColorType.Solid, color: CHART_BG }, textColor: CHART_TEXT, fontSize: 12 },
+        layout: { background: { type: lwc.ColorType.Solid, color: "rgba(0,0,0,0)" }, textColor: CHART_TEXT, fontSize: 12 },
         grid: { vertLines: { color: CHART_GRID }, horzLines: { color: CHART_GRID } },
         crosshair: { mode: lwc.CrosshairMode.Normal },
         rightPriceScale: {
@@ -169,6 +177,7 @@ export function ChartStage(props: StageProps) {
         guideLines: [],
         guideKey: "",
         fitted: false,
+        padKey: "",
       };
       bagRef.current = bag;
       setReady((n) => n + 1);
@@ -281,14 +290,17 @@ export function ChartStage(props: StageProps) {
     });
     guard("guides", () => syncGuides(bag, props.guides, hostRef.current?.clientHeight ?? 0));
     guard("range", () => {
-      if (!bag.fitted && model.candles.length > 1) {
-        const n = model.candles.length;
-        bag.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 180), to: n + 8 });
-        bag.fitted = true;
-      }
+      applyDesktopProfilePadding(
+        bag,
+        hostRef.current,
+        props.profileVisible,
+        model.candles.length,
+        overlayContentEnd(model, props.settingsVisible),
+        !bag.fitted,
+      );
     });
     paintRef.current();
-  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale]);
+  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale, props.profileVisible]);
 
   useEffect(() => {
     const bag = bagRef.current;
@@ -348,10 +360,18 @@ export function ChartStage(props: StageProps) {
     if (current.settingsVisible.bbFill) paintBands(ctx, current.model.bbFill, "rgba(255, 193, 7, 0.14)", p);
     if (current.settingsVisible.cloud) paintCloud(ctx, current.model.cloud, p);
     if (current.profileVisible && current.profile) {
-      paintProfile(ctx, current.profile, current.profileUp, current.profileDown, p, {
-        up: current.settingsVisible.profileUp,
-        down: current.settingsVisible.profileDown,
-      });
+      paintProfile(
+        ctx,
+        current.profile,
+        current.profileUp,
+        current.profileDown,
+        p,
+        {
+          up: current.settingsVisible.profileUp,
+          down: current.settingsVisible.profileDown,
+        },
+        current.profileOpacity / 100,
+      );
     }
     const drawings = current.drawingsHidden ? [] : current.drawings;
     const pending = draftRef.current;
@@ -536,10 +556,35 @@ export function ChartStage(props: StageProps) {
 
   useEffect(() => {
     paintRef.current();
-  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.sessionShades, props.expiryGuides]);
+  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.profileOpacity, props.sessionShades, props.expiryGuides]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const observer = new ResizeObserver(() => {
+      const bag = bagRef.current;
+      if (!bag) return;
+      applyDesktopProfilePadding(
+        bag,
+        host,
+        propsRef.current.profileVisible,
+        propsRef.current.model.candles.length,
+        overlayContentEnd(propsRef.current.model, propsRef.current.settingsVisible),
+        false,
+      );
+    });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [ready]);
 
   return (
-    <div ref={hostRef} className="absolute inset-0" data-chart-stage>
+    <div
+      ref={hostRef}
+      className="absolute inset-0"
+      data-chart-stage
+      style={{ background: CHART_BG, containerType: "inline-size" }}
+    >
+      <ChartWatermark symbol={props.ticker} />
       <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-10" />
       <button
         type="button"
@@ -615,7 +660,75 @@ type ChartBag = {
   guideLines: import("lightweight-charts").IPriceLine[];
   guideKey: string;
   fitted: boolean;
+  padKey: string;
 };
+
+const DESKTOP_LOOKBACK = 180;
+const DESKTOP_COMPACT_EXTRA = 8;
+
+function overlayContentEnd(model: ChartModel, visible: IndicatorVisibility): number {
+  return lastVisibleOverlayIndex(
+    model.times,
+    model.candles.length,
+    [
+      visible.conversion ? model.conversion : undefined,
+      visible.base ? model.base : undefined,
+      visible.spanA ? model.spanA : undefined,
+      visible.spanB ? model.spanB : undefined,
+      visible.lagging ? model.lagging : undefined,
+      visible.bbMid ? model.bbMid : undefined,
+      visible.bbUp ? model.bbUp : undefined,
+      visible.bbLo ? model.bbLo : undefined,
+      visible.bmsbSma ? model.bmsbSma : undefined,
+      visible.bmsbEma ? model.bmsbEma : undefined,
+      visible.vwap ? model.vwap : undefined,
+      ...model.mas.map((series, index) => (visible.ma[index] ? series : undefined)),
+    ],
+    visible.cloud ? model.cloud : undefined,
+  );
+}
+
+function applyDesktopProfilePadding(
+  bag: ChartBag,
+  host: HTMLDivElement | null,
+  profileVisible: boolean,
+  barCount: number,
+  contentEnd: number,
+  fit: boolean,
+) {
+  if (!host || barCount <= 1) return;
+  const chartWidth = host.clientWidth;
+  const plotWidth = bag.chart.timeScale().width();
+  const spacing = bag.chart.timeScale().options().barSpacing;
+  const padKey = `${profileVisible ? 1 : 0}:${chartWidth}:${plotWidth}:${barCount}:${contentEnd}`;
+  if (!fit && bag.fitted && bag.padKey === padKey) return;
+  const paddingPx = profileVisible ? profilePlotPaddingPx(chartWidth, plotWidth) : undefined;
+  bag.chart.timeScale().applyOptions(
+    paddingPx == null ? { rightOffset: 0, rightOffsetPixels: 0 } : { rightOffsetPixels: paddingPx },
+  );
+  const range = bag.chart.timeScale().getVisibleLogicalRange();
+  const last = barCount - 1;
+  const atLiveEdge = !range || range.to >= last;
+  if (fit || (profileVisible && atLiveEdge) || (!profileVisible && atLiveEdge && bag.fitted)) {
+    const next = initialChartVisibleRange({
+      barCount,
+      lookback: DESKTOP_LOOKBACK,
+      compactExtra: DESKTOP_COMPACT_EXTRA,
+      profileVisible,
+      chartWidth,
+      plotWidth,
+      barSpacing: typeof spacing === "number" ? spacing : 6,
+      contentEnd,
+    });
+    if (fit || !range) {
+      bag.chart.timeScale().setVisibleLogicalRange(next);
+    } else {
+      bag.chart.timeScale().setVisibleLogicalRange({ from: range.from, to: next.to });
+    }
+  }
+  bag.padKey = padKey;
+  if (fit) bag.fitted = true;
+}
 
 type GuideLine = { price: number; color: string; title: string };
 
