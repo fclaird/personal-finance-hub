@@ -146,6 +146,8 @@ export type HomilySettings = {
   gcand: boolean;
   cyq: boolean;
   hvn: boolean;
+  /** Custom Squeeze / Exhaustion Zone proxy. Missing on older saves stays off. */
+  squeeze: boolean;
 };
 
 export const DEFAULT_HOMILY: HomilySettings = {
@@ -159,6 +161,7 @@ export const DEFAULT_HOMILY: HomilySettings = {
   gcand: false,
   cyq: false,
   hvn: false,
+  squeeze: false,
 };
 
 export const DEFAULT_INDICATORS: IndicatorSettings = {
@@ -366,6 +369,7 @@ export function sanitizeIndicatorSettings(raw: unknown): IndicatorSettings {
       gcand: flag(homily.gcand, base.homily.gcand),
       cyq: flag(homily.cyq, base.homily.cyq),
       hvn: flag(homily.hvn, base.homily.hvn),
+      squeeze: flag(homily.squeeze, base.homily.squeeze),
     },
   };
 }
@@ -426,9 +430,10 @@ export function homilyDrawn(settings: IndicatorSettings) {
     gcand: on && h.gcand,
     cyq: on && h.cyq,
     hvn: on && h.hvn,
+    squeeze: on && h.squeeze,
     mcdxMode: h.mcdxMode,
     anyPane: on && (h.macd || h.rsi || h.mcdx || h.te),
-    any: on && (h.macd || h.rsi || h.mcdx || h.te || h.bbe || h.gcand || h.cyq || h.hvn),
+    any: on && (h.macd || h.rsi || h.mcdx || h.te || h.bbe || h.gcand || h.cyq || h.hvn || h.squeeze),
   };
 }
 

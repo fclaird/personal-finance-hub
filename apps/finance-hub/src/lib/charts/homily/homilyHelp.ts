@@ -7,6 +7,8 @@ import {
   HOMILY_GCAND_TURN_DOWN,
   HOMILY_GCAND_TURN_UP,
   HOMILY_HVN,
+  HOMILY_SQUEEZE_SWATCH,
+  HOMILY_SQUEEZE_LINE,
   HOMILY_MACD_DEA,
   HOMILY_MACD_DIF,
   HOMILY_MACD_DOWN,
@@ -37,6 +39,7 @@ export const HOMILY_HELP_IDS = [
   "gcand",
   "cyq",
   "hvn",
+  "squeeze",
   "fullSuite",
 ] as const;
 
@@ -56,6 +59,7 @@ export type HomilyHelpEntry = {
   legend: HomilyHelpSwatch[];
   signals: string[];
   note: string;
+  subtitle?: string;
 };
 
 export const HOMILY_HELP: Record<HomilyHelpId, HomilyHelpEntry> = {
@@ -76,7 +80,7 @@ export const HOMILY_HELP: Record<HomilyHelpId, HomilyHelpEntry> = {
       "Turn any single tool On and the master switch comes on with it.",
       "Turn the master Off to hide the suite without forgetting which tools were selected.",
     ],
-    note: "Community TDX-style proxies, not Homily PC binaries. Phase 3 squeeze / Volatility Hole is not included.",
+    note: "Community TDX-style proxies, not Homily PC binaries. Squeeze / Exhaustion Zone is a separate custom proxy and stays off until you turn it on.",
   },
   macd: {
     id: "macd",
@@ -241,12 +245,33 @@ export const HOMILY_HELP: Record<HomilyHelpId, HomilyHelpEntry> = {
     ],
     note: "Peaks are taken from the current CYQ snapshot. Rays outside the candle scale are omitted and do not widen autoscale.",
   },
+  squeeze: {
+    id: "squeeze",
+    title: "Squeeze / Exhaustion Zone",
+    subtitle: "Custom Squeeze Proxy (Not Homily Volatility Hole)",
+    placement: "Main chart overlay",
+    params: "BB 20×2 · KC 20×1.5 ATR · ATR(14) 100-bar percentile",
+    summary:
+      "Custom Squeeze Proxy (Not Homily Volatility Hole). A bar is a compression bar when Bollinger Bands sit inside Keltner Channels (BB upper < KC upper and BB lower > KC lower) or when ATR(14) is below the 20th percentile of the last 100 ATR readings, and price is near or inside the BBE ribbon. Contiguous runs of at least 3 bars become a zone.",
+    legend: [
+      { color: HOMILY_SQUEEZE_SWATCH, label: "Translucent squeeze box" },
+      { color: HOMILY_SQUEEZE_LINE, label: "Upper / lower breakout borders" },
+      { color: HOMILY_BBE_BLUE, label: "Blue ribbon: downtrend / bottoming zone" },
+      { color: HOMILY_BBE_RED, label: "Red ribbon: uptrend / topping zone" },
+    ],
+    signals: [
+      "BB inside KC is the classic compression test: 20-bar SMA ± 2.0 SD sits inside 20-bar EMA ± 1.5 × ATR(20).",
+      "ATR percentile < 20% marks a quiet tape even when the bands have not fully nested.",
+      "The box high and low are breakout / invalidation levels. This overlay does not change price autoscaling.",
+    ],
+    note: "Custom Squeeze Proxy (Not Homily Volatility Hole). Off by default. Community BB/KC/ATR math only.",
+  },
   fullSuite: {
     id: "fullSuite",
     title: "Turn on full suite",
     placement: "Indicator menu",
-    params: "All 8 tools",
-    summary: "Turns the master switch on and enables MACD, Triple RSI, MCDX, TE, BBE ribbon, GCAND, chip distribution, and HVN rays together.",
+    params: "All 9 tools",
+    summary: "Turns the master switch on and enables MACD, Triple RSI, MCDX, TE, BBE ribbon, GCAND, chip distribution, HVN rays, and Squeeze / Exhaustion Zone together.",
     legend: [
       { color: HOMILY_BBE_RED, label: "Main-chart ribbon / candles" },
       { color: HOMILY_CHIP, label: "Chip rail" },

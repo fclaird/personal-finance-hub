@@ -20,10 +20,11 @@ import { coordinateFromLogical, drawingLogicalIndex, shiftDrawingAnchor } from "
 import { drawTimeFromLogical } from "@/lib/charts/futureDraw";
 import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintExpiryLines, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
-import { paintBbeRibbon, paintChipDistribution, paintHvnRays } from "@/app/components/tvchart/paintHomily";
+import { paintBbeRibbon, paintChipDistribution, paintHvnRays, paintSqueezeZones } from "@/app/components/tvchart/paintHomily";
 import type { BbeRibbonPoint, GcandColor } from "@/lib/charts/homily/bbe";
 import type { CyqSnapshot } from "@/lib/charts/homily/cyq";
 import type { HvnRay } from "@/lib/charts/homily/hvn";
+import type { SqueezeZone } from "@/lib/charts/homily/squeeze";
 import {
   HOMILY_GCAND_BEAR,
   HOMILY_GCAND_BULL,
@@ -94,6 +95,7 @@ type StageProps = {
   homilyGcand: ReadonlyArray<GcandColor | null> | null;
   homilyHvn: readonly HvnRay[];
   homilyCyq: CyqSnapshot | null;
+  homilySqueeze: readonly SqueezeZone[];
 };
 
 type Draft =
@@ -375,6 +377,7 @@ export function ChartStage(props: StageProps) {
     if (current.settingsVisible.bbFill) paintBands(ctx, current.model.bbFill, "rgba(255, 193, 7, 0.14)", p);
     if (current.settingsVisible.cloud) paintCloud(ctx, current.model.cloud, p);
     if (current.homilyRibbon) paintBbeRibbon(ctx, current.homilyRibbon, current.model.times, p);
+    if (current.homilySqueeze.length > 0) paintSqueezeZones(ctx, current.homilySqueeze, p);
     if (current.homilyHvn.length > 0) paintHvnRays(ctx, current.homilyHvn, p);
     if (current.homilyCyq) paintChipDistribution(ctx, current.homilyCyq, p);
     if (current.profileVisible && current.profile) {
@@ -574,7 +577,7 @@ export function ChartStage(props: StageProps) {
 
   useEffect(() => {
     paintRef.current();
-  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.profileOpacity, props.sessionShades, props.expiryGuides, props.homilyRibbon, props.homilyHvn, props.homilyCyq]);
+  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.profileOpacity, props.sessionShades, props.expiryGuides, props.homilyRibbon, props.homilyHvn, props.homilyCyq, props.homilySqueeze]);
 
   useEffect(() => {
     const host = hostRef.current;

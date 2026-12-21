@@ -42,6 +42,7 @@ describe("chart prefs defaults", () => {
     assert.equal(prefs.indicators.profile.visible, false);
     assert.equal(prefs.indicators.homily.visible, false);
     assert.equal(prefs.indicators.homily.macd, false);
+    assert.equal(prefs.indicators.homily.squeeze, false);
     assert.equal(prefs.indicators.maVisible, true);
     assert.equal(prefs.indicators.ichimoku.visible, true);
     assert.equal(prefs.indicators.profile.opacity, 85);

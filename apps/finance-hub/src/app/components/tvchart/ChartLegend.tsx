@@ -369,6 +369,14 @@ export function ChartLegend({
           <HomilyHelpTarget id="hvn" onOpen={help.openFrom} onLeave={help.scheduleClose}>
             <HomilyToggle label="HVN rays" on={settings.homily.hvn} onToggle={(hvn) => patchHomily(settings, onChange, { hvn })} />
           </HomilyHelpTarget>
+          <HomilyHelpTarget id="squeeze" onOpen={help.openFrom} onLeave={help.scheduleClose}>
+            <HomilyToggle
+              label="Squeeze / Exhaustion Zone"
+              subtitle="Custom Squeeze Proxy (Not Homily Volatility Hole)"
+              on={settings.homily.squeeze}
+              onToggle={(squeeze) => patchHomily(settings, onChange, { squeeze })}
+            />
+          </HomilyHelpTarget>
           <HomilyHelpTarget id="fullSuite" onOpen={help.openFrom} onLeave={help.scheduleClose}>
             <button
               type="button"
@@ -397,6 +405,7 @@ function homilyLegend(settings: IndicatorSettings): string {
     h.gcand ? "GCAND" : null,
     h.cyq ? "CYQ" : null,
     h.hvn ? "HVN" : null,
+    h.squeeze ? "Squeeze" : null,
   ].filter(Boolean);
   return parts.join(" ") || "On";
 }
@@ -409,17 +418,33 @@ function patchHomily(
   onChange({ ...settings, homily: patchHomilySettings(settings.homily, patch) });
 }
 
-function HomilyToggle({ label, on, onToggle }: { label: string; on: boolean; onToggle: (next: boolean) => void }) {
+function HomilyToggle({
+  label,
+  subtitle,
+  on,
+  onToggle,
+}: {
+  label: string;
+  subtitle?: string;
+  on: boolean;
+  onToggle: (next: boolean) => void;
+}) {
   return (
     <button
       type="button"
       aria-pressed={on}
       aria-label={`${on ? "Hide" : "Show"} ${label}`}
       onClick={() => onToggle(!on)}
-      className="flex h-7 w-full items-center justify-between rounded border border-zinc-400 bg-zinc-900 px-2 text-[10px] text-zinc-100"
+      className={
+        "flex w-full items-center justify-between rounded border border-zinc-400 bg-zinc-900 px-2 text-[10px] text-zinc-100 " +
+        (subtitle ? "min-h-10 py-1" : "h-7")
+      }
     >
-      <span>{label}</span>
-      <span>{on ? "On" : "Off"}</span>
+      <span className="flex min-w-0 flex-col items-start text-left">
+        <span>{label}</span>
+        {subtitle ? <span className="text-[9px] leading-3 text-zinc-300">{subtitle}</span> : null}
+      </span>
+      <span className="shrink-0 pl-2">{on ? "On" : "Off"}</span>
     </button>
   );
 }

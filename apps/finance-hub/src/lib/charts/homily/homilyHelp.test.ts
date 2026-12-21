@@ -15,7 +15,7 @@ describe("Homily help copy", () => {
   it("covers every Homily menu item with a title, placement, summary, legend, and signals", () => {
     assert.deepEqual(
       [...HOMILY_HELP_IDS],
-      ["suite", "macd", "rsi", "mcdx", "mcdxMode", "te", "bbe", "gcand", "cyq", "hvn", "fullSuite"],
+      ["suite", "macd", "rsi", "mcdx", "mcdxMode", "te", "bbe", "gcand", "cyq", "hvn", "squeeze", "fullSuite"],
     );
     for (const id of HOMILY_HELP_IDS) {
       const entry = homilyHelpEntry(id);
@@ -33,6 +33,12 @@ describe("Homily help copy", () => {
       for (const signal of entry.signals) assert.ok(signal.trim().length > 0, `${id} signal text`);
       assert.equal(HOMILY_HELP[id], entry);
     }
+    const squeeze = homilyHelpEntry("squeeze");
+    assert.equal(squeeze.title, "Squeeze / Exhaustion Zone");
+    assert.equal(squeeze.subtitle, "Custom Squeeze Proxy (Not Homily Volatility Hole)");
+    assert.match(squeeze.summary, /BB upper < KC upper/);
+    assert.match(squeeze.summary, /20th percentile/);
+    assert.match(squeeze.note, /Custom Squeeze Proxy \(Not Homily Volatility Hole\)/);
   });
 });
 
@@ -49,6 +55,7 @@ describe("Homily toggle helpers", () => {
     assert.equal(on.gcand, true);
     assert.equal(on.cyq, true);
     assert.equal(on.hvn, true);
+    assert.equal(on.squeeze, true);
     const off = toggleHomilyMaster(on);
     assert.equal(off.visible, false);
     assert.equal(off.macd, true);
@@ -78,6 +85,14 @@ describe("Homily toggle helpers", () => {
     assert.equal(next.visible, true);
     assert.equal(next.mcdxMode, "cyq");
     assert.equal(next.hvn, true);
+    assert.equal(next.squeeze, true);
+  });
+
+  it("turns the master switch on when Squeeze / Exhaustion Zone is enabled", () => {
+    const next = patchHomilySettings(DEFAULT_HOMILY, { squeeze: true });
+    assert.equal(next.visible, true);
+    assert.equal(next.squeeze, true);
+    assert.equal(next.macd, false);
   });
 });
 
