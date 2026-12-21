@@ -1,3 +1,4 @@
+import { yieldEventLoop } from "@/lib/eventLoopDiag";
 import { logError } from "@/lib/log";
 import type { GlanceSeriesPoint, TimedClosePoint } from "@/lib/market/glanceExtendedHours";
 import {
@@ -74,6 +75,7 @@ function schwabSinceMs(window: "1D" | "5D"): number {
 
 async function spyTimedPointsFromSchwab(sessionYmd: string, window: "1D" | "5D"): Promise<TimedClosePoint[]> {
   await ensureCandles(REFERENCE_SYMBOL, "5m", window);
+  await yieldEventLoop();
   const candles = getCachedCandles(REFERENCE_SYMBOL, "5m", schwabSinceMs(window));
   return filterSeriesToSessionYmd(candles, sessionYmd).map((c) => ({ tsMs: c.tsMs, close: c.close }));
 }

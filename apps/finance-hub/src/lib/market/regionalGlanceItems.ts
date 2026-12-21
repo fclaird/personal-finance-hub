@@ -1,3 +1,4 @@
+import { yieldEventLoop } from "@/lib/eventLoopDiag";
 import { buildCashIndexGlanceCard, isCashIndexInstrument } from "@/lib/market/cashIndexGlanceCard";
 import { buildFuturesGlanceCard } from "@/lib/market/futuresGlanceCard";
 import { REGIONAL_MARKET_INSTRUMENTS } from "@/lib/market/regionalMarketInstruments";
@@ -12,6 +13,7 @@ export async function fetchRegionalGlanceItems(now: Date = new Date()): Promise<
     } else {
       items.push(await buildFuturesGlanceCard(def, now));
     }
+    await yieldEventLoop();
   }
   return items;
 }

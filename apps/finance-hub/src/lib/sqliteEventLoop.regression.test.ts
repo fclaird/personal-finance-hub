@@ -7,6 +7,11 @@ import test from "node:test";
 import Database from "better-sqlite3";
 
 import { latestPortfolioValueByBucket } from "@/lib/analytics/performance";
+import { latestSnapshotIds } from "@/lib/holdings/latestSnapshots";
+import {
+  schwabLiquidationFromDb,
+  schwabPriorEquityFromLatestSync,
+} from "@/lib/terminal/portfolioAccountTotals";
 import { applyRuntimePragmas, JOURNAL_SIZE_LIMIT_BYTES } from "@/lib/dbPragmas";
 import { checkpointWalOffThread } from "@/lib/eventLoopDiag";
 import { carryForwardGreeksFromPriorSnapshots } from "@/lib/schwab/greeksCarryForward";
@@ -308,6 +313,77 @@ test("passive checkpoint runs off the request thread", async () => {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("glance latest account values seek each account instead of grouping history", () => {
+  const db = openSchemaDb();
+  const accounts = ["schwab_1", "schwab_2", "schwab_3", "schwab_4"];
+  const insertAccount = db.prepare(
+    `INSERT INTO accounts (id, connection_id, name, account_bucket, type) VALUES (?, 'c1', ?, 'brokerage', 'brokerage')`,
+  );
+  for (const id of accounts) insertAccount.run(id, id);
+  const insertPoint = db.prepare(
+    `INSERT INTO account_value_points (account_id, as_of, equity_value, prior_equity_value, source)
+     VALUES (?, ?, ?, ?, 'schwab_balances')`,
+  );
+  const points = 20_000;
+  db.transaction(() => {
+    const start = Date.parse("2024-01-01T14:30:00.000Z");
+    for (let i = 0; i < points; i++) {
+      const asOf = new Date(start + i * 180_000).toISOString();
+      for (const id of accounts) insertPoint.run(id, asOf, 1000 + i, 900 + i);
+    }
+  })();
+
+  const groupedMs = elapsedMs(() => {
+    db.prepare(
+      `SELECT account_id, MAX(as_of) AS max_as_of FROM account_value_points GROUP BY account_id`,
+    ).all();
+  });
+  const latestMs = elapsedMs(() => {
+    const current = schwabLiquidationFromDb(db, "main");
+    const prior = schwabPriorEquityFromLatestSync(db, "main");
+    assert.equal(current.current, (1000 + points - 1) * accounts.length);
+    assert.equal(prior.prior, (900 + points - 1) * accounts.length);
+  });
+  assert.ok(latestMs < 50, `latest glance liquidation blocked ${latestMs.toFixed(1)}ms`);
+  assert.ok(groupedMs > latestMs * 4, `group-by ${groupedMs.toFixed(1)}ms vs latest ${latestMs.toFixed(1)}ms`);
+  const seek = planDetail(
+    db,
+    `SELECT as_of, equity_value, prior_equity_value FROM account_value_points WHERE account_id = ? ORDER BY as_of DESC LIMIT 1`,
+    "schwab_1",
+  );
+  assert.match(seek, /sqlite_autoindex_account_value_points_1|PRIMARY KEY/i);
+  db.close();
+});
+
+test("latest snapshot lookup seeks one row per account", () => {
+  const db = openSchemaDb();
+  db.prepare(
+    `INSERT INTO accounts (id, connection_id, name, account_bucket, type) VALUES ('schwab_1', 'c1', 'Brokerage', 'brokerage', 'brokerage')`,
+  ).run();
+  const insert = db.prepare(`INSERT INTO holding_snapshots (id, account_id, as_of) VALUES (?, 'schwab_1', ?)`);
+  db.transaction(() => {
+    for (let i = 0; i < 8_000; i++) {
+      insert.run(`snap_${String(i).padStart(5, "0")}`, new Date(Date.UTC(2020, 0, 1) + i * 86_400_000).toISOString());
+    }
+  })();
+  const groupedMs = elapsedMs(() => {
+    db.prepare(`SELECT account_id, MAX(as_of) AS max_as_of FROM holding_snapshots GROUP BY account_id`).all();
+  });
+  const latestMs = elapsedMs(() => {
+    const ids = latestSnapshotIds(db, "schwab_only", "main");
+    assert.deepEqual(ids, ["snap_07999"]);
+  });
+  assert.ok(latestMs < 50, `latest snapshot lookup blocked ${latestMs.toFixed(1)}ms`);
+  const seek = planDetail(
+    db,
+    `SELECT MAX(as_of) FROM holding_snapshots WHERE account_id = ?`,
+    "schwab_1",
+  );
+  assert.match(seek, /idx_holding_snapshots_account_as_of/);
+  void groupedMs;
+  db.close();
 });
 
 test("checkpoint is due every minute or when the WAL passes 1MB", () => {
