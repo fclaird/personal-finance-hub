@@ -162,6 +162,7 @@ export function HomilyHelpPopup({
           {help.placement}
         </span>
       </div>
+      {help.subtitle ? <div className="mt-1 text-[11px] leading-4 text-zinc-200">{help.subtitle}</div> : null}
       <div className="mt-1 text-[10px] uppercase tracking-wide text-zinc-300">{help.params}</div>
       <p className="mt-2 leading-4 text-zinc-200">{help.summary}</p>
       <div className="mt-2 text-[10px] font-semibold uppercase tracking-wide text-zinc-300">What it shows</div>

@@ -263,7 +263,7 @@ describe("PLTR monthly calibration", () => {
 
     const suite = computeHomilySuite(
       PLTR_MONTHLY,
-      { macd: true, rsi: true, mcdx: true, te: true, bbe: true, gcand: true, cyq: true, hvn: true, mcdxMode: "cyq" },
+      { macd: true, rsi: true, mcdx: true, te: true, bbe: true, gcand: true, cyq: true, hvn: true, squeeze: false, mcdxMode: "cyq" },
       null,
     );
     const ribbon = suite.ribbon!;

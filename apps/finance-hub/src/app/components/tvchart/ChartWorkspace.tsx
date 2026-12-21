@@ -588,6 +588,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
           gcand: homilyFlags.gcand,
           cyq: homilyFlags.cyq,
           hvn: homilyFlags.hvn,
+          squeeze: homilyFlags.squeeze,
           mcdxMode: homilyFlags.mcdxMode,
         },
         floatShares,
@@ -914,6 +915,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                   homilyGcand={homilyFlags.gcand ? homily.gcand : null}
                   homilyHvn={homilyFlags.hvn ? homily.hvn : []}
                   homilyCyq={homilyFlags.cyq ? homily.cyq : null}
+                  homilySqueeze={homilyFlags.squeeze ? homily.squeeze : []}
                 />
               ) : (
                 <div className="flex h-full items-center justify-center text-sm text-zinc-300">{loading ? "Loading candles…" : (error ?? "No candles")}</div>
