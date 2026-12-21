@@ -41,6 +41,21 @@ export function resetGlanceWarmClock(): void {
   glanceWarmClock.fingerprint = null;
 }
 
+const glanceWarmInFlight = new WeakMap<GlanceWarmClock, Promise<GlanceWarmResult>>();
+let glanceWarmRuns = 0;
+
+export function glanceWarmIsRunning(): boolean {
+  return glanceWarmRuns > 0;
+}
+
+export function resetGlanceWarmForTests(): void {
+  resetGlanceWarmClock();
+  glanceWarmInFlight.delete(glanceWarmClock);
+  glanceWarmRuns = 0;
+  inflight.clear();
+  memoryCache.clear();
+}
+
 /**
  * Cheap signature of the rows a glance rebuild reads from SQLite.
  * Market prints that are not stored yet do not move this.
@@ -106,14 +121,18 @@ export type GlancePayload = {
 /** Assemble the full quick-glance payload from upstream sources (the expensive fan-out). */
 export async function buildGlancePayload(now: Date = new Date(), flavor: FlavorId = "main"): Promise<GlancePayload> {
   await ensureUsMarketIndexBenchmarks();
+  await yieldEventLoop();
   const sessionYmd = glanceSessionYmd(now);
   const grid = await fetchCanonicalGlanceGrid(sessionYmd, now);
-  const [portfolio, indexItems, futuresGlanceItems, alternateGlanceItems] = await Promise.all([
-    fetchPortfolioGlanceCard(now, grid, flavor),
-    fetchUsMarketIndexCards(now, grid),
-    fetchRegionalGlanceItems(now),
-    fetchGlanceAlternateCards(now, grid),
-  ]);
+  await yieldEventLoop();
+  const portfolio = await fetchPortfolioGlanceCard(now, grid, flavor);
+  await yieldEventLoop();
+  const indexItems = await fetchUsMarketIndexCards(now, grid);
+  await yieldEventLoop();
+  const futuresGlanceItems = await fetchRegionalGlanceItems(now);
+  await yieldEventLoop();
+  const alternateGlanceItems = await fetchGlanceAlternateCards(now, grid);
+  await yieldEventLoop();
   const russell2000 = alternateGlanceItems.find((item) => item.id === "russell2000") ?? null;
   const session = usEquitySessionStatus(now);
   const chartCtx = glanceChartContext(now);
@@ -203,6 +222,23 @@ function readCacheRow(db: Database.Database, cacheKey: string, sessionYmd: strin
     `,
     )
     .get(cacheKey, sessionYmd) as CacheRow | undefined;
+  return row ?? null;
+}
+
+function readLatestCacheRow(db: Database.Database, cacheKey: string): (CacheRow & { session_ymd: string }) | null {
+  const row = db
+    .prepare(
+      `
+      SELECT c.session_ymd, c.payload_json, c.updated_at, s.series_json
+      FROM glance_cache c
+      LEFT JOIN glance_cache_series s
+        ON s.cache_key = c.cache_key AND s.session_ymd = c.session_ymd
+      WHERE c.cache_key = ?
+      ORDER BY c.session_ymd DESC
+      LIMIT 1
+    `,
+    )
+    .get(cacheKey) as (CacheRow & { session_ymd: string }) | undefined;
   return row ?? null;
 }
 
@@ -311,6 +347,29 @@ export function persistGlancePayload(
 
 function writeCacheRow(db: Database.Database, cacheKey: string, sessionYmd: string, payload: GlancePayload): void {
   persistGlancePayload(db, cacheKey, sessionYmd, payload);
+  rememberPayload(cacheKey, sessionYmd, payload);
+}
+
+async function writeCacheRowYielding(
+  db: Database.Database,
+  cacheKey: string,
+  sessionYmd: string,
+  payload: GlancePayload,
+): Promise<void> {
+  await yieldEventLoop();
+  writeCacheRow(db, cacheKey, sessionYmd, payload);
+  await yieldEventLoop();
+}
+
+type MemoryGlance = { sessionYmd: string; payload: GlancePayload; updatedAt: string };
+const memoryCache = new Map<string, MemoryGlance>();
+
+function rememberPayload(cacheKey: string, sessionYmd: string, payload: GlancePayload): void {
+  memoryCache.set(cacheKey, { sessionYmd, payload, updatedAt: payload.updatedAt });
+}
+
+function memoryPayload(cacheKey: string): MemoryGlance | null {
+  return memoryCache.get(cacheKey) ?? null;
 }
 
 function parsePayload(row: CacheRow): GlancePayload | null {
@@ -337,8 +396,7 @@ async function rebuildAndStore(now: Date, sessionYmd: string, flavor: FlavorId):
     const payload = await buildGlancePayload(now, flavor);
     await yieldEventLoop();
     try {
-      writeCacheRow(getDb(), glanceCacheKey(flavor), sessionYmd, payload);
-      await yieldEventLoop();
+      await writeCacheRowYielding(getDb(), glanceCacheKey(flavor), sessionYmd, payload);
     } catch (e) {
       logError("glance_cache_write", e);
     }
@@ -348,23 +406,48 @@ async function rebuildAndStore(now: Date, sessionYmd: string, flavor: FlavorId):
   return p;
 }
 
+function revalidateGlance(now: Date, sessionYmd: string, flavor: FlavorId): void {
+  void rebuildAndStore(now, sessionYmd, flavor).catch((e) => logError("glance_cache_revalidate", e));
+}
+
 export async function getGlancePayloadCached(now: Date = new Date(), flavor: FlavorId = "main"): Promise<GlancePayload> {
   const sessionYmd = glanceSessionYmd(now);
   const cacheKey = glanceCacheKey(flavor);
+  const memory = memoryPayload(cacheKey);
+  if (memory) {
+    const ageMs = now.getTime() - new Date(memory.updatedAt).getTime();
+    const freshMs = isUsEquityRegularSessionOpen(now) ? FRESH_MS_OPEN : FRESH_MS_CLOSED;
+    if (memory.sessionYmd !== sessionYmd || ageMs > freshMs) revalidateGlance(now, sessionYmd, flavor);
+    return memory.payload;
+  }
+
   const db = getDb();
   const row = readCacheRow(db, cacheKey, sessionYmd);
   const cached = row ? parsePayload(row) : null;
 
-  if (!cached) {
-    return rebuildAndStore(now, sessionYmd, flavor);
+  if (cached) {
+    rememberPayload(cacheKey, sessionYmd, cached);
+    const ageMs = now.getTime() - new Date(row!.updated_at).getTime();
+    const freshMs = isUsEquityRegularSessionOpen(now) ? FRESH_MS_OPEN : FRESH_MS_CLOSED;
+    if (ageMs > freshMs) revalidateGlance(now, sessionYmd, flavor);
+    return cached;
   }
 
-  const ageMs = now.getTime() - new Date(row!.updated_at).getTime();
-  const freshMs = isUsEquityRegularSessionOpen(now) ? FRESH_MS_OPEN : FRESH_MS_CLOSED;
-  if (ageMs > freshMs) {
-    void rebuildAndStore(now, sessionYmd, flavor).catch((e) => logError("glance_cache_revalidate", e));
+  // A new session with no row yet should still paint the last stored glance
+  // instead of waiting behind a warm that can take tens of seconds.
+  const staleRow = readLatestCacheRow(db, cacheKey);
+  const stale = staleRow ? parsePayload(staleRow) : null;
+  if (stale) {
+    rememberPayload(cacheKey, staleRow!.session_ymd, stale);
+    revalidateGlance(now, sessionYmd, flavor);
+    return stale;
   }
-  return cached;
+
+  if (glanceWarmIsRunning() || inflight.has(inflightKey(flavor, sessionYmd))) {
+    const pending = inflight.get(inflightKey(flavor, sessionYmd));
+    if (pending) return pending;
+  }
+  return rebuildAndStore(now, sessionYmd, flavor);
 }
 
 export type GlanceWarmDeps = {
@@ -393,7 +476,7 @@ async function pauseWhileSchedulerTickRuns(): Promise<void> {
   }
 }
 
-export async function warmGlanceCache(now: Date = new Date(), deps: GlanceWarmDeps = {}): Promise<GlanceWarmResult> {
+async function warmGlanceCacheOnce(now: Date, deps: GlanceWarmDeps): Promise<GlanceWarmResult> {
   await yieldEventLoop();
   await pauseWhileSchedulerTickRuns();
   const db = deps.db ?? getDb();
@@ -414,7 +497,7 @@ export async function warmGlanceCache(now: Date = new Date(), deps: GlanceWarmDe
       const sessionYmd = glanceSessionYmd(now);
       if (build) {
         const payload = await build(now, flavor);
-        writeCacheRow(db, glanceCacheKey(flavor), sessionYmd, payload);
+        await writeCacheRowYielding(db, glanceCacheKey(flavor), sessionYmd, payload);
       } else {
         await rebuildAndStore(now, sessionYmd, flavor);
       }
@@ -426,6 +509,19 @@ export async function warmGlanceCache(now: Date = new Date(), deps: GlanceWarmDe
   }
   if (stored === FLAVOR_IDS.length) clock.fingerprint = fingerprint;
   return { warmed: stored > 0, reason: "changed" };
+}
+
+export async function warmGlanceCache(now: Date = new Date(), deps: GlanceWarmDeps = {}): Promise<GlanceWarmResult> {
+  const clock = deps.clock ?? glanceWarmClock;
+  const existing = glanceWarmInFlight.get(clock);
+  if (existing) return existing;
+  glanceWarmRuns += 1;
+  const pending = warmGlanceCacheOnce(now, deps).finally(() => {
+    glanceWarmRuns = Math.max(0, glanceWarmRuns - 1);
+    if (glanceWarmInFlight.get(clock) === pending) glanceWarmInFlight.delete(clock);
+  });
+  glanceWarmInFlight.set(clock, pending);
+  return pending;
 }
 
 /** Closed sessions use the same window as the reader so a warm tick does not rebuild a fresh cache. */

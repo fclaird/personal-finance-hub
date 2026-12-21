@@ -1,3 +1,4 @@
+import { yieldEventLoop } from "@/lib/eventLoopDiag";
 import { buildCashIndexGlanceCard } from "@/lib/market/cashIndexGlanceCard";
 import { buildFuturesGlanceCard } from "@/lib/market/futuresGlanceCard";
 import type { GlanceTimedGrid } from "@/lib/market/glanceSessionGrid";
@@ -57,5 +58,6 @@ export async function fetchGlanceAlternateCards(
     buildCashIndexGlanceCard(FTSE_100_INSTRUMENT, now),
     buildFuturesGlanceCard(RUSSELL_EMINI_INSTRUMENT, now),
   ]);
+  await yieldEventLoop();
   return [russell2000, gold, bitcoin, ethereum, vix, wtiCrude, nikkei225, ftse100, russellEmini];
 }

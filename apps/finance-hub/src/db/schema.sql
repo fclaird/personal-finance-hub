@@ -68,6 +68,10 @@ CREATE TABLE IF NOT EXISTS holding_snapshots (
 
 CREATE INDEX IF NOT EXISTS idx_holding_snapshots_account_as_of ON holding_snapshots(account_id, as_of DESC);
 
+-- Glance fingerprint reads MAX(as_of) across accounts. The account+as_of index
+-- cannot answer that without walking every snapshot.
+CREATE INDEX IF NOT EXISTS idx_holding_snapshots_as_of ON holding_snapshots(as_of);
+
 CREATE TABLE IF NOT EXISTS positions (
   id TEXT PRIMARY KEY,
   snapshot_id TEXT NOT NULL REFERENCES holding_snapshots(id) ON DELETE CASCADE,

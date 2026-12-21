@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 
 import { getDb } from "@/lib/db";
+import { yieldEventLoop } from "@/lib/eventLoopDiag";
 import { logError } from "@/lib/log";
 import { numbersDiffer } from "@/lib/sqlite/valueEqual";
 import { isUsEquityOvernightDeadZone } from "@/lib/market/glanceExtendedHours";
@@ -50,6 +51,20 @@ const MIN_DAILY_BARS_FOR_WINDOW: Record<CandleWindow, number> = {
   "5Y": 800,
 };
 
+function countCachedCandles(symbol: string, storage: StorageCandleInterval, sinceMs: number): number {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `
+      SELECT COUNT(1) AS n
+      FROM ohlcv_points
+      WHERE provider='schwab' AND symbol=? AND interval=? AND ts_ms >= ?
+    `,
+    )
+    .get(symbol, storage, sinceMs) as { n: number } | undefined;
+  return row?.n ?? 0;
+}
+
 function hasSufficientDailyCache(
   symbol: string,
   storage: StorageCandleInterval,
@@ -57,8 +72,7 @@ function hasSufficientDailyCache(
 ): boolean {
   if (storage !== "1d" && storage !== "1wk") return false;
   const since = windowSinceMsFromConfig(window);
-  const cached = getCachedCandles(symbol, storage, since);
-  return cached.length >= MIN_DAILY_BARS_FOR_WINDOW[window];
+  return countCachedCandles(symbol, storage, since) >= MIN_DAILY_BARS_FOR_WINDOW[window];
 }
 
 function hasSufficientIntradayCache(
@@ -69,9 +83,8 @@ function hasSufficientIntradayCache(
   if (storage !== "5m" && storage !== "15m" && storage !== "30m") return false;
   if (window !== "1D" && window !== "5D") return false;
   const since = windowSinceMsFromConfig(window);
-  const cached = getCachedCandles(symbol, storage, since);
   const minBars = window === "1D" ? 40 : 150;
-  return cached.length >= minBars;
+  return countCachedCandles(symbol, storage, since) >= minBars;
 }
 
 function hasSufficientCachedCandles(
@@ -262,7 +275,7 @@ export async function ensureCandles(
 
   const candles = data.candles ?? [];
   if (candles.length === 0) return;
-  persistOhlcvCandles(
+  await persistOhlcvCandlesYielding(
     db,
     sym,
     storage,
@@ -352,6 +365,27 @@ export function persistOhlcvCandles(
     }
   });
   tx();
+  return { written, unchanged };
+}
+
+const OHLCV_WRITE_SLICE = 80;
+
+/** Same writes as persistOhlcvCandles, yielding so a glance warm cannot hold the loop. */
+export async function persistOhlcvCandlesYielding(
+  db: Database.Database,
+  symbol: string,
+  interval: string,
+  candles: OhlcvWriteRow[],
+): Promise<{ written: number; unchanged: number }> {
+  if (candles.length === 0) return { written: 0, unchanged: 0 };
+  let written = 0;
+  let unchanged = 0;
+  for (let i = 0; i < candles.length; i += OHLCV_WRITE_SLICE) {
+    const slice = persistOhlcvCandles(db, symbol, interval, candles.slice(i, i + OHLCV_WRITE_SLICE));
+    written += slice.written;
+    unchanged += slice.unchanged;
+    await yieldEventLoop();
+  }
   return { written, unchanged };
 }
 
