@@ -441,6 +441,7 @@ export function App() {
         {symbol && bars.length > 0 ? (
           <ChartPane
             key={`${symbol}:${interval}`}
+            symbol={symbol}
             bars={bars}
             interval={interval}
             seriesKey={`${symbol}:${interval}`}

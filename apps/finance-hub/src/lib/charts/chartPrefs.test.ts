@@ -44,6 +44,7 @@ describe("chart prefs defaults", () => {
     assert.equal(prefs.indicators.homily.macd, false);
     assert.equal(prefs.indicators.maVisible, true);
     assert.equal(prefs.indicators.ichimoku.visible, true);
+    assert.equal(prefs.indicators.profile.opacity, 85);
   });
 });
 
@@ -58,7 +59,7 @@ describe("chart prefs round trip", () => {
         index === 0 ? { ...line, color: "#22D3EE", visible: false } : line,
       ),
       ichimoku: { ...edited.indicators.ichimoku, laggingVisible: false, laggingColor: "#FFFFFF" },
-      profile: { ...edited.indicators.profile, visible: true, upVisible: false },
+      profile: { ...edited.indicators.profile, visible: true, upVisible: false, opacity: 40 },
       book: { visible: false },
       costBasis: { visible: false },
       extendedLine: { visible: false },
@@ -82,6 +83,7 @@ describe("chart prefs round trip", () => {
     assert.equal(restored.indicators.ma[1]!.period, 50);
     assert.equal(restored.indicators.profile.visible, true);
     assert.equal(restored.indicators.profile.upVisible, false);
+    assert.equal(restored.indicators.profile.opacity, 40);
     assert.equal(restored.indicators.book.visible, false);
     assert.equal(restored.indicators.costBasis.visible, false);
     assert.equal(restored.indicators.extendedLine.visible, false);
@@ -118,6 +120,27 @@ describe("chart prefs round trip", () => {
     assert.equal(restored.indicators.book.visible, true);
     assert.equal(restored.indicators.costBasis.visible, true);
     assert.equal(restored.indicators.extendedLine.visible, true);
+    assert.equal(restored.indicators.profile.opacity, 85);
+  });
+
+  it("keeps a saved volume-profile opacity and clamps a bad value", () => {
+    const storage = memory();
+    storage.setItem(
+      CHART_PREFS_KEY,
+      JSON.stringify({
+        version: 2,
+        indicators: { profile: { visible: true, opacity: 55 } },
+      }),
+    );
+    assert.equal(readChartPrefs(storage).indicators.profile.opacity, 55);
+    storage.setItem(
+      CHART_PREFS_KEY,
+      JSON.stringify({
+        version: 2,
+        indicators: { profile: { visible: true, opacity: 3 } },
+      }),
+    );
+    assert.equal(readChartPrefs(storage).indicators.profile.opacity, 10);
   });
 
   it("drops a bad interval, pen, and extend without clearing the saved ribbon", () => {

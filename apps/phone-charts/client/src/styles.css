@@ -181,6 +181,8 @@ h1 {
   inset: 0;
   touch-action: none;
   -webkit-touch-callout: none;
+  container-type: inline-size;
+  background: #131722;
 }
 
 .stage canvas {
@@ -193,6 +195,10 @@ h1 {
   inset: 0;
   z-index: 2;
   pointer-events: none;
+}
+
+[data-chart-watermark] {
+  z-index: 0;
 }
 
 .empty {

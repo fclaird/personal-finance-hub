@@ -2,7 +2,7 @@ import { sessionShadeRects, type SessionShade } from "@/lib/charts/extendedHours
 import { CLOUD_BEAR, CLOUD_BULL, SESSION_AFTER_HOURS, SESSION_PREMARKET } from "@/lib/charts/palette";
 import { distToSegment, fibPrices, hexToRgba, type Drawing, type DrawPoint } from "@/lib/charts/drawings";
 import type { BandPoint, CloudPoint, ExpiryGuide } from "@/lib/charts/model";
-import type { ProfileBin } from "@/lib/charts/volumeProfile";
+import { profileHistogramRoomPx, profileRightEdgePx, type ProfileBin } from "@/lib/charts/volumeProfile";
 import type { ChartTime } from "@/lib/charts/types";
 
 export type Projector = {
@@ -173,19 +173,27 @@ export function paintProfile(
   down: string,
   p: Projector,
   parts: { up: boolean; down: boolean } = { up: true, down: true },
+  opacity = 0.85,
 ) {
   if (bins.length === 0) return;
   let max = 0;
-  for (const bin of bins) {
+  let poc = -1;
+  for (let i = 0; i < bins.length; i++) {
+    const bin = bins[i]!;
     const upVol = parts.up ? bin.up : 0;
     const downVol = parts.down ? bin.down : 0;
-    max = Math.max(max, upVol + downVol);
+    const sum = upVol + downVol;
+    if (sum > max) {
+      max = sum;
+      poc = i;
+    }
   }
   if (!(max > 0)) return;
-  const room = Math.max(40, p.width * 0.16);
-  const right = p.width - 72;
+  const room = profileHistogramRoomPx(p.width);
+  const right = profileRightEdgePx(p.width);
+  const alpha = Number.isFinite(opacity) ? Math.min(1, Math.max(0.1, opacity)) : 0.85;
   ctx.save();
-  ctx.globalAlpha = 0.85;
+  ctx.globalAlpha = alpha;
   for (const bin of bins) {
     const y1 = p.y(bin.high);
     const y2 = p.y(bin.low);
@@ -205,6 +213,23 @@ export function paintProfile(
     if (upVol > 0) {
       ctx.fillStyle = up;
       ctx.fillRect(right - upW, top, upW, height);
+    }
+  }
+  // POC stays readable when the histogram fill is translucent.
+  if (poc >= 0) {
+    const bin = bins[poc]!;
+    const y1 = p.y(bin.high);
+    const y2 = p.y(bin.low);
+    if (y1 != null && y2 != null) {
+      const y = (y1 + y2) / 2;
+      ctx.globalAlpha = Math.max(alpha, 0.9);
+      ctx.strokeStyle = "#f4f4f5";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(right - room, y);
+      ctx.lineTo(right, y);
+      ctx.stroke();
     }
   }
   ctx.restore();
