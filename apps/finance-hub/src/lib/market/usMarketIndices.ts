@@ -1,3 +1,4 @@
+import { yieldEventLoop } from "@/lib/eventLoopDiag";
 import { logError } from "@/lib/log";
 import type { FuturesGlanceKind } from "@/lib/market/futuresGlanceSession";
 import {
@@ -520,6 +521,7 @@ export async function fetchUsMarketIndexCards(
   const cards: UsMarketIndexCard[] = [];
   for (const def of US_MARKET_INDEXES) {
     cards.push(await buildIndexCard(def, now, grid));
+    await yieldEventLoop();
   }
   return cards;
 }
@@ -531,6 +533,7 @@ export async function ensureUsMarketIndexBenchmarks(): Promise<void> {
     } catch (e) {
       logError(`us_market_benchmark_${def.symbol}`, e);
     }
+    await yieldEventLoop();
   }
 }
 

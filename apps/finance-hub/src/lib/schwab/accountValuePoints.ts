@@ -38,10 +38,11 @@ export function schwabAccountValuesFresh(
   const row = db
     .prepare(
       `
-      SELECT MAX(av.as_of) AS maxAsOf
-      FROM account_value_points av
-      JOIN accounts a ON a.id = av.account_id
-      WHERE a.id LIKE 'schwab_%'
+      SELECT as_of AS maxAsOf
+      FROM account_value_points
+      WHERE account_id LIKE 'schwab_%'
+      ORDER BY as_of DESC
+      LIMIT 1
     `,
     )
     .get() as { maxAsOf: string | null } | undefined;

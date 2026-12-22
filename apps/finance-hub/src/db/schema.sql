@@ -68,6 +68,10 @@ CREATE TABLE IF NOT EXISTS holding_snapshots (
 
 CREATE INDEX IF NOT EXISTS idx_holding_snapshots_account_as_of ON holding_snapshots(account_id, as_of DESC);
 
+-- Glance fingerprint reads MAX(as_of) across accounts. The account+as_of index
+-- cannot answer that without walking every snapshot.
+CREATE INDEX IF NOT EXISTS idx_holding_snapshots_as_of ON holding_snapshots(as_of);
+
 CREATE TABLE IF NOT EXISTS positions (
   id TEXT PRIMARY KEY,
   snapshot_id TEXT NOT NULL REFERENCES holding_snapshots(id) ON DELETE CASCADE,
@@ -80,6 +84,8 @@ CREATE TABLE IF NOT EXISTS positions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_positions_snapshot_id ON positions(snapshot_id);
+-- Donor greeks and coverage lookups join positions by security, not by snapshot.
+CREATE INDEX IF NOT EXISTS idx_positions_security_id ON positions(security_id);
 
 CREATE TABLE IF NOT EXISTS option_greeks (
   id TEXT PRIMARY KEY,
@@ -147,6 +153,10 @@ CREATE TABLE IF NOT EXISTS price_points (
 -- Glance fingerprint reads MAX(created_at) for one provider. The primary key is
 -- (provider, symbol, date), which does not serve that lookup.
 CREATE INDEX IF NOT EXISTS idx_price_points_provider_created_at ON price_points(provider, created_at);
+
+-- Quotes, greeks, and /api/positions read every close for one provider+date.
+-- The primary key starts with symbol, so that lookup used to scan the whole history.
+CREATE INDEX IF NOT EXISTS idx_price_points_provider_date_symbol ON price_points(provider, date, symbol);
 
 -- Account equity/value time series (best-available).
 -- For Schwab this is populated from point-in-time account balances on each sync.
@@ -479,6 +489,11 @@ CREATE TABLE IF NOT EXISTS broker_transactions (
 
 CREATE INDEX IF NOT EXISTS idx_broker_tx_account_date ON broker_transactions(account_id, trade_date);
 CREATE INDEX IF NOT EXISTS idx_broker_tx_category ON broker_transactions(strategy_category, trade_date);
+-- Covered-call checks look up one equity symbol. UPPER(symbol) could not use account_id, trade_date.
+CREATE INDEX IF NOT EXISTS idx_broker_tx_account_asset_symbol_date
+  ON broker_transactions(account_id, asset_type, symbol, trade_date);
+-- Situation rebuild pages the book in (trade_date, id) order.
+CREATE INDEX IF NOT EXISTS idx_broker_tx_trade_date_id ON broker_transactions(trade_date, id);
 
 -- Multi-leg / roll / short-premium "situations": N broker_transactions linked with net cash.
 CREATE TABLE IF NOT EXISTS option_situations (

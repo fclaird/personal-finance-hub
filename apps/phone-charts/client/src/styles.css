@@ -180,6 +180,12 @@ h1 {
   position: absolute;
   inset: 0;
   touch-action: none;
+  -webkit-touch-callout: none;
+}
+
+.stage canvas {
+  touch-action: none;
+  -webkit-touch-callout: none;
 }
 
 .overlay {

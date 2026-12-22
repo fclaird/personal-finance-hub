@@ -12,7 +12,8 @@
     "useDefineForClassFields": true,
     "types": ["vite/client"],
     "paths": {
-      "@/*": ["../finance-hub/src/*"]
+      "@/*": ["../finance-hub/src/*"],
+      "zod": ["./node_modules/zod"]
     }
   },
   "include": ["src", "client/src"],

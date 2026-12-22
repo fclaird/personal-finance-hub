@@ -255,7 +255,10 @@ describe("sampled lab delta", () => {
     assert.ok(live != null);
     assert.ok(Math.abs(live - expected) < 1e-6);
     const stock = sampleStockDelta(evaluation, 200, "shares", "delta");
-    assert.equal(stock, 100);
+    assert.equal(row.sizing.status, "perPackage");
+    if (row.sizing.status === "needsCapitalOverride") return;
+    assert.equal(stock, row.sizing.invested / evaluation.spot);
+    assert.notEqual(stock, 100);
     assert.equal(sampleStockDelta(evaluation, 200, "shares", "cost"), evaluation.spot);
     const omega = sampleStructureDelta(evaluation, row.spec.id, today.id, spot, "shares", "omega");
     assert.ok(omega != null && live != null && row.sizing.status !== "needsCapitalOverride");

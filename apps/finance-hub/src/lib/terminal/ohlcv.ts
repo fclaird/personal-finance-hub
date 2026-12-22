@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 
 import { getDb } from "@/lib/db";
+import { yieldEventLoop } from "@/lib/eventLoopDiag";
 import { logError } from "@/lib/log";
 import { numbersDiffer } from "@/lib/sqlite/valueEqual";
 import { isUsEquityOvernightDeadZone } from "@/lib/market/glanceExtendedHours";
@@ -50,6 +51,20 @@ const MIN_DAILY_BARS_FOR_WINDOW: Record<CandleWindow, number> = {
   "5Y": 800,
 };
 
+function countCachedCandles(symbol: string, storage: StorageCandleInterval, sinceMs: number): number {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `
+      SELECT COUNT(1) AS n
+      FROM ohlcv_points
+      WHERE provider='schwab' AND symbol=? AND interval=? AND ts_ms >= ?
+    `,
+    )
+    .get(symbol, storage, sinceMs) as { n: number } | undefined;
+  return row?.n ?? 0;
+}
+
 function hasSufficientDailyCache(
   symbol: string,
   storage: StorageCandleInterval,
@@ -57,8 +72,7 @@ function hasSufficientDailyCache(
 ): boolean {
   if (storage !== "1d" && storage !== "1wk") return false;
   const since = windowSinceMsFromConfig(window);
-  const cached = getCachedCandles(symbol, storage, since);
-  return cached.length >= MIN_DAILY_BARS_FOR_WINDOW[window];
+  return countCachedCandles(symbol, storage, since) >= MIN_DAILY_BARS_FOR_WINDOW[window];
 }
 
 function hasSufficientIntradayCache(
@@ -69,9 +83,8 @@ function hasSufficientIntradayCache(
   if (storage !== "5m" && storage !== "15m" && storage !== "30m") return false;
   if (window !== "1D" && window !== "5D") return false;
   const since = windowSinceMsFromConfig(window);
-  const cached = getCachedCandles(symbol, storage, since);
   const minBars = window === "1D" ? 40 : 150;
-  return cached.length >= minBars;
+  return countCachedCandles(symbol, storage, since) >= minBars;
 }
 
 function hasSufficientCachedCandles(
@@ -262,7 +275,7 @@ export async function ensureCandles(
 
   const candles = data.candles ?? [];
   if (candles.length === 0) return;
-  persistOhlcvCandles(
+  await persistOhlcvCandlesYielding(
     db,
     sym,
     storage,
@@ -304,15 +317,24 @@ export function persistOhlcvCandles(
   candles: OhlcvWriteRow[],
 ): { written: number; unchanged: number } {
   if (candles.length === 0) return { written: 0, unchanged: 0 };
+  let minTs = candles[0]!.ts_ms;
+  let maxTs = candles[0]!.ts_ms;
+  for (const candle of candles) {
+    if (candle.ts_ms < minTs) minTs = candle.ts_ms;
+    if (candle.ts_ms > maxTs) maxTs = candle.ts_ms;
+  }
+  // The primary key is (provider, symbol, interval, ts_ms). Loading every bar
+  // ever stored for the symbol scanned years of 5-minute history on each refresh.
   const existing = db
     .prepare(
       `
       SELECT ts_ms, open, high, low, close, volume
       FROM ohlcv_points
       WHERE provider = 'schwab' AND symbol = ? AND interval = ?
+        AND ts_ms >= ? AND ts_ms <= ?
     `,
     )
-    .all(symbol, interval) as OhlcvWriteRow[];
+    .all(symbol, interval, minTs, maxTs) as OhlcvWriteRow[];
   const byTs = new Map(existing.map((row) => [row.ts_ms, row]));
   const upsert = db.prepare(`
     INSERT INTO ohlcv_points (provider, symbol, interval, ts_ms, open, high, low, close, volume)
@@ -346,6 +368,27 @@ export function persistOhlcvCandles(
   return { written, unchanged };
 }
 
+const OHLCV_WRITE_SLICE = 80;
+
+/** Same writes as persistOhlcvCandles, yielding so a glance warm cannot hold the loop. */
+export async function persistOhlcvCandlesYielding(
+  db: Database.Database,
+  symbol: string,
+  interval: string,
+  candles: OhlcvWriteRow[],
+): Promise<{ written: number; unchanged: number }> {
+  if (candles.length === 0) return { written: 0, unchanged: 0 };
+  let written = 0;
+  let unchanged = 0;
+  for (let i = 0; i < candles.length; i += OHLCV_WRITE_SLICE) {
+    const slice = persistOhlcvCandles(db, symbol, interval, candles.slice(i, i + OHLCV_WRITE_SLICE));
+    written += slice.written;
+    unchanged += slice.unchanged;
+    await yieldEventLoop();
+  }
+  return { written, unchanged };
+}
+
 export function getCachedCandles(
   symbol: string,
   interval: StorageCandleInterval,
@@ -354,18 +397,29 @@ export function getCachedCandles(
 ): Candle[] {
   const db = getDb();
   const sym = (symbol ?? "").trim().toUpperCase();
+  // `(@since IS NULL OR ts_ms >= @since)` keeps SQLite from range-scanning the
+  // primary key, so a one-day read walked the symbol's whole history.
+  const bounds: string[] = [];
+  const args: Array<string | number> = [sym, interval];
+  if (sinceMs != null) {
+    bounds.push("ts_ms >= ?");
+    args.push(sinceMs);
+  }
+  if (untilMs != null) {
+    bounds.push("ts_ms <= ?");
+    args.push(untilMs);
+  }
+  const where = bounds.length ? ` AND ${bounds.join(" AND ")}` : "";
   const rows = db
     .prepare(
       `
       SELECT ts_ms AS tsMs, open, high, low, close, volume
       FROM ohlcv_points
-      WHERE provider='schwab' AND symbol=? AND interval=?
-        AND (@since IS NULL OR ts_ms >= @since)
-        AND (@until IS NULL OR ts_ms <= @until)
+      WHERE provider='schwab' AND symbol=? AND interval=?${where}
       ORDER BY ts_ms ASC
     `,
     )
-    .all({ since: sinceMs ?? null, until: untilMs ?? null }, sym, interval) as Array<{
+    .all(...args) as Array<{
     tsMs: number;
     open: number;
     high: number;

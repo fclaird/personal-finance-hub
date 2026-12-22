@@ -11,19 +11,24 @@ import {
   CHART_MODES,
   defaultChartChrome,
   displayedCurves,
+  hasSharesAndOptions,
   isPlottableStructure,
+  isStockOnlyStructure,
   initialChartSelection,
   positiveCrossovers,
   readChartSettings,
   reconcileChartSelection,
   selectDate,
   setChartMode,
+  projectOptionsOnlyPnl,
   setStructures,
   shortHorizon,
+  STOCK_ONLY_WATERFALL_NOTE,
   writeChartSettings,
   type ChartChrome,
   type ChartMode,
   type ChartSelection,
+  type CurveView,
 } from "@/lib/strategyLab/chartDisplay";
 import { sameView, sharePriceWindow, type ChartView } from "@/lib/strategyLab/chartView";
 import {
@@ -38,6 +43,7 @@ import {
 import { packageCostOf, zeroPackageNotice, type LabEdit, type LabEvaluation, type PricedStructure, type StructureEval } from "@/lib/strategyLab/lab";
 import { applyPlotAction, type PlotAction, type PlotChart } from "@/lib/strategyLab/plotSelection";
 import { labControl, labLabel, seriesColor } from "@/lib/strategyLab/palette";
+import { stockBenchmarkView } from "@/lib/strategyLab/stockBenchmark";
 
 const MODE_HINT: Record<ChartMode, string> = {
   waterfall: "Three-month steps from today, then monthly and weekly steps in the final three months. Expiry is the thick bright line. Hover a price to read each date.",
@@ -100,6 +106,7 @@ export function LabCharts({
   const [linkPlots, setLinkPlots] = useState(true);
   const [chartSize, setChartSize] = useState<ChartSize>("fit");
   const [hundredShareStock, setHundredShareStock] = useState(false);
+  const [waterfallValue, setWaterfallValue] = useState<"total" | "options">("total");
   const [deltaIds, setDeltaIds] = useState<readonly string[] | null>(null);
   const hydrated = useRef(false);
   const pnlHomeRef = useRef<ChartView | null>(null);
@@ -179,6 +186,14 @@ export function LabCharts({
     (sel: ChartSelection) =>
       displayedCurves(evaluation, sel, { colorMode: chrome.colorMode, stroke: chrome.stroke, thickness: chrome.thickness }),
     [evaluation, chrome.colorMode, chrome.stroke, chrome.thickness],
+  );
+  const optionsAdjust = useCallback(
+    (curve: CurveView, spot: number, pnl: number) => {
+      const row = evaluation.structures.find((item) => item.status === "priced" && item.spec.id === curve.structureId);
+      if (!row || row.status !== "priced" || !hasSharesAndOptions(row)) return pnl;
+      return projectOptionsOnlyPnl(row, spot, pnl, evaluation.spot);
+    },
+    [evaluation],
   );
   const pnlCurves = useMemo(() => paintCurves(selection), [paintCurves, selection]);
   const activeDelta = linkPlots || deltaIds == null ? selection.structureIds : deltaIds;
@@ -291,12 +306,18 @@ export function LabCharts({
         if (value != null) row[curve.key] = value;
       }
       if (chrome.showStock) {
-        const stock = sampleStockDelta(evaluation, spot, deltaScale, deltaMeasure);
+        const stock = sampleStockDelta(
+          evaluation,
+          spot,
+          deltaScale,
+          deltaMeasure,
+          selection.focusStructureId,
+        );
         if (stock != null) row.stock = stock;
       }
       return row;
     });
-  }, [evaluation, deltaCurves, deltaScale, deltaMeasure, chrome.showStock]);
+  }, [evaluation, deltaCurves, deltaScale, deltaMeasure, chrome.showStock, selection.focusStructureId]);
   const stepKeys = useMemo(() => {
     const keys = new Set<string>();
     for (const curve of deltaCurves) {
@@ -356,6 +377,17 @@ export function LabCharts({
 
   const dateChoices = [...evaluation.horizons].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.settlement ? 1 : -1));
   const waterfall = selection.mode === "waterfall";
+  const selectedPriced = priced.filter((row) => selection.structureIds.includes(row.spec.id));
+  const waterfallRow = selectedPriced.find((row) => row.spec.id === selection.focusStructureId) ?? selectedPriced[0] ?? null;
+  const stockOnlyWaterfall = waterfall && waterfallRow != null && isStockOnlyStructure(waterfallRow);
+  const mixedWaterfall = waterfall && waterfallRow != null && hasSharesAndOptions(waterfallRow);
+  const showOptionsOnly = mixedWaterfall && waterfallValue === "options";
+  const stockFocusId = waterfall ? (waterfallRow?.spec.id ?? selection.focusStructureId) : selection.focusStructureId;
+  const stockView = stockBenchmarkView(evaluation, {
+    basis: hundredShareStock ? "hundred" : "capital",
+    focusStructureId: stockFocusId,
+    optionsOnly: showOptionsOnly,
+  });
 
   const commitWindow = (minText: string, maxText: string) => {
     const min = Number(minText);
@@ -397,7 +429,19 @@ export function LabCharts({
           </button>
         ))}
       </div>
-      <p className="text-xs text-zinc-700 dark:text-zinc-300">{MODE_HINT[selection.mode]}</p>
+      <p className="text-xs text-zinc-700 dark:text-zinc-300">
+        {stockOnlyWaterfall ? STOCK_ONLY_WATERFALL_NOTE : MODE_HINT[selection.mode]}
+      </p>
+      {mixedWaterfall ? (
+        <WaterfallValueToggle
+          value={waterfallValue}
+          onChange={(value) => {
+            setWaterfallValue(value);
+            setView(null);
+            if (chrome.yAxis.kind !== "auto") restyle({ ...chrome, yAxis: { kind: "auto" } });
+          }}
+        />
+      ) : null}
 
       {waterfall ? null : (
         <div className="space-y-1.5" role="group" aria-label="Date">
@@ -445,9 +489,14 @@ export function LabCharts({
             restyle({ ...chrome, showStock });
             onEdit({ kind: "setShowStock", show: showStock });
           }}
-          label="Stock"
+          label="vs 100% stock"
         />
         <Toggle on={hundredShareStock} onClick={() => setHundredShareStock((on) => !on)} label="100 shares" />
+        {chrome.showStock ? (
+          <span className="rounded-full border border-zinc-400 bg-zinc-900 px-3 py-1.5 text-xs font-semibold tabular-nums text-zinc-100">
+            {stockView.label}
+          </span>
+        ) : null}
         <label className={labLabel}>
           Min spot
           <input
@@ -594,11 +643,13 @@ export function LabCharts({
             useLook={useLook}
             showExpiryTip={!waterfall}
             tipSeriesOrder={waterfall}
-            stockName={waterfall ? "Stock" : undefined}
             role="pnl"
             chartSize={chartSize}
             onChartSize={setChartSize}
             stockBasis={hundredShareStock ? "hundred" : "capital"}
+            stockFocusId={stockFocusId}
+            stockOptionsOnly={showOptionsOnly}
+            pnlAdjust={showOptionsOnly ? optionsAdjust : undefined}
             annotate={!waterfall}
             header={
               <PlotChips
@@ -717,8 +768,9 @@ export function LabCharts({
             }
             annotate={false}
             forceStrikes
-            stockName="Stock"
+            stockName={hundredShareStock ? "100 shares" : "100% stock"}
             role="delta"
+            stockFocusId={stockFocusId}
             chartSize={chartSize}
             onChartSize={setChartSize}
           />
@@ -924,6 +976,46 @@ function ChartLookControls({
           P&L Y manual
         </TextButton>
       )}
+    </div>
+  );
+}
+
+function WaterfallValueToggle({
+  value,
+  onChange,
+}: {
+  value: "total" | "options";
+  onChange: (value: "total" | "options") => void;
+}) {
+  const choices = [
+    { id: "total" as const, label: "Total P&L" },
+    { id: "options" as const, label: "Options only" },
+  ];
+  return (
+    <div
+      className="inline-flex rounded-full border border-zinc-500 bg-white p-0.5 dark:border-zinc-400 dark:bg-zinc-900"
+      role="group"
+      aria-label="Waterfall P&L"
+      data-waterfall-value={value}
+    >
+      {choices.map((choice) => {
+        const on = value === choice.id;
+        return (
+          <button
+            key={choice.id}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(choice.id)}
+            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+              on
+                ? "bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                : "text-zinc-800 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-zinc-100"
+            }`}
+          >
+            {choice.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

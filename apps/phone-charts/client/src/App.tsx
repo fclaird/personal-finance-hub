@@ -443,6 +443,7 @@ export function App() {
             key={`${symbol}:${interval}`}
             bars={bars}
             interval={interval}
+            seriesKey={`${symbol}:${interval}`}
             dailyBars={interval === "1d" ? bars : dailyBars}
             smaOn={smaOn}
             lines={row?.lines ?? []}

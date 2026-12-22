@@ -1,7 +1,9 @@
+import type Database from "better-sqlite3";
+
+import { bucketFromAccount } from "@/lib/accountBuckets";
 import { getDb } from "@/lib/db";
 import type { DataMode } from "@/lib/dataMode";
 import type { FlavorId } from "@/lib/flavor";
-import { bucketFromAccount } from "@/lib/accountBuckets";
 import { syncedBrokerAndManualWhereSql, allSyncedAccountsWhereSql } from "@/lib/holdings/latestSnapshots";
 import { POSITION_MARKET_VALUE_SQL } from "@/lib/holdings/positionMarketValue";
 
@@ -116,5 +118,105 @@ export function getPortfolioValueSeriesByBucket(
   return Array.from(map.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([asOf, totalMarketValue]) => ({ asOf, totalMarketValue }));
+}
+
+type SeriesAccount = {
+  id: string;
+  name: string;
+  nickname: string | null;
+  account_bucket: string | null;
+};
+
+function accountsForSeries(db: Database.Database, mode: DataMode, flavor: FlavorId): SeriesAccount[] {
+  const where = mode === "schwab" ? syncedBrokerAndManualWhereSql(flavor, "a") : allSyncedAccountsWhereSql(flavor, "a");
+  return db
+    .prepare(
+      `SELECT a.id AS id, a.name AS name, a.nickname AS nickname, a.account_bucket AS account_bucket
+       FROM accounts a
+       WHERE ${where}`,
+    )
+    .all() as SeriesAccount[];
+}
+
+/**
+ * Last portfolio total for one bucket.
+ * The week-ending snapshot only stores this point. Reading every
+ * account_value_points row (years of minute buckets) into one array was the
+ * multi-second `.all()` on the holdings sync, and the garbage collector showed
+ * up beside it.
+ */
+export function latestPortfolioValueByBucket(
+  db: Database.Database,
+  bucket: BucketKey,
+  mode: DataMode = "auto",
+  flavor: FlavorId = "main",
+): PortfolioValuePoint | null {
+  const accounts = accountsForSeries(db, mode, flavor).filter((account) => {
+    if (bucket === "combined") return true;
+    return bucketFromAccount(account.name, account.nickname, account.account_bucket) === bucket;
+  });
+  if (accounts.length === 0) return null;
+  const ids = accounts.map((account) => account.id);
+  if (mode === "schwab") {
+    const fromBalances = latestSharedAccountValue(db, ids);
+    if (fromBalances) return fromBalances;
+  }
+  return latestSharedHoldingsValue(db, ids);
+}
+
+function latestSharedAccountValue(db: Database.Database, accountIds: readonly string[]): PortfolioValuePoint | null {
+  const latest = db.prepare(
+    `SELECT as_of AS asOf, equity_value AS equity
+     FROM account_value_points
+     WHERE account_id = ?
+     ORDER BY as_of DESC
+     LIMIT 1`,
+  );
+  let maxAsOf = "";
+  const rows: Array<{ asOf: string; equity: number }> = [];
+  for (const accountId of accountIds) {
+    const row = latest.get(accountId) as { asOf: string; equity: number } | undefined;
+    if (!row) continue;
+    rows.push(row);
+    if (row.asOf > maxAsOf) maxAsOf = row.asOf;
+  }
+  if (!maxAsOf) return null;
+  let total = 0;
+  let any = false;
+  for (const row of rows) {
+    if (row.asOf !== maxAsOf) continue;
+    total += row.equity;
+    any = true;
+  }
+  return any ? { asOf: maxAsOf, totalMarketValue: total } : null;
+}
+
+function latestSharedHoldingsValue(db: Database.Database, accountIds: readonly string[]): PortfolioValuePoint | null {
+  const latest = db.prepare(
+    `SELECT as_of AS asOf FROM holding_snapshots WHERE account_id = ? ORDER BY as_of DESC LIMIT 1`,
+  );
+  const atAsOf = db.prepare(`SELECT id FROM holding_snapshots WHERE account_id = ? AND as_of = ?`);
+  const sum = db.prepare(
+    `SELECT SUM(${POSITION_MARKET_VALUE_SQL}) AS mv
+     FROM positions p
+     JOIN securities s ON s.id = p.security_id
+     WHERE p.snapshot_id = ? AND s.security_type != 'cash'`,
+  );
+  let maxAsOf = "";
+  for (const accountId of accountIds) {
+    const row = latest.get(accountId) as { asOf: string } | undefined;
+    if (row && row.asOf > maxAsOf) maxAsOf = row.asOf;
+  }
+  if (!maxAsOf) return null;
+  let total = 0;
+  let any = false;
+  for (const accountId of accountIds) {
+    const snaps = atAsOf.all(accountId, maxAsOf) as Array<{ id: string }>;
+    for (const snap of snaps) {
+      total += (sum.get(snap.id) as { mv: number | null }).mv ?? 0;
+      any = true;
+    }
+  }
+  return any ? { asOf: maxAsOf, totalMarketValue: total } : null;
 }
 
