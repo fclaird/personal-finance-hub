@@ -1,6 +1,6 @@
 import { DEFAULT_HOMILY, type HomilySettings } from "@/lib/charts/indicatorSettings";
 
-export const HOMILY_PART_KEYS = ["macd", "rsi", "mcdx", "te", "bbe", "gcand", "cyq", "hvn"] as const;
+export const HOMILY_PART_KEYS = ["macd", "rsi", "mcdx", "te", "bbe", "gcand", "cyq", "hvn", "squeeze"] as const;
 
 export type HomilyPartKey = (typeof HOMILY_PART_KEYS)[number];
 
@@ -20,6 +20,7 @@ export function enableFullHomilySuite(homily: HomilySettings): HomilySettings {
     gcand: true,
     cyq: true,
     hvn: true,
+    squeeze: true,
   };
 }
 

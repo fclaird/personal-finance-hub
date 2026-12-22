@@ -113,12 +113,11 @@ export function equitySymbolsFromLatestSnapshot(db: Database.Database): string[]
     .prepare(
       `
       SELECT us.symbol AS underlying, s.symbol AS option_symbol
-      FROM positions p
-      JOIN holding_snapshots hs ON hs.id = p.snapshot_id
-      JOIN accounts a ON a.id = hs.account_id
+      FROM accounts a
+      ${latestSnapshotPerAccountJoinSql("hs")}
+      JOIN positions p ON p.snapshot_id = hs.id
       JOIN securities s ON s.id = p.security_id
       LEFT JOIN securities us ON us.id = s.underlying_security_id
-      ${latestSnapshotPerAccountJoinSql("hs")}
       WHERE s.security_type = 'option'
         AND a.id NOT LIKE 'demo_%'
         AND ${notPosterityWhereSql("a")}

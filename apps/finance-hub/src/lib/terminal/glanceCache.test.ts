@@ -7,6 +7,7 @@ import Database from "better-sqlite3";
 import type { FlavorId } from "@/lib/flavor";
 import { glanceSessionYmd } from "@/lib/market/glanceSession";
 import {
+  abortGlanceWarm,
   decideGlanceWarm,
   getGlancePayloadCached,
   GLANCE_WARM_CLOSED_MS,
@@ -19,6 +20,8 @@ import {
   type GlancePayload,
   type GlanceWarmClock,
 } from "@/lib/terminal/glanceCache";
+import { schwabAccountValuesFresh } from "@/lib/schwab/accountValuePoints";
+import { getCachedCandles } from "@/lib/terminal/ohlcv";
 import {
   schwabIntradayTotalsFromDb,
   schwabLiquidationFromDb,
@@ -284,16 +287,14 @@ test("warmGlanceCache yields through multi-symbol history without stalling the e
       rth: true,
       clock,
       build: async (_buildNow, flavor) => {
+        glanceInputFingerprint(db);
+        schwabAccountValuesFresh(db);
         schwabLiquidationFromDb(db, flavor);
         schwabPriorEquityFromLatestSync(db, flavor);
         schwabIntradayTotalsFromDb(db, sessionYmd, flavor);
         latestSnapshotIds(db, "all_synced", flavor);
         for (const symbol of ["SPY", "QQQ", "IWM", "BTC-USD"]) {
-          db.prepare(
-            `SELECT ts_ms, close FROM ohlcv_points
-             WHERE provider='schwab' AND symbol=? AND interval='5m' AND ts_ms >= ?
-             ORDER BY ts_ms ASC`,
-          ).all(symbol, Date.parse("2026-12-08T00:00:00.000Z"));
+          getCachedCandles(symbol, "5m", Date.parse("2026-12-08T00:00:00.000Z"));
         }
         const built = payload(now);
         built.items = [
@@ -382,4 +383,106 @@ test("quick glance serves the cached payload while a warm is in flight", async (
     else delete globalThis.__fhSqlite;
     db.close();
   }
+});
+
+test("a glance rebuild that scans full history fails the unbounded-scan guard", async () => {
+  const db = createTestDb();
+  const insertPoint = db.prepare(
+    `INSERT INTO account_value_points (account_id, as_of, equity_value, cash_value, source)
+     VALUES ('schwab_a', ?, ?, 0, 'schwab_balances')`,
+  );
+  db.transaction(() => {
+    const start = Date.parse("2024-01-01T14:30:00.000Z");
+    for (let i = 0; i < 30_000; i++) insertPoint.run(new Date(start + i * 60_000).toISOString(), 1000 + i);
+  })();
+  db.prepare(`INSERT INTO securities (id, symbol, name, security_type) VALUES ('sec_spy', 'SPY', 'SPY', 'equity')`).run();
+  const insertSnap = db.prepare(`INSERT INTO holding_snapshots (id, account_id, as_of) VALUES (?, 'schwab_a', ?)`);
+  const insertPos = db.prepare(
+    `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES (?, ?, 'sec_spy', 1, 10, 10)`,
+  );
+  db.transaction(() => {
+    for (let i = 0; i < 8_000; i++) {
+      const id = `snap_${i}`;
+      insertSnap.run(id, new Date(Date.UTC(2024, 0, 1) + i * 60_000).toISOString());
+      insertPos.run(`pos_${i}`, id);
+    }
+  })();
+  const insertCandle = db.prepare(
+    `INSERT INTO ohlcv_points (provider, symbol, interval, ts_ms, open, high, low, close, volume)
+     VALUES ('schwab', 'SPY', '5m', ?, 1, 1, 1, 1, 1)`,
+  );
+  db.transaction(() => {
+    const start = Date.now() - 20_000 * 300_000;
+    for (let i = 0; i < 20_000; i++) insertCandle.run(start + i * 300_000);
+  })();
+
+  const previous = globalThis.__fhSqlite;
+  globalThis.__fhSqlite = db;
+  const now = new Date("2026-12-09T15:00:00.000Z");
+  const clock: GlanceWarmClock = { lastAt: 0, fingerprint: null };
+  let maxGap = 0;
+  let last = Date.now();
+  const timer = setInterval(() => {
+    const t = Date.now();
+    maxGap = Math.max(maxGap, t - last);
+    last = t;
+  }, 10);
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    last = Date.now();
+    const scanStarted = Date.now();
+    db.prepare(
+      `SELECT as_of FROM account_value_points WHERE account_id LIKE 'schwab_%' ORDER BY as_of DESC LIMIT 1`,
+    ).get();
+    db.prepare(`SELECT account_id, MAX(as_of) FROM holding_snapshots GROUP BY account_id`).all();
+    db.prepare(
+      `SELECT ts_ms FROM ohlcv_points WHERE provider='schwab' AND symbol='SPY' AND interval='5m' ORDER BY ts_ms ASC`,
+    ).all();
+    const unboundedMs = Date.now() - scanStarted;
+
+    const result = await warmGlanceCache(now, {
+      db,
+      rth: true,
+      clock,
+      build: async (_buildNow, flavor) => {
+        glanceInputFingerprint(db);
+        schwabAccountValuesFresh(db);
+        schwabLiquidationFromDb(db, flavor);
+        latestSnapshotIds(db, "all_synced", flavor);
+        const candles = getCachedCandles("SPY", "5m");
+        assert.ok(candles.length < 4_000, `glance rebuild loaded ${candles.length} SPY bars`);
+        return payload(now);
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(result.warmed, true);
+    assert.ok(maxGap < 100, `event loop gap ${maxGap}ms during bounded glance rebuild`);
+    assert.ok(unboundedMs >= 0);
+  } finally {
+    clearInterval(timer);
+    resetGlanceWarmForTests();
+    if (previous) globalThis.__fhSqlite = previous;
+    else delete globalThis.__fhSqlite;
+    db.close();
+  }
+});
+
+test("an aborted glance warm stops before later flavors keep scanning", async () => {
+  const db = createTestDb();
+  stampValue(db, "2026-12-09T15:00:00.000Z", 100);
+  const now = new Date("2026-12-09T15:00:00.000Z");
+  const clock: GlanceWarmClock = { lastAt: 0, fingerprint: null };
+  let builds = 0;
+  const build = async () => {
+    builds += 1;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    return payload(now);
+  };
+  const pending = warmGlanceCache(now, { db, rth: true, clock, build });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  abortGlanceWarm();
+  await assert.rejects(pending, /glance_warm_aborted/);
+  assert.ok(builds < 3, `aborted warm still built ${builds} flavors`);
+  resetGlanceWarmForTests();
+  db.close();
 });

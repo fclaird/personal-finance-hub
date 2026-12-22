@@ -19,6 +19,7 @@ import {
   type PhoneQuote,
   type PhoneSnapshot,
 } from "@/lib/phoneCharts/protocol";
+import { parsePhoneIchimoku } from "@/lib/phoneCharts/ichimoku";
 import { phoneQuoteTimeIso } from "@/lib/phoneCharts/quoteTime";
 
 const SENSITIVE_KEYS = new Set([
@@ -186,7 +187,14 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
     if (Object.keys(series).length > 0) candles[symbol] = series;
   }
   const ma = parseMa(body.ma);
-  return { snapshot, candles, drawings: parseDrawings(body.drawings), ...(ma ? { ma } : {}) };
+  const ichimoku = parsePhoneIchimoku(body.ichimoku);
+  return {
+    snapshot,
+    candles,
+    drawings: parseDrawings(body.drawings),
+    ...(ma ? { ma } : {}),
+    ...(ichimoku ? { ichimoku } : {}),
+  };
 }
 
 function parseDrawings(raw: unknown): PhoneDrawingBook {

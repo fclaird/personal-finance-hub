@@ -13,7 +13,7 @@ import { isUsEquityRegularSessionOpen } from "@/lib/market/usEquitySession";
 import { runSchwabRefreshSchedulerTick } from "@/lib/schwab/refreshOrchestrator";
 import { maybeSyncBookForwardSnapsOnSchedulerTick } from "@/lib/dividends/bookForwardSnapScheduler";
 import { maybeSyncRealEstateMonthly } from "@/lib/realEstate/monthly";
-import { glanceWarmIsRunning, warmGlanceCache } from "@/lib/terminal/glanceCache";
+import { abortGlanceWarm, glanceWarmIsRunning, warmGlanceCache } from "@/lib/terminal/glanceCache";
 import { runPhoneChartsTick } from "@/lib/phoneCharts/tick";
 
 type SchedulerState = {
@@ -233,7 +233,10 @@ async function productionTick(s: SchedulerState): Promise<void> {
   // SQLite: both jobs share one synchronous connection, and a long .all() in
   // either one freezes HTTP until it returns.
   if (!glanceWarmIsRunning()) {
-    void runTracked("glance_warm", () => warmGlanceCache()).catch((e) => logError("scheduler_glance_warm_failed", e));
+    void runTracked("glance_warm", () => warmGlanceCache()).catch((e) => {
+      abortGlanceWarm();
+      logError("scheduler_glance_warm_failed", e);
+    });
   }
 }
 

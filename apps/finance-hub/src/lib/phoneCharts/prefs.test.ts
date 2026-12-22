@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { PHONE_INTERVAL_KEY, readPhoneDrawings, readPhoneInterval, writePhoneDrawings, writePhoneInterval } from "@/lib/phoneCharts/prefs";
+import {
+  PHONE_ICHIMOKU_KEY,
+  PHONE_INTERVAL_KEY,
+  phoneIchimokuStored,
+  readPhoneDrawings,
+  readPhoneIchimoku,
+  readPhoneInterval,
+  writePhoneDrawings,
+  writePhoneIchimoku,
+  writePhoneInterval,
+} from "@/lib/phoneCharts/prefs";
 
 function memory() {
   const box = new Map<string, string>();
@@ -64,5 +74,18 @@ describe("phone local settings", () => {
     assert.equal(loaded.a.price, 610.25);
     assert.equal(loaded.b.time, futureUnix);
     assert.equal(loaded.b.price, 640);
+  });
+
+  it("falls back to desktop Ichimoku visibility until the phone Cloud toggle is stored", () => {
+    const storage = memory();
+    assert.equal(phoneIchimokuStored(storage), false);
+    assert.equal(readPhoneIchimoku(storage, true), true);
+    assert.equal(readPhoneIchimoku(storage, false), false);
+    writePhoneIchimoku(storage, false);
+    assert.equal(storage.getItem(PHONE_ICHIMOKU_KEY), "0");
+    assert.equal(phoneIchimokuStored(storage), true);
+    assert.equal(readPhoneIchimoku(storage, true), false);
+    writePhoneIchimoku(storage, true);
+    assert.equal(readPhoneIchimoku(storage, false), true);
   });
 });

@@ -1,7 +1,9 @@
+import { DEFAULT_CHART_MODE, sanitizeChartMode, type ChartMode } from "@/lib/charts/chartMode";
 import { DEFAULT_DRAW_STYLE, type DrawDash, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import { EXTENDED_HOURS_STORAGE_KEY } from "@/lib/charts/extendedHours";
 import { defaultMaLines, INDICATOR_SETTINGS_KEY, sanitizeIndicatorSettings, type IndicatorSettings } from "@/lib/charts/indicatorSettings";
 import { CHART_INTERVAL_STORAGE_KEY, resolveChartInterval } from "@/lib/charts/intervals";
+import { DEFAULT_MARKET_SURGE, sanitizeMarketSurgeSettings, type MarketSurgeSettings } from "@/lib/charts/marketSurge/settings";
 import { CHANGE_MODE_STORAGE_KEY, type ChangeMode } from "@/lib/charts/symbolList";
 import type { ChartInterval } from "@/lib/charts/types";
 
@@ -24,6 +26,9 @@ export type ChartPrefs = {
   logScale: boolean;
   pen: DrawStyle;
   trendExtend: TrendExtend;
+  /** Paper Gains chart view. Missing on older saves stays Standard. */
+  chartMode: ChartMode;
+  marketSurge: MarketSurgeSettings;
 };
 
 type PrefsStorage = {
@@ -42,6 +47,8 @@ export function defaultChartPrefs(): ChartPrefs {
     logScale: false,
     pen: { ...DEFAULT_DRAW_STYLE },
     trendExtend: "none",
+    chartMode: DEFAULT_CHART_MODE,
+    marketSurge: { ...DEFAULT_MARKET_SURGE },
   };
 }
 
@@ -94,6 +101,11 @@ export function sanitizeChartPrefs(raw: unknown): ChartPrefs {
     logScale: src.logScale === true,
     pen: src.pen === undefined ? base.pen : sanitizePen(src.pen),
     trendExtend: src.trendExtend === undefined ? base.trendExtend : sanitizeExtend(src.trendExtend),
+    chartMode:
+      src.chartMode === undefined && sanitizeIndicatorSettings(src.indicators).homily.visible
+        ? "homily"
+        : sanitizeChartMode(src.chartMode),
+    marketSurge: src.marketSurge === undefined ? { ...base.marketSurge } : sanitizeMarketSurgeSettings(src.marketSurge),
   };
 }
 

@@ -43,21 +43,26 @@ export async function fetchGlanceAlternateCards(
   now: Date = new Date(),
   grid?: GlanceTimedGrid,
 ): Promise<UsMarketIndexCard[]> {
-  const [russell2000, gold, bitcoin, ethereum, vix, wtiCrude, nikkei225, ftse100, russellEmini] = await Promise.all([
-    buildSymbolGlanceCard(RUSSELL_2000_INDEX, now, grid),
-    buildFuturesGlanceCard(GOLD_INSTRUMENT, now),
-    buildSymbolGlanceCard({ id: "bitcoin", label: "Bitcoin", symbol: "BTC-USD" }, now, grid).then(
-      (card) => ({ ...card, tradableOpen: true }),
-    ),
-    buildSymbolGlanceCard({ id: "ethereum", label: "Ethereum", symbol: "ETH-USD" }, now, grid).then(
-      (card) => ({ ...card, tradableOpen: true }),
-    ),
-    buildSymbolGlanceCard({ id: "vix", label: "VIX", symbol: "^VIX" }, now, grid),
-    buildFuturesGlanceCard(WTI_CRUDE_INSTRUMENT, now),
-    buildCashIndexGlanceCard(NIKKEI_225_INSTRUMENT, now),
-    buildCashIndexGlanceCard(FTSE_100_INSTRUMENT, now),
-    buildFuturesGlanceCard(RUSSELL_EMINI_INSTRUMENT, now),
-  ]);
+  const russell2000 = await buildSymbolGlanceCard(RUSSELL_2000_INDEX, now, grid);
+  await yieldEventLoop();
+  const gold = await buildFuturesGlanceCard(GOLD_INSTRUMENT, now);
+  await yieldEventLoop();
+  const bitcoin = { ...(await buildSymbolGlanceCard({ id: "bitcoin", label: "Bitcoin", symbol: "BTC-USD" }, now, grid)), tradableOpen: true };
+  await yieldEventLoop();
+  const ethereum = {
+    ...(await buildSymbolGlanceCard({ id: "ethereum", label: "Ethereum", symbol: "ETH-USD" }, now, grid)),
+    tradableOpen: true,
+  };
+  await yieldEventLoop();
+  const vix = await buildSymbolGlanceCard({ id: "vix", label: "VIX", symbol: "^VIX" }, now, grid);
+  await yieldEventLoop();
+  const wtiCrude = await buildFuturesGlanceCard(WTI_CRUDE_INSTRUMENT, now);
+  await yieldEventLoop();
+  const nikkei225 = await buildCashIndexGlanceCard(NIKKEI_225_INSTRUMENT, now);
+  await yieldEventLoop();
+  const ftse100 = await buildCashIndexGlanceCard(FTSE_100_INSTRUMENT, now);
+  await yieldEventLoop();
+  const russellEmini = await buildFuturesGlanceCard(RUSSELL_EMINI_INSTRUMENT, now);
   await yieldEventLoop();
   return [russell2000, gold, bitcoin, ethereum, vix, wtiCrude, nikkei225, ftse100, russellEmini];
 }

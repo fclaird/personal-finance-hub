@@ -3,14 +3,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPx } from "@/lib/charts/format";
 import { changeTone, CHANGE_TONE_COLOR, dayChange, formatListChange, sortBookBySize } from "@/lib/charts/symbolList";
 import { DEFAULT_INDICATORS, maLineLabel } from "@/lib/charts/indicatorSettings";
-import { PICKER_INTERVALS } from "@/lib/charts/intervals";
 import type { Drawing, TrendExtend } from "@/lib/charts/drawings";
 import type { ChartCandle } from "@/lib/charts/types";
 import { drawingsForSymbol } from "@/lib/phoneCharts/drawings";
+import { resolvePhoneIchimoku } from "@/lib/phoneCharts/ichimoku";
 import {
+  phoneIchimokuStored,
   readPhoneDesktopLines,
   readPhoneDrawings,
   readPhoneExtend,
+  readPhoneIchimoku,
   readPhoneInterval,
   readPhoneList,
   readPhoneSma,
@@ -18,16 +20,31 @@ import {
   writePhoneDesktopLines,
   writePhoneDrawings,
   writePhoneExtend,
+  writePhoneIchimoku,
   writePhoneInterval,
   writePhoneList,
   writePhoneSma,
   writePhoneSymbol,
 } from "@/lib/phoneCharts/prefs";
-import { isPhoneInterval, type PhoneDrawingBook, type PhoneInterval, type PhoneMaRibbon, type PhoneSnapshot } from "@/lib/phoneCharts/protocol";
+import {
+  type PhoneDrawingBook,
+  type PhoneIchimoku,
+  type PhoneInterval,
+  type PhoneMaRibbon,
+  type PhoneSnapshot,
+} from "@/lib/phoneCharts/protocol";
 import { phoneReadout } from "@/lib/phoneCharts/readout";
 import { snapshotNeedsSync } from "@/lib/phoneCharts/syncRequest";
 
 import { ChartPane } from "./ChartPane";
+import {
+  PHONE_PICKER_INTERVALS,
+  nextPhonePicker,
+  phoneIntervalLabel,
+  pickerBubbleLabel,
+  pickerClosesOnKey,
+  type PhonePickerId,
+} from "./picker";
 import { Tap } from "./Tap";
 
 type Tool = "crosshair" | "trend";
@@ -37,9 +54,10 @@ type SnapshotBody = {
   snapshot?: PhoneSnapshot | null;
   drawings?: PhoneDrawingBook;
   ma?: PhoneMaRibbon | null;
+  ichimoku?: PhoneIchimoku | null;
 };
 
-const INTERVALS = PICKER_INTERVALS.filter((item): item is (typeof PICKER_INTERVALS)[number] & { id: PhoneInterval } => isPhoneInterval(item.id));
+const INTERVALS = PHONE_PICKER_INTERVALS;
 const EXTEND: Array<{ id: TrendExtend; label: string }> = [
   { id: "none", label: "Off" },
   { id: "left", label: "Left" },
@@ -86,6 +104,9 @@ export function App() {
   const [smaOn, setSmaOn] = useState<boolean[]>(() => readPhoneSma(storage));
   const [desktopBook, setDesktopBook] = useState<PhoneDrawingBook>({});
   const [ma, setMa] = useState<PhoneMaRibbon | null>(null);
+  const [ichimoku, setIchimoku] = useState<PhoneIchimoku | null>(null);
+  const [cloudOn, setCloudOn] = useState(() => readPhoneIchimoku(storage, DEFAULT_INDICATORS.ichimoku.visible));
+  const [picker, setPicker] = useState<PhonePickerId>(null);
   const [showDesktop, setShowDesktop] = useState(() => readPhoneDesktopLines(storage));
   const [extend, setExtend] = useState<TrendExtend>(() => readPhoneExtend(storage));
   const [tool, setTool] = useState<Tool>("crosshair");
@@ -106,6 +127,7 @@ export function App() {
         setSnapshot(body.snapshot ?? null);
         setDesktopBook(body.drawings ?? {});
         setMa(body.ma ?? null);
+        setIchimoku(body.ichimoku ?? null);
       })
       .catch(() => {
         if (!dead) setSnapshot(null);
@@ -212,6 +234,7 @@ export function App() {
           setSnapshot(next);
           setDesktopBook(body.drawings ?? {});
           setMa(body.ma ?? null);
+          setIchimoku(body.ichimoku ?? null);
           setRefreshing(false);
           return;
         }
@@ -241,6 +264,21 @@ export function App() {
   const desktopDrawings = symbol ? drawingsForSymbol(desktopBook, symbol) : [];
   const ribbon = ma && ma.lines.length > 0 ? ma.lines : DEFAULT_INDICATORS.ma;
   const ribbonOn = ma ? ma.visible : true;
+  const ichimokuSettings = resolvePhoneIchimoku(ichimoku);
+
+  useEffect(() => {
+    if (phoneIchimokuStored(storage)) return;
+    setCloudOn(ichimokuSettings.visible);
+  }, [ichimokuSettings.visible, storage]);
+
+  useEffect(() => {
+    if (!picker) return;
+    function onKey(event: KeyboardEvent) {
+      if (pickerClosesOnKey(event.key)) setPicker(null);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picker]);
   // Bars are the series /api/candles returned. The quote is the readout and the guide lines only.
   const bars = chart?.bars ?? [];
   const last = bars[bars.length - 1];
@@ -254,15 +292,18 @@ export function App() {
   });
   const tone = changeTone(readout.change.percent);
 
-  function pickSymbol(next: string) {
+  function pickSymbol(next: string, list?: ListTab) {
     setSymbol(next);
     setTool("crosshair");
     writePhoneSymbol(storage, next);
+    if (list) pickTab(list);
+    setPicker(null);
   }
 
   function pickInterval(next: PhoneInterval) {
     setInterval(next);
     writePhoneInterval(storage, next);
+    setPicker(null);
   }
 
   function pickTab(next: ListTab) {
@@ -280,6 +321,13 @@ export function App() {
   function toggleDesktop() {
     setShowDesktop((on) => {
       writePhoneDesktopLines(storage, !on);
+      return !on;
+    });
+  }
+
+  function toggleCloud() {
+    setCloudOn((on) => {
+      writePhoneIchimoku(storage, !on);
       return !on;
     });
   }
@@ -325,7 +373,26 @@ export function App() {
             if (next && next !== symbol) pickSymbol(next);
           }}
         >
-          <h1>{symbol ?? "Charts"}</h1>
+          <button
+            type="button"
+            className="bubble"
+            data-testid="ticker-bubble"
+            aria-haspopup="dialog"
+            aria-expanded={picker === "ticker"}
+            onClick={() => setPicker((current) => nextPhonePicker(current, "ticker"))}
+          >
+            {pickerBubbleLabel(symbol ?? "Ticker")}
+          </button>
+          <button
+            type="button"
+            className="bubble"
+            data-testid="timeframe-bubble"
+            aria-haspopup="dialog"
+            aria-expanded={picker === "timeframe"}
+            onClick={() => setPicker((current) => nextPhonePicker(current, "timeframe"))}
+          >
+            {pickerBubbleLabel(phoneIntervalLabel(interval))}
+          </button>
           {readout.price != null ? (
             <span className="px" data-testid="header-price">
               {formatPx(readout.price)}
@@ -357,38 +424,9 @@ export function App() {
                     ? "no data"
                     : `${chart.source} · ${formatAsOf(chart.asOf)}`}
           </span>
-        </div>
-        <div className="chips">
-          <Tap pressed={tab === "book"} testId="list-book" onClick={() => pickTab("book")}>
-            Book
-          </Tap>
-          <Tap pressed={tab === "watchlist"} testId="list-watch" onClick={() => pickTab("watchlist")}>
-            Watch
-          </Tap>
           {names.length === 0 ? (
             <span className="meta">{ready ? (tab === "book" ? "No book yet" : "Watchlist is empty") : ""}</span>
-          ) : (
-            names.map((name) => {
-              const item = phoneReadout({ quote: snapshot?.quotes?.[name], now });
-              const itemTone = changeTone(item.change.percent);
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  className={name === symbol ? "chip on" : "chip"}
-                  data-testid={`symbol-${name}`}
-                  onClick={() => pickSymbol(name)}
-                >
-                  <span>{name}</span>
-                  {item.change.percent != null ? (
-                    <span className="chg" style={{ color: CHANGE_TONE_COLOR[itemTone] }}>
-                      {formatListChange(item.change, "percent")}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })
-          )}
+          ) : null}
         </div>
       </header>
       <main className="chart-wrap">
@@ -403,6 +441,7 @@ export function App() {
         {symbol && bars.length > 0 ? (
           <ChartPane
             key={`${symbol}:${interval}`}
+            symbol={symbol}
             bars={bars}
             interval={interval}
             seriesKey={`${symbol}:${interval}`}
@@ -414,6 +453,8 @@ export function App() {
             drawings={drawings}
             desktopDrawings={showDesktop ? desktopDrawings : []}
             ma={ma}
+            ichimoku={ichimoku}
+            cloudOn={cloudOn}
             extend={extend}
             tool={tool}
             onDrawings={saveDrawings}
@@ -425,11 +466,9 @@ export function App() {
       </main>
       <footer className="tools">
         <div className="tray">
-          {INTERVALS.map((item) => (
-            <Tap key={item.id} pressed={interval === item.id} testId={`interval-${item.id}`} onClick={() => pickInterval(item.id)}>
-              {item.label}
-            </Tap>
-          ))}
+          <Tap pressed={cloudOn} testId="ichimoku-cloud" onClick={toggleCloud}>
+            Cloud
+          </Tap>
           <span className="gap" />
           {ribbon.map((setting, index) =>
             ribbonOn && setting.visible ? (
@@ -458,6 +497,166 @@ export function App() {
           ))}
         </div>
       </footer>
+      {picker === "ticker" ? (
+        <TickerSheet
+          book={book.map((row) => row.symbol)}
+          watchlist={snapshot?.watchlist ?? []}
+          symbol={symbol}
+          quotes={snapshot?.quotes}
+          now={now}
+          tab={tab}
+          onTab={pickTab}
+          onPick={pickSymbol}
+          onClose={() => setPicker(null)}
+        />
+      ) : null}
+      {picker === "timeframe" ? (
+        <TimeframeSheet interval={interval} onPick={pickInterval} onClose={() => setPicker(null)} />
+      ) : null}
+    </div>
+  );
+}
+
+function TickerSheet({
+  book,
+  watchlist,
+  symbol,
+  quotes,
+  now,
+  tab,
+  onTab,
+  onPick,
+  onClose,
+}: {
+  book: string[];
+  watchlist: string[];
+  symbol: string | null;
+  quotes: PhoneSnapshot["quotes"];
+  now: Date;
+  tab: ListTab;
+  onTab: (next: ListTab) => void;
+  onPick: (symbol: string, list: ListTab) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="picker-back" data-testid="ticker-sheet" onClick={onClose}>
+      <div
+        className="picker-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Tickers"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="picker-head">
+          <strong>Tickers</strong>
+          <div className="picker-tabs">
+            <button type="button" className={tab === "book" ? "bubble on" : "bubble"} data-testid="list-book" onClick={() => onTab("book")}>
+              Book
+            </button>
+            <button
+              type="button"
+              className={tab === "watchlist" ? "bubble on" : "bubble"}
+              data-testid="list-watch"
+              onClick={() => onTab("watchlist")}
+            >
+              Watch
+            </button>
+          </div>
+        </div>
+        <div className="picker-list">
+          <TickerGroup title="Book" names={book} list="book" symbol={symbol} quotes={quotes} now={now} onPick={onPick} />
+          <TickerGroup title="Watchlist" names={watchlist} list="watchlist" symbol={symbol} quotes={quotes} now={now} onPick={onPick} />
+          {book.length === 0 && watchlist.length === 0 ? <p className="picker-empty">No tickers yet.</p> : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TickerGroup({
+  title,
+  names,
+  list,
+  symbol,
+  quotes,
+  now,
+  onPick,
+}: {
+  title: string;
+  names: string[];
+  list: ListTab;
+  symbol: string | null;
+  quotes: PhoneSnapshot["quotes"];
+  now: Date;
+  onPick: (symbol: string, list: ListTab) => void;
+}) {
+  if (names.length === 0) return null;
+  return (
+    <section className="picker-group">
+      <h2>{title}</h2>
+      {names.map((name) => {
+        const item = phoneReadout({ quote: quotes?.[name], now });
+        const itemTone = changeTone(item.change.percent);
+        return (
+          <button
+            key={`${list}-${name}`}
+            type="button"
+            className={name === symbol ? "picker-row on" : "picker-row"}
+            data-testid={`symbol-${name}`}
+            onClick={() => onPick(name, list)}
+          >
+            <span>{name}</span>
+            <span className="picker-px">
+              {item.price != null ? formatPx(item.price) : ""}
+              {item.change.percent != null ? (
+                <span className="chg" style={{ color: CHANGE_TONE_COLOR[itemTone] }}>
+                  {formatListChange(item.change, "percent")}
+                </span>
+              ) : null}
+            </span>
+          </button>
+        );
+      })}
+    </section>
+  );
+}
+
+function TimeframeSheet({
+  interval,
+  onPick,
+  onClose,
+}: {
+  interval: PhoneInterval;
+  onPick: (next: PhoneInterval) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="picker-back" data-testid="timeframe-sheet" onClick={onClose}>
+      <div
+        className="picker-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Timeframe"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="picker-head">
+          <strong>Timeframe</strong>
+        </div>
+        <div className="picker-list">
+          {INTERVALS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={item.id === interval ? "picker-row on" : "picker-row"}
+              data-testid={`interval-${item.id}`}
+              onClick={() => onPick(item.id)}
+            >
+              <span>{item.label}</span>
+              <span className="meta">{item.title.replace(/ \(.*\)$/, "")}</span>
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

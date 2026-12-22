@@ -4,6 +4,7 @@ import { hvnRays, type HvnRay } from "@/lib/charts/homily/hvn";
 import { macd, type MacdPoint } from "@/lib/charts/homily/macd";
 import { mcdxFromCyq, mcdxRsi, type McdxCyqPoint, type McdxRsiPoint } from "@/lib/charts/homily/mcdx";
 import { tripleRsi, type TripleRsi } from "@/lib/charts/homily/rsi";
+import { squeezeZones, type SqueezeZone } from "@/lib/charts/homily/squeeze";
 import { trendExpert, type TrendExpert } from "@/lib/charts/homily/te";
 import type { ChartCandle } from "@/lib/charts/types";
 
@@ -18,6 +19,7 @@ export type HomilyComputeFlags = {
   gcand: boolean;
   cyq: boolean;
   hvn: boolean;
+  squeeze: boolean;
   mcdxMode: HomilyMcdxMode;
 };
 
@@ -32,6 +34,7 @@ export type HomilySuite = {
   gcand: Array<GcandColor | null> | null;
   cyq: CyqSnapshot | null;
   hvn: HvnRay[];
+  squeeze: SqueezeZone[];
 };
 
 function asCyqBars(candles: readonly ChartCandle[]) {
@@ -66,5 +69,6 @@ export function computeHomilySuite(
     gcand: flags.gcand ? gcandColors(candles) : null,
     cyq: flags.cyq || flags.hvn ? lastCyq : null,
     hvn: flags.hvn ? hvnRays(lastCyq) : [],
+    squeeze: flags.squeeze ? squeezeZones(candles) : [],
   };
 }

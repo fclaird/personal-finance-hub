@@ -18,6 +18,10 @@ export default defineConfig({
       // Chart helpers live in finance-hub source. Node resolves their imports
       // from that tree, which is not installed in a phone-charts-only build.
       zod: path.resolve(root, "node_modules/zod"),
+      react: path.resolve(root, "node_modules/react"),
+      "react-dom": path.resolve(root, "node_modules/react-dom"),
+      "react/jsx-runtime": path.resolve(root, "node_modules/react/jsx-runtime"),
+      "react/jsx-dev-runtime": path.resolve(root, "node_modules/react/jsx-dev-runtime"),
     },
   },
   server: {

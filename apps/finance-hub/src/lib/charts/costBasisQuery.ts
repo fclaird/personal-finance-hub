@@ -29,11 +29,10 @@ export function loadStockCostBasis(
     .prepare(
       `SELECT s.symbol AS symbol, s.security_type AS securityType,
               p.quantity AS quantity, p.price AS price, p.metadata_json AS metadataJson
-       FROM positions p
-       JOIN holding_snapshots hs ON hs.id = p.snapshot_id
-       JOIN accounts a ON a.id = hs.account_id
-       JOIN securities s ON s.id = p.security_id
+       FROM accounts a
        ${latestSnapshotPerAccountJoinSql("hs")}
+       JOIN positions p ON p.snapshot_id = hs.id
+       JOIN securities s ON s.id = p.security_id
        WHERE s.security_type IN ('equity', 'fund')
          AND ${accountsInViewWhereSql(flavor, mode, "a")}`,
     )

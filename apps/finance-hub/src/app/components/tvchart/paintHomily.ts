@@ -3,10 +3,14 @@ import {
   HOMILY_BBE_RED,
   HOMILY_CHIP,
   HOMILY_HVN,
+  HOMILY_SQUEEZE_BADGE,
+  HOMILY_SQUEEZE_FILL,
+  HOMILY_SQUEEZE_LINE,
 } from "@/lib/charts/homily/palette";
 import type { BbeRibbonPoint } from "@/lib/charts/homily/bbe";
 import type { CyqSnapshot } from "@/lib/charts/homily/cyq";
 import type { HvnRay } from "@/lib/charts/homily/hvn";
+import type { SqueezeZone } from "@/lib/charts/homily/squeeze";
 import type { ChartTime } from "@/lib/charts/types";
 import type { Projector } from "@/app/components/tvchart/paintOverlay";
 
@@ -113,5 +117,62 @@ export function paintChipDistribution(ctx: CanvasRenderingContext2D, snapshot: C
   ctx.fillText(`Profit ${snapshot.profitPct.toFixed(1)}%`, labelX, 48);
   ctx.fillStyle = "#E4E4E7";
   ctx.fillText(`Hung Up ${snapshot.hungPct.toFixed(1)}%`, labelX, 62);
+  ctx.restore();
+}
+
+function boxOffPlot(left: number, right: number, top: number, bottom: number, width: number, height: number): boolean {
+  return right < 0 || left > width || bottom < 0 || top > height;
+}
+
+/**
+ * Squeeze / Exhaustion Zone boxes. Drawn on the overlay canvas so they never
+ * enter the candle price scale. Fully off-screen boxes are skipped and stay off-screen.
+ */
+export function paintSqueezeZones(ctx: CanvasRenderingContext2D, zones: readonly SqueezeZone[], p: Projector) {
+  if (zones.length === 0) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, p.width, p.height);
+  ctx.clip();
+  for (const zone of zones) {
+    const x1 = p.x(zone.startTime);
+    const x2 = p.x(zone.endTime);
+    const yHigh = p.y(zone.high);
+    const yLow = p.y(zone.low);
+    if (x1 == null || x2 == null || yHigh == null || yLow == null) continue;
+    const left = Math.min(x1, x2);
+    const right = Math.max(x1, x2);
+    const top = Math.min(yHigh, yLow);
+    const bottom = Math.max(yHigh, yLow);
+    if (boxOffPlot(left, right, top, bottom, p.width, p.height)) continue;
+    const width = Math.max(2, right - left);
+    const height = Math.max(2, bottom - top);
+    ctx.fillStyle = HOMILY_SQUEEZE_FILL;
+    ctx.fillRect(left, top, width, height);
+    ctx.fillStyle = zone.ribbon === "red" ? "rgba(229, 57, 53, 0.16)" : "rgba(30, 136, 229, 0.18)";
+    ctx.fillRect(left, top, width, height);
+    ctx.strokeStyle = HOMILY_SQUEEZE_LINE;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(left, top);
+    ctx.lineTo(left + width, top);
+    ctx.moveTo(left, bottom);
+    ctx.lineTo(left + width, bottom);
+    ctx.stroke();
+    ctx.strokeStyle = zone.ribbon === "red" ? "rgba(248, 113, 113, 0.95)" : "rgba(96, 165, 250, 0.95)";
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(left + 0.5, top + 0.5, Math.max(1, width - 1), Math.max(1, height - 1));
+    if (width >= 52 && height >= 14 && left + 4 < p.width && top + 4 < p.height && left + width > 0 && top > -12) {
+      ctx.font = "10px ui-sans-serif, system-ui, sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      const label = "Squeeze Proxy";
+      const textW = ctx.measureText(label).width;
+      ctx.fillStyle = "rgba(9, 9, 11, 0.88)";
+      ctx.fillRect(left + 3, top + 3, textW + 8, 14);
+      ctx.fillStyle = HOMILY_SQUEEZE_BADGE;
+      ctx.fillText(label, left + 7, top + 5);
+    }
+  }
   ctx.restore();
 }

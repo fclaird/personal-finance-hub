@@ -268,7 +268,7 @@ export async function ensureCandles(
     data = await schwabMarketFetch<SchwabPriceHistoryResp>(`/pricehistory?${params.toString()}`);
   } catch (e) {
     logError(`terminal_pricehistory_failed_${sym}_${storage}_${window}`, e);
-    const cached = getCachedCandles(sym, storage);
+    const cached = getCachedCandles(sym, storage, windowSinceMs(window));
     if (cached.length > 0) return;
     throw e;
   }
@@ -389,6 +389,12 @@ export async function persistOhlcvCandlesYielding(
   return { written, unchanged };
 }
 
+/** Default lookback when a caller omits sinceMs. Unbounded reads walked years of 5-minute bars. */
+export function defaultCandleLookbackMs(interval: StorageCandleInterval): number {
+  if (interval === "1d" || interval === "1wk") return 5 * 400 * 24 * 60 * 60 * 1000;
+  return 10 * 24 * 60 * 60 * 1000;
+}
+
 export function getCachedCandles(
   symbol: string,
   interval: StorageCandleInterval,
@@ -399,12 +405,9 @@ export function getCachedCandles(
   const sym = (symbol ?? "").trim().toUpperCase();
   // `(@since IS NULL OR ts_ms >= @since)` keeps SQLite from range-scanning the
   // primary key, so a one-day read walked the symbol's whole history.
-  const bounds: string[] = [];
-  const args: Array<string | number> = [sym, interval];
-  if (sinceMs != null) {
-    bounds.push("ts_ms >= ?");
-    args.push(sinceMs);
-  }
+  const since = sinceMs ?? Date.now() - defaultCandleLookbackMs(interval);
+  const bounds: string[] = ["ts_ms >= ?"];
+  const args: Array<string | number> = [sym, interval, since];
   if (untilMs != null) {
     bounds.push("ts_ms <= ?");
     args.push(untilMs);

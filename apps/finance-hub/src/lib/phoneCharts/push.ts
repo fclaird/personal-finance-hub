@@ -12,6 +12,7 @@ import { decidePhonePush, phoneContentHash, type PushClock } from "@/lib/phoneCh
 import { readStoredChartPrefs } from "@/lib/charts/chartPrefsStore";
 import { listPhoneDrawings } from "@/lib/charts/drawingStore";
 import { loadPhoneCandles } from "@/lib/phoneCharts/candles";
+import { toPhoneIchimoku } from "@/lib/phoneCharts/ichimoku";
 import { toPhoneMaRibbon } from "@/lib/phoneCharts/ma";
 import { fetchPhoneQuotes } from "@/lib/phoneCharts/quotes";
 import { phoneCandleSymbols, loadPhoneSnapshot } from "@/lib/phoneCharts/snapshot";
@@ -65,7 +66,14 @@ export async function buildPhonePush(
   const drawings = listPhoneDrawings(db, symbols);
   const stored = readStoredChartPrefs(db);
   const ma = stored ? toPhoneMaRibbon(stored.indicators) : undefined;
-  return { snapshot: { ...snapshot, quotes }, candles, drawings, ...(ma ? { ma } : {}) };
+  const ichimoku = stored ? toPhoneIchimoku(stored.indicators) : undefined;
+  return {
+    snapshot: { ...snapshot, quotes },
+    candles,
+    drawings,
+    ...(ma ? { ma } : {}),
+    ...(ichimoku ? { ichimoku } : {}),
+  };
 }
 
 const pushClock: PushClock = { lastAt: 0, hash: null };

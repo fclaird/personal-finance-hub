@@ -123,8 +123,7 @@ export function getAllocationByAccount(
     .prepare(
       `
       SELECT a.id AS account_id, a.name AS account_name, a.type AS account_type, hs.id AS snapshot_id
-      FROM holding_snapshots hs
-      JOIN accounts a ON a.id = hs.account_id
+      FROM accounts a
       ${latestSnapshotPerAccountJoinSql("hs")}
       WHERE ${accountsInDataModeWhereSql(mode, flavor, "a")}
       ORDER BY a.name ASC
@@ -257,8 +256,7 @@ export function getAllocationByBucket(
     .prepare(
       `
       SELECT a.id AS account_id, a.name AS account_name, a.nickname AS account_nickname, a.account_bucket AS account_bucket, hs.id AS snapshot_id
-      FROM holding_snapshots hs
-      JOIN accounts a ON a.id = hs.account_id
+      FROM accounts a
       ${latestSnapshotPerAccountJoinSql("hs")}
       WHERE hs.id IN (SELECT value FROM json_each(@snaps))
     `,

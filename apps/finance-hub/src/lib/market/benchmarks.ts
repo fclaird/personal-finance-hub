@@ -161,8 +161,25 @@ export async function ensureYahooBenchmarkHistory(symbol: string, minThroughDate
   await writeChangedCloses(db, "yahoo", sym, bars);
 }
 
-export function getCachedBenchmarkSeries(symbol: string): Array<{ date: string; close: number }> {
+export function getCachedBenchmarkSeries(
+  symbol: string,
+  limit?: number,
+): Array<{ date: string; close: number }> {
   const db = getDb();
+  if (limit != null && Number.isFinite(limit) && limit > 0) {
+    const rows = db
+      .prepare(
+        `
+        SELECT date, close
+        FROM price_points
+        WHERE provider='schwab' AND symbol = ?
+        ORDER BY date DESC
+        LIMIT ?
+      `,
+      )
+      .all(symbol, Math.floor(limit)) as Array<{ date: string; close: number }>;
+    return rows.reverse();
+  }
   return db
     .prepare(
       `

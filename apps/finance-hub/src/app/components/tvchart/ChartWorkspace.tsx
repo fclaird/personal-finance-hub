@@ -3,17 +3,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { ChartHelpPopup, useChartHelp } from "@/app/components/tvchart/ChartHelpPopup";
 import { ChartLegend, type ChartGearId } from "@/app/components/tvchart/ChartLegend";
+import { ChartModeSwitcher } from "@/app/components/tvchart/ChartModeSwitcher";
 import { ChartSidePanel } from "@/app/components/tvchart/ChartSidePanel";
 import { ChartStage } from "@/app/components/tvchart/ChartStage";
 import { ChartToolbar } from "@/app/components/tvchart/ChartToolbar";
 import { HomilyPanes } from "@/app/components/tvchart/HomilyPanes";
+import { MarketSurgeSettings as MarketSurgeSettingsBar, MarketSurgeStats } from "@/app/components/tvchart/MarketSurgeChrome";
 import { latestSessionBars, regularSessionKey, sessionDate } from "@/lib/charts/bars";
 import { bookTickers, type BookOverlay } from "@/lib/charts/bookOverlay";
 import { hiddenChartBookSymbols } from "@/lib/charts/chartBookFilter";
 import { COST_BASIS_COLOR, costBasisLabel, type StockCostBasis } from "@/lib/charts/costBasis";
 import { DEFAULT_DRAW_STYLE, type DrawingDocument, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
+import { applyChartMode, DEFAULT_CHART_MODE, type ChartMode } from "@/lib/charts/chartMode";
 import { CHART_PREFS_KEY, CHART_PREFS_VERSION, readChartPrefs, writeChartPrefs, type ChartPrefs } from "@/lib/charts/chartPrefs";
+import {
+  activePivot,
+  atr21Percent,
+  daysUntil,
+  earningsMarkerTimes,
+  marketSurgeVolumeFlags,
+  nextEarningsDate,
+  nonOverlappingPivots,
+  pctOff52wHigh,
+  relativeStrengthSeries,
+  rsReturnBadges,
+  shouldShowRelativeStrength,
+  swingPivots,
+  volVs50dAvgPct,
+  volumeSma50,
+} from "@/lib/charts/marketSurge/calc";
+import { DEFAULT_MARKET_SURGE, type MarketSurgeSettings } from "@/lib/charts/marketSurge/settings";
 import { emptyDrawingDocument, parseDrawingDocument } from "@/lib/charts/drawings";
 import { forgetLocalDrawings, localDrawingsFor, mergeLocalDrawings } from "@/lib/charts/localDrawings";
 import { extendedSessionShades, filterRegularSession } from "@/lib/charts/extendedHours";
@@ -101,6 +122,11 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const navRef = useRef({ symbols: [] as readonly string[], symbol: "" });
   const routerRef = useRef(router);
   const [settingsReady, setSettingsReady] = useState(false);
+  const [chartMode, setChartMode] = useState<ChartMode>(DEFAULT_CHART_MODE);
+  const [marketSurge, setMarketSurge] = useState<MarketSurgeSettings>(DEFAULT_MARKET_SURGE);
+  const [spyCandles, setSpyCandles] = useState<ChartCandle[]>([]);
+  const [earningsDates, setEarningsDates] = useState<string[]>([]);
+  const help = useChartHelp();
   useEffect(() => {
     documentRef.current = document;
   }, [document]);
@@ -113,7 +139,6 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }, [ticker, symbol, router]);
 
   function applyPrefs(prefs: ChartPrefs) {
-    setSettings(prefs.indicators);
     setInterval(prefs.interval);
     setChangeMode(prefs.changeMode);
     setExtendedHours(prefs.extendedHours);
@@ -121,12 +146,14 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     setLogScale(prefs.logScale);
     setPen(prefs.pen);
     setTrendExtend(prefs.trendExtend);
+    setChartMode(prefs.chartMode);
+    setMarketSurge(prefs.marketSurge);
+    setSettings(applyChartMode(prefs.indicators, prefs.chartMode));
   }
 
   useEffect(() => {
     try {
       const prefs = readChartPrefs(localStorage);
-      setSettings(prefs.indicators);
       setInterval(prefs.interval);
       setChangeMode(prefs.changeMode);
       setExtendedHours(prefs.extendedHours);
@@ -134,6 +161,9 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       setLogScale(prefs.logScale);
       setPen(prefs.pen);
       setTrendExtend(prefs.trendExtend);
+      setChartMode(prefs.chartMode);
+      setMarketSurge(prefs.marketSurge);
+      setSettings(applyChartMode(prefs.indicators, prefs.chartMode));
       const savedRecent = localStorage.getItem(RECENT_KEY);
       if (savedRecent) setRecent(JSON.parse(savedRecent) as string[]);
     } catch {
@@ -175,6 +205,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       logScale,
       pen,
       trendExtend,
+      chartMode,
+      marketSurge,
     };
     writeChartPrefs(localStorage, prefs);
     if (prefsTimer.current) clearTimeout(prefsTimer.current);
@@ -185,7 +217,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         body: JSON.stringify(prefs),
       });
     }, 400);
-  }, [settings, settingsReady, interval, changeMode, extendedHours, magnet, logScale, pen, trendExtend]);
+  }, [settings, settingsReady, interval, changeMode, extendedHours, magnet, logScale, pen, trendExtend, chartMode, marketSurge]);
 
   useEffect(() => {
     void fetch("/api/charts/watchlist", { cache: "no-store" })
@@ -346,7 +378,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }, [symbol]);
 
   const needsDailyMa =
-    settings.maVisible && settings.ma.some((line) => line.visible && (line.basis === "day" || line.basis === "week"));
+    (settings.maVisible && settings.ma.some((line) => line.visible && (line.basis === "day" || line.basis === "week"))) ||
+    (chartMode === "marketsurge" && interval !== "1d");
   const needsIntraday = settings.vwap.visible && !isIntradayInterval(interval);
   useEffect(() => {
     if (!symbol || !needsDailyMa || interval === "1d") {
@@ -367,6 +400,44 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       cancel = true;
     };
   }, [symbol, needsDailyMa, interval]);
+
+  useEffect(() => {
+    if (chartMode !== "marketsurge" || !marketSurge.rs || !symbol || symbol === "SPY") {
+      setSpyCandles([]);
+      return;
+    }
+    let cancel = false;
+    void fetch(`/api/charts/candles?symbol=SPY&interval=1d`, { cache: "no-store" })
+      .then((response) => response.json() as Promise<CandleResponse>)
+      .then((body) => {
+        if (!cancel) setSpyCandles(body.ok && body.candles ? body.candles : []);
+      })
+      .catch(() => {
+        if (!cancel) setSpyCandles([]);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [chartMode, marketSurge.rs, symbol]);
+
+  useEffect(() => {
+    if (chartMode !== "marketsurge" || !marketSurge.earnings || !symbol) {
+      setEarningsDates([]);
+      return;
+    }
+    let cancel = false;
+    void fetch(`/api/charts/earnings?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" })
+      .then((response) => response.json() as Promise<{ ok?: boolean; dates?: string[] }>)
+      .then((body) => {
+        if (!cancel) setEarningsDates(body.ok && Array.isArray(body.dates) ? body.dates : []);
+      })
+      .catch(() => {
+        if (!cancel) setEarningsDates([]);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [chartMode, marketSurge.earnings, symbol]);
   useEffect(() => {
     if (!symbol || !needsIntraday) return;
     let cancel = false;
@@ -574,7 +645,63 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     if (!settings.profile.visible || profileBars.length === 0) return null;
     return volumeProfile(profileBars, visibleProfileBinCount(visibleRange?.height || 640));
   }, [profileBars, settings.profile.visible, visibleRange?.height]);
-  const homilyFlags = useMemo(() => homilyDrawn(settings), [settings]);
+  const homilyFlags = useMemo(() => (chartMode === "homily" ? homilyDrawn(settings) : homilyDrawn({ ...settings, homily: { ...settings.homily, visible: false } })), [settings, chartMode]);
+  const surgeOn = chartMode === "marketsurge";
+  const dailyForStats = interval === "1d" ? displayCandles : (dailyCandles ?? displayCandles);
+  const surgeStats = useMemo(() => {
+    if (!surgeOn) return null;
+    return {
+      atrPct: atr21Percent(dailyForStats),
+      offHighPct: pctOff52wHigh(dailyForStats),
+      volVsAvgPct: volVs50dAvgPct(dailyForStats),
+    };
+  }, [surgeOn, dailyForStats]);
+  const showRs = surgeOn && marketSurge.rs && shouldShowRelativeStrength(symbol, spyCandles);
+  const rsSeries = useMemo(() => (showRs ? relativeStrengthSeries(displayCandles, spyCandles) : []), [showRs, displayCandles, spyCandles]);
+  const rsBadges = useMemo(() => (showRs ? rsReturnBadges(dailyForStats, spyCandles) : []), [showRs, dailyForStats, spyCandles]);
+  const swingLabels = useMemo(
+    () => (surgeOn && marketSurge.swings ? nonOverlappingPivots(swingPivots(displayCandles)) : []),
+    [surgeOn, marketSurge.swings, displayCandles],
+  );
+  const pivotZone = useMemo(() => (surgeOn && marketSurge.pivot ? activePivot(displayCandles) : null), [surgeOn, marketSurge.pivot, displayCandles]);
+  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), [clock]);
+  const upcomingEarnings = nextEarningsDate(earningsDates, todayIso);
+  const epsDueDays = upcomingEarnings ? daysUntil(upcomingEarnings, todayIso) : null;
+  const earningsTimes = useMemo(() => {
+    if (!surgeOn || !marketSurge.earnings || earningsDates.length === 0) return [];
+    return earningsMarkerTimes(
+      displayCandles.map((bar) => bar.time),
+      earningsDates,
+    );
+  }, [surgeOn, marketSurge.earnings, earningsDates, displayCandles]);
+  const surgeVolume = useMemo(() => {
+    if (!surgeOn || !marketSurge.volume) return null;
+    const flags = marketSurgeVolumeFlags(displayCandles);
+    return displayCandles.map((bar, i) => ({
+      time: bar.time,
+      value: bar.volume,
+      color: flags[i] ? "#3B82F6" : "#F472B6",
+      up: Boolean(flags[i]),
+    }));
+  }, [surgeOn, marketSurge.volume, displayCandles]);
+  const surgeVolumeAvg = useMemo(() => {
+    if (!surgeOn || !marketSurge.volume) return [];
+    const avg = volumeSma50(displayCandles);
+    return displayCandles.flatMap((bar, i) => (avg[i] == null ? [] : [{ time: bar.time, value: avg[i]! }]));
+  }, [surgeOn, marketSurge.volume, displayCandles]);
+  const marketSurgePaint = useMemo(() => {
+    if (!surgeOn) return null;
+    return {
+      rs: rsSeries,
+      swings: swingLabels,
+      zone: pivotZone,
+      showPivot: marketSurge.pivot,
+      earnings: earningsTimes,
+      volumeAvg: surgeVolumeAvg,
+      volumeBars: surgeVolume,
+      showVolume: marketSurge.volume,
+    };
+  }, [surgeOn, rsSeries, swingLabels, pivotZone, marketSurge.pivot, marketSurge.volume, earningsTimes, surgeVolumeAvg, surgeVolume]);
   const homily = useMemo(
     () =>
       computeHomilySuite(
@@ -588,6 +715,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
           gcand: homilyFlags.gcand,
           cyq: homilyFlags.cyq,
           hvn: homilyFlags.hvn,
+          squeeze: homilyFlags.squeeze,
           mcdxMode: homilyFlags.mcdxMode,
         },
         floatShares,
@@ -635,6 +763,17 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const changeSettings = useCallback((next: IndicatorSettings) => {
     prefsTouched.current = true;
     setSettings(next);
+  }, []);
+
+  const changeModeView = useCallback((next: ChartMode) => {
+    prefsTouched.current = true;
+    setChartMode(next);
+    setSettings((current) => applyChartMode(current, next));
+  }, []);
+
+  const changeMarketSurge = useCallback((next: MarketSurgeSettings) => {
+    prefsTouched.current = true;
+    setMarketSurge(next);
   }, []);
 
   useEffect(() => {
@@ -793,6 +932,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
               {item.label}
             </button>
           ))}
+          <ChartModeSwitcher mode={chartMode} onMode={changeModeView} onHelp={help.toggleFrom} />
           <button
             type="button"
             aria-label="Extended hours"
@@ -844,6 +984,19 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
           )}
         </div>
       </header>
+      {surgeOn && marketSurge.stats && surgeStats ? (
+        <MarketSurgeStats
+          atrPct={surgeStats.atrPct}
+          offHighPct={surgeStats.offHighPct}
+          volVsAvgPct={surgeStats.volVsAvgPct}
+          badges={rsBadges}
+          showRs={Boolean(showRs)}
+          epsDueDays={marketSurge.earnings ? epsDueDays : null}
+          onHelp={help.toggleFrom}
+        />
+      ) : null}
+      {surgeOn ? <MarketSurgeSettingsBar settings={marketSurge} onChange={changeMarketSurge} onHelp={help.toggleFrom} /> : null}
+      <ChartHelpPopup anchor={help.anchor} onClose={help.closeNow} />
       {!symbol ? (
         <SearchLanding recent={recent} onPick={(next) => router.push(`/charts/${encodeURIComponent(next)}`)} />
       ) : (
@@ -883,6 +1036,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
               {aligned && candles.length > 0 ? (
                 <ChartStage
                   key={`${symbol}-${interval}-${intradayChart && extendedHours ? "ext" : "rth"}-${homilyPaneKinds.length > 0 ? "homily" : "plain"}`}
+                  ticker={symbol}
                   model={model}
                   interval={interval}
                   tool={tool}
@@ -901,6 +1055,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                   profileVisible={settings.profile.visible && profile != null && profile.length > 0}
                   profileUp={settings.profile.up || CANDLE_UP}
                   profileDown={settings.profile.down || CANDLE_DOWN}
+                  profileOpacity={settings.profile.opacity}
                   settingsVisible={stageVisible}
                   colors={stageColors}
                   onHover={setHover}
@@ -914,6 +1069,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                   homilyGcand={homilyFlags.gcand ? homily.gcand : null}
                   homilyHvn={homilyFlags.hvn ? homily.hvn : []}
                   homilyCyq={homilyFlags.cyq ? homily.cyq : null}
+                  homilySqueeze={homilyFlags.squeeze ? homily.squeeze : []}
+                  marketSurge={marketSurgePaint}
                 />
               ) : (
                 <div className="flex h-full items-center justify-center text-sm text-zinc-300">{loading ? "Loading candles…" : (error ?? "No candles")}</div>
@@ -926,6 +1083,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                 openGear={gear}
                 onGear={setGear}
                 onChange={changeSettings}
+                showHomily={chartMode === "homily"}
               />
             </div>
             {aligned && candles.length > 0 && homilyPaneKinds.length > 0 ? (

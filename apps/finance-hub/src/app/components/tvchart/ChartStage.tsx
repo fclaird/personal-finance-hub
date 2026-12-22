@@ -2,21 +2,32 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { snapToOhlc, type Drawing, type DrawPoint, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
+import { drawingsOnChart, snapToOhlc, type Drawing, type DrawPoint, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import type { IndicatorVisibility, LineWidthSetting } from "@/lib/charts/indicatorSettings";
 import type { ChartModel } from "@/lib/charts/model";
 import type { ExpiryGuide } from "@/lib/charts/model";
 import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT } from "@/lib/charts/palette";
 import type { ChartTool } from "@/lib/charts/tools";
 import { strikeMark, type BookOverlay } from "@/lib/charts/bookOverlay";
-import type { ProfileBin } from "@/lib/charts/volumeProfile";
-import { barsAfterOrigin, drawTimeFromLogical, shiftDrawTime } from "@/lib/charts/futureDraw";
+import {
+  initialChartVisibleRange,
+  lastVisibleOverlayIndex,
+  profilePlotPaddingPx,
+  type ProfileBin,
+} from "@/lib/charts/volumeProfile";
+import { ChartWatermark } from "@/app/components/tvchart/ChartWatermark";
+import { coordinateFromLogical, drawingLogicalIndex, shiftDrawingAnchor } from "@/lib/charts/drawingAlign";
+import { drawTimeFromLogical } from "@/lib/charts/futureDraw";
 import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintExpiryLines, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
-import { paintBbeRibbon, paintChipDistribution, paintHvnRays } from "@/app/components/tvchart/paintHomily";
+import { paintBbeRibbon, paintChipDistribution, paintHvnRays, paintSqueezeZones } from "@/app/components/tvchart/paintHomily";
+import { paintEarningsMarkers, paintPivotBuyZone, paintRelativeStrength, paintSwingLabels } from "@/app/components/tvchart/paintMarketSurge";
+import type { BuyZone, RsPoint, SwingPivot } from "@/lib/charts/marketSurge/calc";
+import type { LinePoint } from "@/lib/charts/model";
 import type { BbeRibbonPoint, GcandColor } from "@/lib/charts/homily/bbe";
 import type { CyqSnapshot } from "@/lib/charts/homily/cyq";
 import type { HvnRay } from "@/lib/charts/homily/hvn";
+import type { SqueezeZone } from "@/lib/charts/homily/squeeze";
 import {
   HOMILY_GCAND_BEAR,
   HOMILY_GCAND_BULL,
@@ -27,6 +38,7 @@ import type { SessionShade } from "@/lib/charts/extendedHours";
 import { MAX_MA_LINES } from "@/lib/charts/indicatorSettings";
 
 type StageProps = {
+  ticker: string;
   model: ChartModel;
   interval: ChartInterval;
   tool: ChartTool;
@@ -50,6 +62,7 @@ type StageProps = {
   profileVisible: boolean;
   profileUp: string;
   profileDown: string;
+  profileOpacity: number;
   settingsVisible: IndicatorVisibility;
   colors: {
     ma: string[];
@@ -85,6 +98,17 @@ type StageProps = {
   homilyGcand: ReadonlyArray<GcandColor | null> | null;
   homilyHvn: readonly HvnRay[];
   homilyCyq: CyqSnapshot | null;
+  homilySqueeze: readonly SqueezeZone[];
+  marketSurge?: {
+    rs: readonly RsPoint[];
+    swings: readonly SwingPivot[];
+    zone: BuyZone | null;
+    showPivot: boolean;
+    earnings: readonly ChartTime[];
+    volumeAvg: readonly LinePoint[];
+    volumeBars: ChartModel["volume"] | null;
+    showVolume: boolean;
+  } | null;
 };
 
 type Draft =
@@ -121,7 +145,7 @@ export function ChartStage(props: StageProps) {
       if (disposed || !hostRef.current) return;
       const chart = lwc.createChart(hostRef.current, {
         autoSize: true,
-        layout: { background: { type: lwc.ColorType.Solid, color: CHART_BG }, textColor: CHART_TEXT, fontSize: 12 },
+        layout: { background: { type: lwc.ColorType.Solid, color: "rgba(0,0,0,0)" }, textColor: CHART_TEXT, fontSize: 12 },
         grid: { vertLines: { color: CHART_GRID }, horzLines: { color: CHART_GRID } },
         crosshair: { mode: lwc.CrosshairMode.Normal },
         rightPriceScale: {
@@ -161,11 +185,20 @@ export function ChartStage(props: StageProps) {
         priceLineVisible: false,
         lastValueVisible: false,
       });
+      const volumeAvg = chart.addSeries(lwc.LineSeries, {
+        color: "#FBBF24",
+        lineWidth: 2,
+        priceScaleId: "volume",
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      });
       const bag: ChartBag = {
         lwc,
         chart,
         candles,
         volume,
+        volumeAvg,
         ma: Array.from({ length: MAX_MA_LINES }, () => line("#ffffff", 2)),
         conversion: line("#2962FF", 2),
         base: line("#E53935", 2),
@@ -183,6 +216,7 @@ export function ChartStage(props: StageProps) {
         guideLines: [],
         guideKey: "",
         fitted: false,
+        padKey: "",
       };
       bagRef.current = bag;
       setReady((n) => n + 1);
@@ -234,13 +268,19 @@ export function ChartStage(props: StageProps) {
     };
     guard("candles", () => bag.candles.setData(gcandCandleData(model.candleData, props.homilyGcand) as never));
     guard("volume", () => {
+      const surge = props.marketSurge;
+      const bars = surge?.volumeBars ?? model.volume;
+      const volumeOn = surge?.showVolume ? true : settingsVisible.volume;
       bag.volume.setData(
-        model.volume.map((bar) => {
+        bars.map((bar) => {
+          if (surge?.showVolume) return bar;
           const show = bar.up ? settingsVisible.volumeUp : settingsVisible.volumeDown;
           return show ? bar : { ...bar, value: 0 };
         }) as never,
       );
-      bag.volume.applyOptions({ visible: settingsVisible.volume });
+      bag.volume.applyOptions({ visible: volumeOn });
+      bag.volumeAvg.setData((surge?.volumeAvg ?? []) as never);
+      bag.volumeAvg.applyOptions({ visible: Boolean(surge?.showVolume && surge.volumeAvg.length > 0) });
     });
     for (let i = 0; i < bag.ma.length; i++) {
       const series = model.mas[i];
@@ -267,8 +307,9 @@ export function ChartStage(props: StageProps) {
     guard("bmsbEma", () => applyLine(bag.bmsbEma, model.bmsbEma, colors.bmsbEma, colors.bmsbEmaWidth, settingsVisible.bmsbEma));
     guard("vwap", () => applyLine(bag.vwap, model.vwap, colors.vwap, colors.vwapWidth, settingsVisible.vwap));
     guard("scale", () => {
+      const volumeOn = props.marketSurge?.showVolume ? true : settingsVisible.volume;
       bag.chart.priceScale("right").applyOptions({
-        scaleMargins: { top: 0.08, bottom: settingsVisible.volume ? 0.22 : 0.08 },
+        scaleMargins: { top: 0.08, bottom: volumeOn ? 0.22 : 0.08 },
         mode: props.logScale ? bag.lwc.PriceScaleMode.Logarithmic : bag.lwc.PriceScaleMode.Normal,
       });
       bag.chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 }, mode: bag.lwc.PriceScaleMode.Normal });
@@ -295,14 +336,17 @@ export function ChartStage(props: StageProps) {
     });
     guard("guides", () => syncGuides(bag, props.guides, hostRef.current?.clientHeight ?? 0));
     guard("range", () => {
-      if (!bag.fitted && model.candles.length > 1) {
-        const n = model.candles.length;
-        bag.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 180), to: n + 8 });
-        bag.fitted = true;
-      }
+      applyDesktopProfilePadding(
+        bag,
+        hostRef.current,
+        props.profileVisible,
+        model.candles.length,
+        overlayContentEnd(model, props.settingsVisible),
+        !bag.fitted,
+      );
     });
     paintRef.current();
-  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale, props.homilyGcand]);
+  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale, props.homilyGcand, props.profileVisible, props.marketSurge]);
 
   useEffect(() => {
     const bag = bagRef.current;
@@ -362,15 +406,30 @@ export function ChartStage(props: StageProps) {
     if (current.settingsVisible.bbFill) paintBands(ctx, current.model.bbFill, "rgba(255, 193, 7, 0.14)", p);
     if (current.settingsVisible.cloud) paintCloud(ctx, current.model.cloud, p);
     if (current.homilyRibbon) paintBbeRibbon(ctx, current.homilyRibbon, current.model.times, p);
+    if (current.homilySqueeze.length > 0) paintSqueezeZones(ctx, current.homilySqueeze, p);
     if (current.homilyHvn.length > 0) paintHvnRays(ctx, current.homilyHvn, p);
     if (current.homilyCyq) paintChipDistribution(ctx, current.homilyCyq, p);
-    if (current.profileVisible && current.profile) {
-      paintProfile(ctx, current.profile, current.profileUp, current.profileDown, p, {
-        up: current.settingsVisible.profileUp,
-        down: current.settingsVisible.profileDown,
-      });
+    if (current.marketSurge) {
+      if (current.marketSurge.showPivot) paintPivotBuyZone(ctx, current.marketSurge.zone, true, p);
+      if (current.marketSurge.rs.length > 1) paintRelativeStrength(ctx, current.marketSurge.rs, p);
+      if (current.marketSurge.swings.length > 0) paintSwingLabels(ctx, current.marketSurge.swings, p);
+      if (current.marketSurge.earnings.length > 0) paintEarningsMarkers(ctx, current.marketSurge.earnings, p);
     }
-    const drawings = current.drawingsHidden ? [] : current.drawings;
+    if (current.profileVisible && current.profile) {
+      paintProfile(
+        ctx,
+        current.profile,
+        current.profileUp,
+        current.profileDown,
+        p,
+        {
+          up: current.settingsVisible.profileUp,
+          down: current.settingsVisible.profileDown,
+        },
+        current.profileOpacity / 100,
+      );
+    }
+    const drawings = current.drawingsHidden ? [] : drawingsOnChart(current.drawings);
     const pending = draftRef.current;
     const preview = pending && pending.kind === current.tool ? previewDrawing(pending, current.pen) : null;
     paintDrawings(ctx, preview ? drawings.concat(preview) : drawings, selectedId, p);
@@ -553,10 +612,35 @@ export function ChartStage(props: StageProps) {
 
   useEffect(() => {
     paintRef.current();
-  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.sessionShades, props.expiryGuides, props.homilyRibbon, props.homilyHvn, props.homilyCyq]);
+  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.profileOpacity, props.sessionShades, props.expiryGuides, props.homilyRibbon, props.homilyHvn, props.homilyCyq, props.homilySqueeze]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const observer = new ResizeObserver(() => {
+      const bag = bagRef.current;
+      if (!bag) return;
+      applyDesktopProfilePadding(
+        bag,
+        host,
+        propsRef.current.profileVisible,
+        propsRef.current.model.candles.length,
+        overlayContentEnd(propsRef.current.model, propsRef.current.settingsVisible),
+        false,
+      );
+    });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [ready]);
 
   return (
-    <div ref={hostRef} className="absolute inset-0" data-chart-stage>
+    <div
+      ref={hostRef}
+      className="absolute inset-0"
+      data-chart-stage
+      style={{ background: CHART_BG, containerType: "inline-size" }}
+    >
+      <ChartWatermark symbol={props.ticker} />
       <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-10" />
       <button
         type="button"
@@ -639,6 +723,7 @@ type ChartBag = {
   chart: import("lightweight-charts").IChartApi;
   candles: import("lightweight-charts").ISeriesApi<"Candlestick">;
   volume: import("lightweight-charts").ISeriesApi<"Histogram">;
+  volumeAvg: import("lightweight-charts").ISeriesApi<"Line">;
   ma: Array<import("lightweight-charts").ISeriesApi<"Line">>;
   conversion: import("lightweight-charts").ISeriesApi<"Line">;
   base: import("lightweight-charts").ISeriesApi<"Line">;
@@ -656,7 +741,75 @@ type ChartBag = {
   guideLines: import("lightweight-charts").IPriceLine[];
   guideKey: string;
   fitted: boolean;
+  padKey: string;
 };
+
+const DESKTOP_LOOKBACK = 180;
+const DESKTOP_COMPACT_EXTRA = 8;
+
+function overlayContentEnd(model: ChartModel, visible: IndicatorVisibility): number {
+  return lastVisibleOverlayIndex(
+    model.times,
+    model.candles.length,
+    [
+      visible.conversion ? model.conversion : undefined,
+      visible.base ? model.base : undefined,
+      visible.spanA ? model.spanA : undefined,
+      visible.spanB ? model.spanB : undefined,
+      visible.lagging ? model.lagging : undefined,
+      visible.bbMid ? model.bbMid : undefined,
+      visible.bbUp ? model.bbUp : undefined,
+      visible.bbLo ? model.bbLo : undefined,
+      visible.bmsbSma ? model.bmsbSma : undefined,
+      visible.bmsbEma ? model.bmsbEma : undefined,
+      visible.vwap ? model.vwap : undefined,
+      ...model.mas.map((series, index) => (visible.ma[index] ? series : undefined)),
+    ],
+    visible.cloud ? model.cloud : undefined,
+  );
+}
+
+function applyDesktopProfilePadding(
+  bag: ChartBag,
+  host: HTMLDivElement | null,
+  profileVisible: boolean,
+  barCount: number,
+  contentEnd: number,
+  fit: boolean,
+) {
+  if (!host || barCount <= 1) return;
+  const chartWidth = host.clientWidth;
+  const plotWidth = bag.chart.timeScale().width();
+  const spacing = bag.chart.timeScale().options().barSpacing;
+  const padKey = `${profileVisible ? 1 : 0}:${chartWidth}:${plotWidth}:${barCount}:${contentEnd}`;
+  if (!fit && bag.fitted && bag.padKey === padKey) return;
+  const paddingPx = profileVisible ? profilePlotPaddingPx(chartWidth, plotWidth) : undefined;
+  bag.chart.timeScale().applyOptions(
+    paddingPx == null ? { rightOffset: 0, rightOffsetPixels: 0 } : { rightOffsetPixels: paddingPx },
+  );
+  const range = bag.chart.timeScale().getVisibleLogicalRange();
+  const last = barCount - 1;
+  const atLiveEdge = !range || range.to >= last;
+  if (fit || (profileVisible && atLiveEdge) || (!profileVisible && atLiveEdge && bag.fitted)) {
+    const next = initialChartVisibleRange({
+      barCount,
+      lookback: DESKTOP_LOOKBACK,
+      compactExtra: DESKTOP_COMPACT_EXTRA,
+      profileVisible,
+      chartWidth,
+      plotWidth,
+      barSpacing: typeof spacing === "number" ? spacing : 6,
+      contentEnd,
+    });
+    if (fit || !range) {
+      bag.chart.timeScale().setVisibleLogicalRange(next);
+    } else {
+      bag.chart.timeScale().setVisibleLogicalRange({ from: range.from, to: next.to });
+    }
+  }
+  bag.padKey = padKey;
+  if (fit) bag.fitted = true;
+}
 
 type GuideLine = { price: number; color: string; title: string };
 
@@ -741,18 +894,26 @@ function coordinateForTime(
   time: ChartTime,
   current: { model: ChartModel; interval: ChartInterval },
 ): number | null {
-  try {
-    const direct = bag.chart.timeScale().timeToCoordinate(time as never);
-    if (direct != null) return direct;
-  } catch {
-    // A time that is not on the series throws or returns null. Step past the last bar below.
+  const first = current.model.times[0];
+  // A date string and a unix time are different series clocks. Only an exact
+  // same-type bar should take the chart's own time coordinate.
+  if (first != null && typeof time === typeof first) {
+    try {
+      const direct = bag.chart.timeScale().timeToCoordinate(time as never);
+      if (direct != null && Number.isFinite(direct)) return direct;
+    } catch {
+      // Cross-timeframe anchors, off-bar times, and times outside the series fall through.
+    }
   }
-  const times = current.model.times;
-  const origin = times[times.length - 1];
-  if (origin == null) return null;
-  const ahead = barsAfterOrigin(origin, time, current.interval);
-  if (ahead == null || ahead <= 0) return null;
-  return bag.chart.timeScale().logicalToCoordinate((times.length - 1 + ahead) as never);
+  const index = drawingLogicalIndex(time, current.model.times, current.interval);
+  if (index == null) return null;
+  return coordinateFromLogical(index, (logical) => {
+    try {
+      return bag.chart.timeScale().logicalToCoordinate(logical as never);
+    } catch {
+      return null;
+    }
+  });
 }
 
 function moveDrawing(
@@ -770,23 +931,10 @@ function moveDrawing(
     return orig;
   }
   const dPrice = point.price - start.price;
-  const from = times.findIndex((time) => time === start.time);
-  const to = times.findIndex((time) => time === point.time);
-  const shift =
-    from >= 0 && to >= 0 ? to - from : Math.round((barsAfterOrigin(start.time, point.time, interval) ?? 0) - (barsAfterOrigin(point.time, start.time, interval) ?? 0));
-  const moved = (source: DrawPoint): DrawPoint => {
-    const index = times.findIndex((time) => time === source.time);
-    if (index >= 0) {
-      const nextIndex = index + shift;
-      if (nextIndex >= 0 && nextIndex < times.length) return { time: times[nextIndex]!, price: source.price + dPrice };
-      if (nextIndex >= times.length) {
-        const time = shiftDrawTime(times[times.length - 1]!, interval, nextIndex - (times.length - 1)) ?? source.time;
-        return { time, price: source.price + dPrice };
-      }
-    }
-    const time = shiftDrawTime(source.time, interval, shift) ?? source.time;
-    return { time, price: source.price + dPrice };
-  };
+  const startIndex = drawingLogicalIndex(start.time, times, interval);
+  const pointIndex = drawingLogicalIndex(point.time, times, interval);
+  const shift = startIndex == null || pointIndex == null ? 0 : Math.round(pointIndex - startIndex);
+  const moved = (source: DrawPoint): DrawPoint => shiftDrawingAnchor(source, times, interval, shift, dPrice);
   if (orig.type === "hline" || orig.type === "text") return { ...orig, a: moved(orig.a) };
   if (orig.type === "channel") return { ...orig, a: moved(orig.a), b: moved(orig.b), c: moved(orig.c) };
   return { ...orig, a: moved(orig.a), b: moved(orig.b) };

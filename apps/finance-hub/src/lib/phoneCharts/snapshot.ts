@@ -167,12 +167,11 @@ export function loadPhoneSnapshot(
       `SELECT s.symbol AS symbol, s.name AS name, us.symbol AS underlying,
               s.strike_price AS strike, s.expiration_date AS expiration,
               s.option_type AS right, p.quantity AS quantity
-       FROM positions p
-       JOIN holding_snapshots hs ON hs.id = p.snapshot_id
-       JOIN accounts a ON a.id = hs.account_id
+       FROM accounts a
+       ${latestSnapshotPerAccountJoinSql("hs")}
+       JOIN positions p ON p.snapshot_id = hs.id
        JOIN securities s ON s.id = p.security_id
        LEFT JOIN securities us ON us.id = s.underlying_security_id
-       ${latestSnapshotPerAccountJoinSql("hs")}
        WHERE s.security_type = 'option' AND ${accountsInViewWhereSql(opts.flavor, opts.dataMode, "a")}`,
     )
     .all() as LegRow[];
@@ -204,11 +203,10 @@ export function loadPhoneSnapshot(
               a.type AS accountType, a.account_bucket AS accountBucket,
               s.symbol AS symbol, s.name AS securityName, s.security_type AS securityType,
               p.quantity AS quantity, p.price AS price, p.metadata_json AS metadataJson
-       FROM positions p
-       JOIN holding_snapshots hs ON hs.id = p.snapshot_id
-       JOIN accounts a ON a.id = hs.account_id
-       JOIN securities s ON s.id = p.security_id
+       FROM accounts a
        ${latestSnapshotPerAccountJoinSql("hs")}
+       JOIN positions p ON p.snapshot_id = hs.id
+       JOIN securities s ON s.id = p.security_id
        WHERE s.security_type NOT IN ('option', 'cash')
          AND ${accountsInViewWhereSql(opts.flavor, opts.dataMode, "a")}`,
     )

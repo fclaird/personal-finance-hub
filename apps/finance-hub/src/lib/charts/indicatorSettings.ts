@@ -111,7 +111,16 @@ export type IndicatorSettings = {
   };
   vwap: { visible: boolean; color: string; width: LineWidthSetting };
   volume: { visible: boolean; up: string; down: string; upVisible: boolean; downVisible: boolean };
-  profile: { visible: boolean; bins: number; up: string; down: string; upVisible: boolean; downVisible: boolean };
+  profile: {
+    visible: boolean;
+    bins: number;
+    up: string;
+    down: string;
+    upVisible: boolean;
+    downVisible: boolean;
+    /** Histogram opacity in percent. Missing on older saves stays at 85. */
+    opacity: number;
+  };
   book: { visible: boolean };
   /** Horizontal share-weighted cost. Missing on older saves stays on. */
   costBasis: { visible: boolean };
@@ -137,6 +146,8 @@ export type HomilySettings = {
   gcand: boolean;
   cyq: boolean;
   hvn: boolean;
+  /** Custom Squeeze / Exhaustion Zone proxy. Missing on older saves stays off. */
+  squeeze: boolean;
 };
 
 export const DEFAULT_HOMILY: HomilySettings = {
@@ -150,6 +161,7 @@ export const DEFAULT_HOMILY: HomilySettings = {
   gcand: false,
   cyq: false,
   hvn: false,
+  squeeze: false,
 };
 
 export const DEFAULT_INDICATORS: IndicatorSettings = {
@@ -210,7 +222,7 @@ export const DEFAULT_INDICATORS: IndicatorSettings = {
   },
   vwap: { visible: false, color: VWAP_COLOR, width: 2 },
   volume: { visible: false, up: CANDLE_UP, down: CANDLE_DOWN, upVisible: true, downVisible: true },
-  profile: { visible: false, bins: 24, up: CANDLE_UP, down: CANDLE_DOWN, upVisible: true, downVisible: true },
+  profile: { visible: false, bins: 24, up: CANDLE_UP, down: CANDLE_DOWN, upVisible: true, downVisible: true, opacity: 85 },
   book: { visible: true },
   costBasis: { visible: true },
   extendedLine: { visible: true },
@@ -221,6 +233,14 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+export const PROFILE_OPACITY_MIN = 10;
+export const PROFILE_OPACITY_MAX = 100;
+export const PROFILE_OPACITY_DEFAULT = 85;
+
+export function clampProfileOpacity(value: unknown, fallback = PROFILE_OPACITY_DEFAULT): number {
+  return clampInt(value, PROFILE_OPACITY_MIN, PROFILE_OPACITY_MAX, fallback);
 }
 
 function clampWidth(value: unknown, fallback: LineWidthSetting): LineWidthSetting {
@@ -333,6 +353,7 @@ export function sanitizeIndicatorSettings(raw: unknown): IndicatorSettings {
       down: colorOr(profile.down, base.profile.down),
       upVisible: flag(profile.upVisible, base.profile.upVisible),
       downVisible: flag(profile.downVisible, base.profile.downVisible),
+      opacity: profile.opacity === undefined ? base.profile.opacity : clampProfileOpacity(profile.opacity, base.profile.opacity),
     },
     book: { visible: flag(book.visible, base.book.visible) },
     costBasis: { visible: flag(costBasis.visible, base.costBasis.visible) },
@@ -348,6 +369,7 @@ export function sanitizeIndicatorSettings(raw: unknown): IndicatorSettings {
       gcand: flag(homily.gcand, base.homily.gcand),
       cyq: flag(homily.cyq, base.homily.cyq),
       hvn: flag(homily.hvn, base.homily.hvn),
+      squeeze: flag(homily.squeeze, base.homily.squeeze),
     },
   };
 }
@@ -408,9 +430,10 @@ export function homilyDrawn(settings: IndicatorSettings) {
     gcand: on && h.gcand,
     cyq: on && h.cyq,
     hvn: on && h.hvn,
+    squeeze: on && h.squeeze,
     mcdxMode: h.mcdxMode,
     anyPane: on && (h.macd || h.rsi || h.mcdx || h.te),
-    any: on && (h.macd || h.rsi || h.mcdx || h.te || h.bbe || h.gcand || h.cyq || h.hvn),
+    any: on && (h.macd || h.rsi || h.mcdx || h.te || h.bbe || h.gcand || h.cyq || h.hvn || h.squeeze),
   };
 }
 

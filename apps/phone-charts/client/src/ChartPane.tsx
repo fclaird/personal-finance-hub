@@ -1,20 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 
-import { drawingBarIndex } from "@/lib/charts/drawingAlign";
-import { DEFAULT_DRAW_STYLE, type Drawing, type DrawPoint, type TrendExtend } from "@/lib/charts/drawings";
+import { coordinateFromLogical, drawingBarIndex } from "@/lib/charts/drawingAlign";
+import { DEFAULT_DRAW_STYLE, drawingsOnChart, type Drawing, type DrawPoint, type TrendExtend } from "@/lib/charts/drawings";
 import { ema, sma } from "@/lib/charts/indicators";
 import { DEFAULT_INDICATORS, MAX_MA_LINES, type MaBasis, type MaType } from "@/lib/charts/indicatorSettings";
 import { alignMaToChart, dailyMaByDate, weeklyMaByDate } from "@/lib/charts/maBasis";
 import { phoneCrosshairFormatter, phoneTickMarkFormatter } from "@/lib/phoneCharts/axisLabel";
-import type { PhoneMaRibbon } from "@/lib/phoneCharts/protocol";
+import type { PhoneIchimoku, PhoneMaRibbon } from "@/lib/phoneCharts/protocol";
+import { resolvePhoneIchimoku } from "@/lib/phoneCharts/ichimoku";
+import {
+  buildPhoneIchimokuView,
+  phoneIchimokuCloudOn,
+  phoneIchimokuLineOn,
+  phoneOverlayAutoscale,
+  type PhoneIchimokuView,
+} from "./ichimokuView";
 import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT } from "@/lib/charts/palette";
 import { COST_BASIS_COLOR } from "@/lib/charts/costBasis";
 import { extendedHoursLine } from "@/lib/charts/extendedHoursLine";
 import { listExtendedPhase } from "@/lib/charts/extendedQuote";
 import { strikeMark } from "@/lib/charts/strikeMark";
 import type { ChartCandle, ChartInterval, ChartTime } from "@/lib/charts/types";
-import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib/charts/volumeProfile";
-import { paintDrawings, paintProfile, type Projector } from "@/app/components/tvchart/paintOverlay";
+import {
+  initialChartVisibleRange,
+  profilePlotPaddingPx,
+  visibleCandleSlice,
+  visibleProfileBinCount,
+  volumeProfile,
+} from "@/lib/charts/volumeProfile";
+import { paintCloud, paintDrawings, paintProfile, type Projector } from "@/app/components/tvchart/paintOverlay";
+import { ChartWatermark } from "@/app/components/tvchart/ChartWatermark";
 import type { PhoneCost, PhoneLine, PhoneQuote } from "@/lib/phoneCharts/protocol";
 import { autoscaleOnSeriesChange, bindPriceAxisTouch, PRICE_AXIS_MIN_PX, type ScaleMode, type ScaleReading } from "./priceScaleTouch";
 
@@ -33,6 +48,7 @@ function formatPhoneTick(time: AxisTime, tickMarkType: number): string | null {
 type Draft = { a: DrawPoint; cursor: DrawPoint | null };
 
 export function ChartPane({
+  symbol,
   bars,
   interval,
   seriesKey,
@@ -44,11 +60,14 @@ export function ChartPane({
   drawings,
   desktopDrawings,
   ma,
+  ichimoku,
+  cloudOn,
   extend,
   tool,
   onDrawings,
   onTool,
 }: {
+  symbol: string;
   bars: ChartCandle[];
   interval: ChartInterval;
   /** `${symbol}:${interval}`. A change returns the price scale to autoscale. */
@@ -61,6 +80,8 @@ export function ChartPane({
   drawings: Drawing[];
   desktopDrawings: readonly Drawing[];
   ma: PhoneMaRibbon | null;
+  ichimoku: PhoneIchimoku | null;
+  cloudOn: boolean;
   extend: TrendExtend;
   tool: Tool;
   onDrawings: (next: Drawing[]) => void;
@@ -85,6 +106,9 @@ export function ChartPane({
   const seriesKeyRef = useRef<string | null>(null);
   const axisTouchRef = useRef<{ resetSeries(): void } | null>(null);
   const profileRef = useRef<ReturnType<typeof volumeProfile>>([]);
+  const ichimokuRef = useRef<PhoneIchimokuView | null>(null);
+  const cloudOnRef = useRef(cloudOn);
+  const ichimokuSettingsRef = useRef(resolvePhoneIchimoku(ichimoku));
   const [draft, setDraft] = useState<Draft | null>(null);
   const [profile, setProfile] = useState<ReturnType<typeof volumeProfile>>([]);
   const [ready, setReady] = useState(0);
@@ -100,6 +124,8 @@ export function ChartPane({
   draftRef.current = draft;
   onDrawingsRef.current = onDrawings;
   onToolRef.current = onTool;
+  cloudOnRef.current = cloudOn;
+  ichimokuSettingsRef.current = resolvePhoneIchimoku(ichimoku);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -112,7 +138,7 @@ export function ChartPane({
       const intraday = typeof barsRef.current[0]?.time === "number";
       const chart = lwc.createChart(hostRef.current, {
         autoSize: true,
-        layout: { background: { type: lwc.ColorType.Solid, color: CHART_BG }, textColor: CHART_TEXT, fontSize: 11 },
+        layout: { background: { type: lwc.ColorType.Solid, color: "rgba(0,0,0,0)" }, textColor: CHART_TEXT, fontSize: 11 },
         grid: { vertLines: { color: CHART_GRID }, horzLines: { color: CHART_GRID } },
         crosshair: { mode: lwc.CrosshairMode.Normal },
         localization: {
@@ -124,6 +150,7 @@ export function ChartPane({
           timeVisible: intraday,
           secondsVisible: false,
           rightOffset: 4,
+          rightOffsetPixels: 0,
           tickMarkFormatter: formatPhoneTick,
         },
         handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
@@ -144,25 +171,32 @@ export function ChartPane({
         wickDownColor: CANDLE_DOWN,
         priceLineVisible: true,
       });
-      const maSeries = Array.from({ length: MAX_MA_LINES }, () =>
+      const overlayLine = (color: string) =>
         chart.addSeries(lwc.LineSeries, {
-          color: "#e4e4e7",
+          color,
           lineWidth: 2,
           visible: false,
           priceLineVisible: false,
           lastValueVisible: false,
           crosshairMarkerVisible: false,
-        }),
-      );
+          autoscaleInfoProvider: phoneOverlayAutoscale,
+        });
+      const maSeries = Array.from({ length: MAX_MA_LINES }, () => overlayLine("#e4e4e7"));
       const bag: Bag = {
         lwc,
         chart,
         series,
         ma: maSeries,
+        conversion: overlayLine("#2962FF"),
+        base: overlayLine("#E53935"),
+        spanA: overlayLine("#A5D6A7"),
+        spanB: overlayLine("#EF9A9A"),
+        lagging: overlayLine("#9CCC65"),
         priceLines: [],
         guideLines: [],
         guideKey: "",
         scaleMode: intraday ? "intraday" : "daily",
+        padKey: "",
       };
       bagRef.current = bag;
       const report = () => {
@@ -235,7 +269,9 @@ export function ChartPane({
       axisTouchRef.current?.resetSeries();
       bag.chart.priceScale("right").setAutoScale(true);
     }
-    bag.series.setData(bars.map((bar) => ({ time: bar.time as never, open: bar.open, high: bar.high, low: bar.low, close: bar.close })));
+    const ichi = buildPhoneIchimokuView(bars, interval, ichimoku);
+    ichimokuRef.current = ichi;
+    bag.series.setData(ichi.candleData as never);
     const closes = bars.map((bar) => bar.close);
     const ribbon = ma && ma.lines.length > 0 ? ma.lines : DEFAULT_INDICATORS.ma;
     const master = ma ? ma.visible : true;
@@ -258,18 +294,43 @@ export function ChartPane({
       const width = setting.width === 1 || setting.width === 2 || setting.width === 3 || setting.width === 4 ? setting.width : 2;
       const visible = master && setting.visible && smaOn[index] !== false;
       line.setData(data as never);
-      line.applyOptions({ color: setting.color, lineWidth: width < 2 ? 2 : width, visible, lastValueVisible: false });
+      line.applyOptions({
+        color: setting.color,
+        lineWidth: width < 2 ? 2 : width,
+        visible,
+        lastValueVisible: false,
+        autoscaleInfoProvider: phoneOverlayAutoscale,
+      });
     }
+    applyIchimokuLines(bag, ichi, cloudOn);
     placePhoneLines(bag, lines);
     syncPhoneGuides(bag, cost, quote, interval, hostRef.current?.clientHeight ?? 0);
     const count = bars.length;
-    const key = `${count}:${String(bars[0]?.time)}:${String(bars[count - 1]?.time)}`;
+    const key = `${count}:${String(bars[0]?.time)}:${String(bars[count - 1]?.time)}:${cloudOn ? ichi.settings.displacement : 0}`;
+    const host = hostRef.current;
+    const chartWidth = host?.clientWidth ?? 0;
+    const plotWidth = bag.chart.timeScale().width();
+    const spacing = bag.chart.timeScale().options().barSpacing;
+    const paddingPx = profilePlotPaddingPx(chartWidth, plotWidth);
+    bag.chart.timeScale().applyOptions({ rightOffsetPixels: paddingPx });
     if (fitKey.current !== key) {
       fitKey.current = key;
-      bag.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, count - 120), to: count + 4 });
+      const ahead = cloudOn ? Math.max(4, ichi.settings.displacement) : 4;
+      bag.chart.timeScale().setVisibleLogicalRange(
+        initialChartVisibleRange({
+          barCount: count,
+          lookback: 120,
+          compactExtra: ahead,
+          profileVisible: true,
+          chartWidth,
+          plotWidth,
+          barSpacing: typeof spacing === "number" ? spacing : 6,
+        }),
+      );
     }
+    bag.padKey = `${chartWidth}:${plotWidth}:${count}`;
     paintRef.current();
-  }, [ready, bars, dailyBars, interval, seriesKey, smaOn, lines, ma, cost, quote]);
+  }, [ready, bars, dailyBars, interval, seriesKey, smaOn, lines, ma, ichimoku, cloudOn, cost, quote]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -296,15 +357,20 @@ export function ChartPane({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    const projector = makeProjector(bag, width, height, barsRef.current);
+    const projector = makeProjector(bag, width, height, barsRef.current, intervalRef.current);
     paintProfile(ctx, profileRef.current, CANDLE_UP, CANDLE_DOWN, projector, { up: true, down: true });
-    if (desktopRef.current.length > 0) paintDrawings(ctx, desktopRef.current, null, projector);
+    const ichi = ichimokuRef.current;
+    if (ichi && phoneIchimokuCloudOn(ichimokuSettingsRef.current, cloudOnRef.current)) {
+      paintCloud(ctx, ichi.cloud, makeTimeProjector(bag, width, height));
+    }
+    if (desktopRef.current.length > 0) paintDrawings(ctx, drawingsOnChart(desktopRef.current), null, projector);
     const pending = draftRef.current;
     const preview: Drawing | null =
       pending?.cursor != null
         ? { id: "preview", type: "trend", a: pending.a, b: pending.cursor, extend: extendRef.current, ...DEFAULT_DRAW_STYLE }
         : null;
-    paintDrawings(ctx, preview ? drawRef.current.concat(preview) : drawRef.current, null, projector);
+    const phoneDrawings = drawingsOnChart(drawRef.current);
+    paintDrawings(ctx, preview ? phoneDrawings.concat(preview) : phoneDrawings, null, projector);
   }
 
   paintRef.current = paint;
@@ -438,8 +504,26 @@ export function ChartPane({
     };
   }, [ready]);
 
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const observer = new ResizeObserver(() => {
+      const bag = bagRef.current;
+      if (!bag) return;
+      const chartWidth = host.clientWidth;
+      const plotWidth = bag.chart.timeScale().width();
+      const padKey = `${chartWidth}:${plotWidth}:${barsRef.current.length}`;
+      if (bag.padKey === padKey) return;
+      bag.padKey = padKey;
+      bag.chart.timeScale().applyOptions({ rightOffsetPixels: profilePlotPaddingPx(chartWidth, plotWidth) });
+    });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [ready]);
+
   return (
     <div ref={hostRef} className="stage" data-testid="chart">
+      <ChartWatermark symbol={symbol} />
       <canvas ref={canvasRef} className="overlay" />
     </div>
   );
@@ -450,10 +534,16 @@ type Bag = {
   chart: import("lightweight-charts").IChartApi;
   series: import("lightweight-charts").ISeriesApi<"Candlestick">;
   ma: Array<import("lightweight-charts").ISeriesApi<"Line">>;
+  conversion: import("lightweight-charts").ISeriesApi<"Line">;
+  base: import("lightweight-charts").ISeriesApi<"Line">;
+  spanA: import("lightweight-charts").ISeriesApi<"Line">;
+  spanB: import("lightweight-charts").ISeriesApi<"Line">;
+  lagging: import("lightweight-charts").ISeriesApi<"Line">;
   priceLines: import("lightweight-charts").IPriceLine[];
   guideLines: import("lightweight-charts").IPriceLine[];
   guideKey: string;
   scaleMode: "intraday" | "daily";
+  padKey: string;
 };
 
 function ribbonValues(
@@ -538,18 +628,83 @@ function syncPhoneGuides(bag: Bag, cost: PhoneCost | null, quote: PhoneQuote | n
   );
 }
 
-function makeProjector(bag: Bag, width: number, height: number, bars: readonly ChartCandle[]): Projector {
+function lineWidth(value: number): 1 | 2 | 3 | 4 {
+  return value === 1 || value === 2 || value === 3 || value === 4 ? value : 2;
+}
+
+function applyIchimokuLines(bag: Bag, view: PhoneIchimokuView, masterOn: boolean) {
+  const settings = view.settings;
+  const rows: Array<{
+    series: import("lightweight-charts").ISeriesApi<"Line">;
+    data: PhoneIchimokuView["conversion"];
+    color: string;
+    width: number;
+    part: boolean;
+  }> = [
+    { series: bag.conversion, data: view.conversion, color: settings.conversionColor, width: settings.conversionWidth, part: settings.conversionVisible },
+    { series: bag.base, data: view.base, color: settings.baseColor, width: settings.baseWidth, part: settings.baseVisible },
+    { series: bag.spanA, data: view.spanA, color: settings.spanAColor, width: settings.spanAWidth, part: settings.spanAVisible },
+    { series: bag.spanB, data: view.spanB, color: settings.spanBColor, width: settings.spanBWidth, part: settings.spanBVisible },
+    { series: bag.lagging, data: view.lagging, color: settings.laggingColor, width: settings.laggingWidth, part: settings.laggingVisible },
+  ];
+  for (const row of rows) {
+    const visible = phoneIchimokuLineOn(masterOn, row.part);
+    const width = lineWidth(row.width);
+    row.series.setData((visible ? row.data : []) as never);
+    row.series.applyOptions({
+      color: row.color,
+      lineWidth: width < 2 ? 2 : width,
+      visible,
+      lastValueVisible: false,
+      autoscaleInfoProvider: phoneOverlayAutoscale,
+    });
+  }
+}
+
+function makeTimeProjector(bag: Bag, width: number, height: number): Projector {
   return {
     width,
     height,
     x: (time) => {
-      const index = drawingBarIndex(time, bars);
-      if (index == null) return null;
       try {
-        return bag.chart.timeScale().logicalToCoordinate(index as never);
+        return bag.chart.timeScale().timeToCoordinate(time as never);
       } catch {
         return null;
       }
+    },
+    y: (price) => bag.series.priceToCoordinate(price),
+  };
+}
+
+function makeProjector(
+  bag: Bag,
+  width: number,
+  height: number,
+  bars: readonly ChartCandle[],
+  interval: ChartInterval,
+): Projector {
+  return {
+    width,
+    height,
+    x: (time) => {
+      const first = bars[0]?.time;
+      if (first != null && typeof time === typeof first) {
+        try {
+          const direct = bag.chart.timeScale().timeToCoordinate(time as never);
+          if (direct != null && Number.isFinite(direct)) return direct;
+        } catch {
+          // Cross-timeframe anchors and times outside the series fall through.
+        }
+      }
+      const index = drawingBarIndex(time, bars, interval);
+      if (index == null) return null;
+      return coordinateFromLogical(index, (logical) => {
+        try {
+          return bag.chart.timeScale().logicalToCoordinate(logical as never);
+        } catch {
+          return null;
+        }
+      });
     },
     y: (price) => bag.series.priceToCoordinate(price),
   };

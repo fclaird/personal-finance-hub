@@ -263,7 +263,7 @@ async function schwabIntradaySeries(
       return use.map((c, idx) => ({ idx, close: c.close, tsMs: c.tsMs }));
     }
     await ensureBenchmarkHistory(symbol);
-    const daily = getCachedBenchmarkSeries(symbol).slice(-10);
+    const daily = getCachedBenchmarkSeries(symbol, 10);
     const sessionDaily = daily.filter((d) => d.date === sessionYmd);
     const useDaily = sessionDaily.length >= 1 ? sessionDaily : daily.slice(-1);
     return toIndexedSeries(useDaily.map((d) => d.close));
