@@ -4,6 +4,8 @@
  */
 
 import { calendarDaysBetween, formatExpiryLabel, type IsoDate } from "@/lib/optionChain/chain";
+import { packageUsesEntryCost, resolveLegCost } from "@/lib/strategyLab/entryCost";
+import { stockEntryDollars } from "@/lib/strategyLab/internal/pricing";
 import {
   crossoverText,
   type ExpiryCrossover,
@@ -12,6 +14,7 @@ import {
   type PricedStructure,
 } from "@/lib/strategyLab/lab";
 import { structureDisplayNames } from "@/lib/strategyLab/displayNames";
+import type { Leg } from "@/lib/strategyLab/legs";
 import { seriesColor } from "@/lib/strategyLab/palette";
 
 export const CHART_MODES = [
@@ -125,6 +128,70 @@ export function dateRampColor(t: number): string {
 
 /** Expiry sits off the ramp: near-white, so it stays obvious against the amber end. */
 export const EXPIRY_RAMP_COLOR = "#f4f4f5";
+
+/** Stock-only waterfall: one line, no stacked dates and no placeholder expiry. */
+export const STOCK_PAYOFF_NAME = "Payoff";
+
+export const STOCK_ONLY_WATERFALL_NOTE = "Shares don't decay with time — showing single payoff line";
+
+export function isStockOnlyStructure(row: PricedStructure): boolean {
+  return row.legs.length > 0 && row.legs.every((leg) => leg.instrument === "stock");
+}
+
+export function hasSharesAndOptions(row: PricedStructure): boolean {
+  let stock = false;
+  let option = false;
+  for (const leg of row.legs) {
+    if (leg.instrument === "stock") stock = true;
+    else option = true;
+  }
+  return stock && option;
+}
+
+export function stockSharesOf(legs: readonly Pick<Leg, "instrument" | "ratio">[]): number {
+  let shares = 0;
+  for (const leg of legs) if (leg.instrument === "stock") shares += leg.ratio;
+  return shares;
+}
+
+/**
+ * Stock dollars inside one package debit.
+ * A package priced from the structure entry uses the rounded share average.
+ * A package priced from leg costs uses each stock leg's manual price, then its book price, then `markSpot`.
+ */
+export function stockEntryCostOf(legs: readonly Leg[], markSpot: number): number {
+  if (packageUsesEntryCost(legs)) {
+    let dollars = 0;
+    for (const leg of legs) {
+      if (leg.instrument !== "stock") continue;
+      const price = resolveLegCost(leg, markSpot).price;
+      if (price == null) continue;
+      dollars += leg.ratio * price;
+    }
+    return dollars;
+  }
+  return Math.round(stockEntryDollars(legs));
+}
+
+/**
+ * Total P&L with the stock spot value and the stock entry cost taken out.
+ * Scaled by the structure's packages. The stored curves stay unchanged.
+ */
+export function projectOptionsOnlyPnl(row: PricedStructure, spot: number, totalPnl: number, markSpot: number): number {
+  if (row.sizing.status === "needsCapitalOverride") return totalPnl;
+  const shares = stockSharesOf(row.spec.legs);
+  if (shares === 0) return totalPnl;
+  const cost = stockEntryCostOf(row.spec.legs, markSpot);
+  return totalPnl - row.sizing.packages * (shares * spot - cost);
+}
+
+export function projectOptionsOnlyPoints(
+  row: PricedStructure,
+  points: readonly { spot: number; pnl: number }[],
+  markSpot: number,
+): { spot: number; pnl: number }[] {
+  return points.map((point) => ({ spot: point.spot, pnl: projectOptionsOnlyPnl(row, point.spot, point.pnl, markSpot) }));
+}
 
 const DATE_LINE_WIDTH = 3;
 const EXPIRY_LINE_WIDTH = 4.5;
@@ -501,6 +568,20 @@ export function samplePnl(points: readonly { spot: number; pnl: number }[], spot
 }
 
 function paintWaterfall(row: PricedStructure, horizons: readonly HorizonView[]): CurveView[] {
+  if (isStockOnlyStructure(row)) {
+    const horizon = horizons.find((item) => !item.settlement) ?? horizons[0];
+    if (!horizon) return [];
+    return [
+      {
+        key: `${row.spec.id}@@${horizon.id}`,
+        structureId: row.spec.id,
+        horizonId: horizon.id,
+        name: STOCK_PAYOFF_NAME,
+        color: dateRampColor(0),
+        width: DATE_LINE_WIDTH,
+      },
+    ];
+  }
   const dated = Math.max(horizons.filter((horizon) => !horizon.settlement).length - 1, 1);
   let datedIndex = 0;
   return horizons.map((horizon) => {
@@ -526,7 +607,7 @@ function paint(row: PricedStructure, horizons: readonly HorizonView[], kind: "ra
       key: `${row.spec.id}@@${horizon.id}`,
       structureId: row.spec.id,
       horizonId: horizon.id,
-      name: curveName(label, row.spec.expiry, horizon, many),
+      name: curveName(label, row.spec.expiry, horizon, many, isStockOnlyStructure(row)),
       ...look,
     };
   });
@@ -587,7 +668,8 @@ function horizonForStructure(evaluation: LabEvaluation, row: PricedStructure, ho
   return horizons.find((horizon) => horizon.date === focus.date && !horizon.settlement) ?? horizons.find((horizon) => horizon.date === focus.date) ?? null;
 }
 
-function curveName(label: string, expiry: IsoDate, horizon: HorizonView, many: boolean): string {
+function curveName(label: string, expiry: IsoDate, horizon: HorizonView, many: boolean, stockOnly = false): string {
+  if (stockOnly) return label;
   if (horizon.settlement || calendarDaysBetween(horizon.date, expiry) <= 0) {
     return `${label} · expiry ${formatExpiryLabel(expiry)}`;
   }
