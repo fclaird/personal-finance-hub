@@ -20,3 +20,11 @@ test("getSidebarNavIndex respects custom nav order", () => {
   assert.equal(getSidebarNavIndex("/terminal", reordered), 1);
   assert.equal(getSidebarNavIndex("/performance", reordered), 0);
 });
+
+test("getSidebarNavIndex prefers the Company prefix over Terminal", () => {
+  const items = orderSidebarNavItems(DEFAULT_SIDEBAR_NAV_ORDER);
+  const companyIdx = items.findIndex((item) => item.href === "/terminal/symbol");
+  assert.ok(companyIdx >= 0);
+  assert.equal(getSidebarNavIndex("/terminal/symbol/PLTR", items), companyIdx);
+  assert.equal(getSidebarNavIndex("/terminal", items), items.findIndex((item) => item.href === "/terminal"));
+});

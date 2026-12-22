@@ -94,11 +94,12 @@ export function getSidebarNavIndex(
 ): number {
   for (let i = 0; i < items.length; i++) {
     const item = items[i]!;
-    if (item.prefix) {
-      if (pathname.startsWith(item.prefix)) return i;
-    } else if (pathname === item.href || pathname.startsWith(`${item.href}/`)) {
-      return i;
-    }
+    if (item.prefix && (pathname === item.prefix || pathname.startsWith(`${item.prefix}/`))) return i;
+  }
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    if (item.prefix) continue;
+    if (pathname === item.href || pathname.startsWith(`${item.href}/`)) return i;
   }
   return 0;
 }

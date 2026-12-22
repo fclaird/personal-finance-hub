@@ -13,6 +13,17 @@ type FinnhubCalendarResponse = {
   earningsCalendar?: FinnhubEarningsCalendarItem[];
 };
 
+export type FinnhubEarningsHistoryItem = {
+  actual?: number | null;
+  estimate?: number | null;
+  period?: string;
+  quarter?: number | null;
+  surprise?: number | null;
+  surprisePercent?: number | null;
+  symbol?: string;
+  year?: number | null;
+};
+
 type FinnhubCandleResponse = {
   s?: string;
   t?: number[];
@@ -96,4 +107,41 @@ export async function fetchFinnhubLiquidityFromCandles(symbol: string): Promise<
   if (count < 10) return emptyLiquidity;
 
   return { avgDollarVolume20d: sum / count };
+}
+
+/** Historical EPS actual vs estimate. Empty when Finnhub is not configured or the request fails. */
+export async function fetchFinnhubEarningsHistory(symbol: string): Promise<FinnhubEarningsHistoryItem[]> {
+  const token = getFinnhubToken();
+  if (!token) return [];
+  const u = new URL("https://finnhub.io/api/v1/stock/earnings");
+  u.searchParams.set("symbol", symbol.toUpperCase());
+  u.searchParams.set("token", token);
+  const resp = await fetch(u.toString(), { cache: "no-store" });
+  if (!resp.ok) return [];
+  const json = (await resp.json()) as unknown;
+  return Array.isArray(json) ? (json as FinnhubEarningsHistoryItem[]) : [];
+}
+
+/** Finnhub peer tickers for a symbol. Empty when the key is missing or the request fails. */
+export async function fetchFinnhubPeers(symbol: string): Promise<string[]> {
+  const token = getFinnhubToken();
+  if (!token) return [];
+  const u = new URL("https://finnhub.io/api/v1/stock/peers");
+  u.searchParams.set("symbol", symbol.toUpperCase());
+  u.searchParams.set("token", token);
+  const resp = await fetch(u.toString(), { cache: "no-store" });
+  if (!resp.ok) return [];
+  const json = (await resp.json()) as unknown;
+  if (!Array.isArray(json)) return [];
+  const self = symbol.trim().toUpperCase();
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of json) {
+    if (typeof item !== "string") continue;
+    const peer = item.trim().toUpperCase();
+    if (!peer || peer === self || seen.has(peer)) continue;
+    seen.add(peer);
+    out.push(peer);
+  }
+  return out;
 }

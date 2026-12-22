@@ -164,6 +164,30 @@ export function upsertMetrics(params: {
   });
 }
 
+export type EarningsEventDetail = {
+  earnings_date: string;
+  fiscal_period_end: string | null;
+  time_of_day: string | null;
+  source: string;
+  raw_json: string | null;
+};
+
+/** Indexed lookup of stored earnings events for one ticker. Bounded; empty when none are cached. */
+export function listEarningsEventsForSymbol(symbol: string, limit = 16): EarningsEventDetail[] {
+  const key = symbol.trim().toUpperCase();
+  if (!key) return [];
+  const cap = Math.max(1, Math.min(limit, 40));
+  const db = getDb();
+  const table = db.prepare(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'earnings_events'`).get();
+  if (!table) return [];
+  return db
+    .prepare(
+      `SELECT earnings_date, fiscal_period_end, time_of_day, source, raw_json
+       FROM earnings_events WHERE symbol = ? ORDER BY earnings_date DESC LIMIT ?`,
+    )
+    .all(key, cap) as EarningsEventDetail[];
+}
+
 /** Indexed lookup of stored earnings dates for one ticker. Empty when none are cached. */
 export function listEarningsDatesForSymbol(symbol: string): string[] {
   const key = symbol.trim().toUpperCase();
