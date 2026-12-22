@@ -5,9 +5,14 @@ import { resolveViewScope } from "@/lib/viewScope";
 import { getDb } from "@/lib/db";
 import { logError } from "@/lib/log";
 import { countBenchmarkPriceRows, ensureBenchmarkHistory, ensureYahooBenchmarkHistory } from "@/lib/market/benchmarks";
-import { PERFORMANCE_BENCHMARKS, type ExtraPerformanceBenchmarkId } from "@/lib/market/performanceBenchmarks";
+import {
+  PERFORMANCE_BENCHMARKS,
+  parseCustomBenchmarkList,
+  type ExtraPerformanceBenchmarkId,
+} from "@/lib/market/performanceBenchmarks";
 import { yahooChartSymbol } from "@/lib/market/yahooChartFetch";
 import {
+  benchmarkIndexedPctByDate,
   chartDataFromDenseSeries,
   chartDataFromSnapshotRows,
   collapseToTradingDays,
@@ -16,6 +21,7 @@ import {
   portfolioAsOfIsoDate,
   shouldUseSnapshotFallback,
   withExtraBenchmarkSeries,
+  type PerformanceHistoryChartRow,
 } from "@/lib/portfolio/snapshots";
 import {
   timeframeToCutoffIso,
@@ -25,6 +31,49 @@ import {
 
 const VALID_TF: PerformanceHistoryTimeframe[] = ["ALL", "1D", "1W", "1M", "3M", "6M", "1Y", "3Y", "5Y"];
 const VALID_BUCKET = new Set(["combined", "retirement", "brokerage"]);
+
+function prefersYahooHistory(symbol: string): boolean {
+  return symbol.includes("-") || symbol.includes("=") || symbol.includes("/");
+}
+
+async function loadCustomBenchmarkSeries(
+  db: ReturnType<typeof getDb>,
+  symbol: string,
+  needThrough: string,
+): Promise<Array<{ date: string; close: number }>> {
+  if (!prefersYahooHistory(symbol)) {
+    try {
+      await ensureBenchmarkHistory(symbol, needThrough);
+      const schwab = getCachedBenchmarkSeriesLocal(db, symbol, "schwab");
+      if (schwab.length > 0) return schwab;
+    } catch (e) {
+      logError(`performance_custom_schwab_${symbol}`, e);
+    }
+  }
+  try {
+    await ensureYahooBenchmarkHistory(symbol, needThrough);
+  } catch (e) {
+    logError(`performance_custom_yahoo_${symbol}`, e);
+  }
+  return getCachedBenchmarkSeriesLocal(db, yahooChartSymbol(symbol), "yahoo");
+}
+
+function withCustomBenchmarkSeries(
+  rows: PerformanceHistoryChartRow[],
+  extras: Array<{ symbol: string; series: Array<{ date: string; close: number }> }>,
+): PerformanceHistoryChartRow[] {
+  if (rows.length === 0 || extras.length === 0) return rows;
+  const dates = rows.map((row) => row.date);
+  const pcts = extras.map((extra) => ({
+    symbol: extra.symbol,
+    values: benchmarkIndexedPctByDate(extra.series, dates),
+  }));
+  return rows.map((row, i) => {
+    const custom: Record<string, number | null> = { ...(row.custom ?? {}) };
+    for (const extra of pcts) custom[extra.symbol] = extra.values[i] ?? null;
+    return { ...row, custom };
+  });
+}
 
 export async function GET(req: Request) {
   try {
@@ -38,6 +87,7 @@ export async function GET(req: Request) {
     if (!VALID_BUCKET.has(bucket)) {
       return NextResponse.json({ ok: false, error: "Invalid bucket" }, { status: 400 });
     }
+    const customSymbols = parseCustomBenchmarkList(url.searchParams.get("custom"));
 
     const { flavor, dataMode: mode } = await resolveViewScope();
 
@@ -193,6 +243,13 @@ export async function GET(req: Request) {
     if (chart_data.length > 0) {
       chart_data = extendChartDataThroughNow(chart_data, benchSpy, benchQq, nowMs);
       chart_data = withExtraBenchmarkSeries(chart_data, extraSeries);
+      if (customSymbols.length > 0) {
+        const customSeries = [];
+        for (const symbol of customSymbols) {
+          customSeries.push({ symbol, series: await loadCustomBenchmarkSeries(db, symbol, needThrough) });
+        }
+        chart_data = withCustomBenchmarkSeries(chart_data, customSeries);
+      }
       chart_data = chart_data.map((row, idx) => ({ ...row, seq_index: idx }));
     }
 

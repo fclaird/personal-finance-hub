@@ -265,9 +265,14 @@ export type PerformanceHistoryChartRow = {
   qqq: number | null;
   /** Extra benchmarks, indexed the same way as SPY/QQQ (0 at the first chart date). */
   iwm?: number | null;
+  dia?: number | null;
+  vt?: number | null;
+  agg?: number | null;
   wti?: number | null;
   btc?: number | null;
   eth?: number | null;
+  /** Custom overlay tickers, indexed the same way as the built-in benchmarks. */
+  custom?: Record<string, number | null>;
   raw_portfolio_value: number;
   spy_close: number | null;
   qqq_close: number | null;
