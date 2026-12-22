@@ -37,44 +37,85 @@ export function getLatestSchwabSnapshotIds(db: Database.Database): string[] {
  *
  * Donor selection excludes the current snapshot id (fixes ties when `as_of` strings match) and orders by `as_of`, then `created_at`.
  */
+type CarriedGreek = {
+  position_id: string;
+  delta: number;
+  gamma: number | null;
+  theta: number | null;
+  vega: number | null;
+  iv: number | null;
+};
+
+/**
+ * One statement picks the newest prior greek per account and option security.
+ * The old loop ran two queries per open contract (a delta probe and a donor
+ * scan of every historical position). Options refresh stacks were dominated
+ * by those `.get()` calls.
+ */
 export function carryForwardGreeksFromPriorSnapshots(db: Database.Database, snapshotIds: string[]): number {
   if (snapshotIds.length === 0) return 0;
-
-  const snapshotsJson = JSON.stringify(snapshotIds);
 
   const rows = db
     .prepare(
       `
-      SELECT p.id AS position_id, p.security_id AS security_id, hs.account_id AS account_id, hs.id AS snapshot_id
-      FROM positions p
-      JOIN holding_snapshots hs ON hs.id = p.snapshot_id
-      JOIN securities s ON s.id = p.security_id
-      WHERE p.snapshot_id IN (SELECT value FROM json_each(@snapshots_json))
-        AND s.security_type = 'option'
+      WITH current AS (
+        SELECT p.id AS position_id, p.security_id AS security_id, hs.account_id AS account_id, hs.id AS snapshot_id
+        FROM positions p
+        JOIN holding_snapshots hs ON hs.id = p.snapshot_id
+        JOIN securities s ON s.id = p.security_id
+        LEFT JOIN option_greeks og ON og.position_id = p.id
+        WHERE p.snapshot_id IN (SELECT value FROM json_each(@snapshots_json))
+          AND s.security_type = 'option'
+          AND (
+            og.position_id IS NULL
+            OR og.delta IS NULL
+            OR ABS(og.delta) <= 1e-12
+          )
+      ),
+      ranked AS (
+        SELECT
+          hs2.account_id AS account_id,
+          p2.security_id AS security_id,
+          hs2.id AS snapshot_id,
+          og.delta AS delta,
+          og.gamma AS gamma,
+          og.theta AS theta,
+          og.vega AS vega,
+          og.iv AS iv,
+          ROW_NUMBER() OVER (
+            PARTITION BY hs2.account_id, p2.security_id
+            ORDER BY hs2.as_of DESC, hs2.created_at DESC
+          ) AS rn
+        FROM positions p2
+        JOIN holding_snapshots hs2 ON hs2.id = p2.snapshot_id
+        JOIN option_greeks og ON og.position_id = p2.id
+        WHERE og.delta IS NOT NULL
+          AND ABS(og.delta) > 1e-12
+      )
+      SELECT
+        c.position_id AS position_id,
+        r.delta AS delta,
+        r.gamma AS gamma,
+        r.theta AS theta,
+        r.vega AS vega,
+        r.iv AS iv
+      FROM current c
+      JOIN ranked r
+        ON r.account_id = c.account_id
+       AND r.security_id = c.security_id
+       AND r.snapshot_id <> c.snapshot_id
+       AND r.rn = (
+         SELECT MIN(r2.rn)
+         FROM ranked r2
+         WHERE r2.account_id = c.account_id
+           AND r2.security_id = c.security_id
+           AND r2.snapshot_id <> c.snapshot_id
+       )
     `,
     )
-    .all({ snapshots_json: snapshotsJson }) as Array<{
-    position_id: string;
-    security_id: string;
-    account_id: string;
-    snapshot_id: string;
-  }>;
+    .all({ snapshots_json: JSON.stringify(snapshotIds) }) as CarriedGreek[];
 
-  const findDonor = db.prepare(
-    `
-    SELECT og.delta, og.gamma, og.theta, og.vega, og.iv
-    FROM positions p2
-    JOIN holding_snapshots hs2 ON hs2.id = p2.snapshot_id
-    JOIN option_greeks og ON og.position_id = p2.id
-    WHERE hs2.account_id = @account_id
-      AND p2.security_id = @security_id
-      AND hs2.id <> @snapshot_id
-      AND og.delta IS NOT NULL
-      AND ABS(og.delta) > 1e-12
-    ORDER BY hs2.as_of DESC, hs2.created_at DESC
-    LIMIT 1
-    `,
-  );
+  if (rows.length === 0) return 0;
 
   const upsertCarried = db.prepare(`
     INSERT INTO option_greeks (id, position_id, delta, gamma, theta, vega, iv, updated_at)
@@ -91,47 +132,24 @@ export function carryForwardGreeksFromPriorSnapshots(db: Database.Database, snap
       END
   `);
 
-  let copied = 0;
-  for (const r of rows) {
-    const hasDelta = db
-      .prepare(`SELECT delta FROM option_greeks WHERE position_id = ?`)
-      .get(r.position_id) as { delta: number | null } | undefined;
-    if (
-      hasDelta != null &&
-      hasDelta.delta != null &&
-      Number.isFinite(hasDelta.delta) &&
-      Math.abs(hasDelta.delta) > 1e-12
-    ) {
-      continue;
+  const write = db.transaction((batch: CarriedGreek[]) => {
+    for (const row of batch) {
+      upsertCarried.run({
+        id: newId("greek"),
+        position_id: row.position_id,
+        delta: row.delta,
+        gamma: row.gamma,
+        theta: row.theta,
+        vega: row.vega,
+        iv: row.iv,
+      });
     }
-
-    const donor = findDonor.get({
-      account_id: r.account_id,
-      security_id: r.security_id,
-      snapshot_id: r.snapshot_id,
-    }) as
-      | {
-          delta: number | null;
-          gamma: number | null;
-          theta: number | null;
-          vega: number | null;
-          iv: number | null;
-        }
-      | undefined;
-    if (!donor || donor.delta == null || !Number.isFinite(donor.delta)) continue;
-
-    upsertCarried.run({
-      id: newId("greek"),
-      position_id: r.position_id,
-      delta: donor.delta,
-      gamma: donor.gamma,
-      theta: donor.theta,
-      vega: donor.vega,
-      iv: donor.iv,
-    });
-    copied++;
-  }
-  return copied;
+  });
+  // Short transactions so a large carry does not hold the write lock through
+  // the whole book. A few hundred contracts fit in one slice.
+  const slice = 100;
+  for (let i = 0; i < rows.length; i += slice) write(rows.slice(i, i + slice));
+  return rows.length;
 }
 
 /** Convenience: open DB and carry forward using latest Schwab snapshots (e.g. after HTTP handlers). */

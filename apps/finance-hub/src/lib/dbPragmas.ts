@@ -10,8 +10,13 @@ import type Database from "better-sqlite3";
  */
 export const WAL_AUTOCHECKPOINT_PAGES = 0;
 
-/** After a passive checkpoint, keep the WAL file from staying unbounded. */
-export const JOURNAL_SIZE_LIMIT_BYTES = 32 * 1024 * 1024;
+/**
+ * After a checkpoint resets the WAL, SQLite truncates the file down to this
+ * size and no further. 32 MiB therefore stayed on disk after every successful
+ * checkpoint and the next copy still had a multi-megabyte file to walk.
+ * 4 MiB is enough spare allocation for the following minute of writes.
+ */
+export const JOURNAL_SIZE_LIMIT_BYTES = 4 * 1024 * 1024;
 
 /** Page cache in KiB. Negative cache_size is KiB. 8 MiB was enough to keep hot pages, not a multi-GB RSS. */
 export const SQLITE_CACHE_KIB = 2048;

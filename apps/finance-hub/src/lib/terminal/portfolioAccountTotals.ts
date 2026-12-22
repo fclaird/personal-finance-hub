@@ -1,6 +1,8 @@
 import type Database from "better-sqlite3";
 
 import { getDb } from "@/lib/db";
+import { prepareCached } from "@/lib/dbPragmas";
+import { yieldEventLoop } from "@/lib/eventLoopDiag";
 import { allSyncedAccountsWhereSql, latestSnapshotPerAccountJoinSql } from "@/lib/holdings/latestSnapshots";
 import { POSITION_MARKET_VALUE_SQL } from "@/lib/holdings/positionMarketValue";
 import type { FlavorId } from "@/lib/flavor";
@@ -56,35 +58,40 @@ function schwabAccountId(sa: SchwabAccountPayload["securitiesAccount"], flavor: 
   return accountId;
 }
 
+function latestAccountValueStmt(db: Database.Database) {
+  return prepareCached(
+    db,
+    "latest_account_value_point",
+    `
+    SELECT as_of, equity_value, prior_equity_value
+    FROM account_value_points
+    WHERE account_id = ?
+    ORDER BY as_of DESC
+    LIMIT 1
+  `,
+  );
+}
+
 export function schwabLiquidationFromDb(
   db: Database.Database,
   flavor: FlavorId = "main",
 ): { current: number; byAccount: Map<string, number>; asOfByAccount: Map<string, string> } {
-  const rows = db
-    .prepare(
-      `
-      SELECT av.account_id AS account_id, av.as_of AS as_of, av.equity_value AS equity_value
-      FROM account_value_points av
-      JOIN accounts a ON a.id = av.account_id
-      JOIN (
-        SELECT account_id, MAX(as_of) AS max_as_of
-        FROM account_value_points
-        GROUP BY account_id
-      ) latest ON latest.account_id = av.account_id AND latest.max_as_of = av.as_of
-      WHERE a.id LIKE 'schwab_%' AND ${allSyncedAccountsWhereSql(flavor, "a")}
-    `,
-    )
-    .all() as Array<{ account_id: string; as_of: string; equity_value: number }>;
-
+  // Primary key is (account_id, as_of). GROUP BY account_id walked every
+  // historical minute bucket and blocked the glance warm for hundreds of ms.
+  const latest = latestAccountValueStmt(db);
   const byAccount = new Map<string, number>();
   const asOfByAccount = new Map<string, string>();
   let current = 0;
-  for (const row of rows) {
+  for (const accountId of listSchwabAccountIds(db, flavor)) {
+    const row = latest.get(accountId) as
+      | { as_of: string; equity_value: number; prior_equity_value: number | null }
+      | undefined;
+    if (!row) continue;
     const v = row.equity_value;
     const ts = Date.parse(row.as_of);
     if (!Number.isFinite(v) || !Number.isFinite(ts)) continue;
-    byAccount.set(row.account_id, v);
-    asOfByAccount.set(row.account_id, isoDateInUsEastern(ts));
+    byAccount.set(accountId, v);
+    asOfByAccount.set(accountId, isoDateInUsEastern(ts));
     current += v;
   }
   return { current, byAccount, asOfByAccount };
@@ -287,24 +294,35 @@ function latestExternalSnapshotIdsOnSession(
   sessionYmd: string,
   flavor: FlavorId,
 ): string[] {
-  const snaps = db
+  const { startIso, endIso } = nySessionBoundsIso(sessionYmd);
+  const accounts = db
     .prepare(
       `
-      SELECT hs.account_id AS account_id, hs.id AS snapshot_id, hs.as_of AS as_of
-      FROM holding_snapshots hs
-      JOIN accounts a ON a.id = hs.account_id
+      SELECT a.id AS id
+      FROM accounts a
       WHERE a.id NOT LIKE 'schwab_%'
         AND ${allSyncedAccountsWhereSql(flavor, "a")}
     `,
     )
-    .all() as Array<{ account_id: string; snapshot_id: string; as_of: string }>;
+    .all() as Array<{ id: string }>;
+  const snapsStmt = db.prepare(
+    `
+    SELECT id AS snapshot_id, as_of
+    FROM holding_snapshots
+    WHERE account_id = ? AND as_of >= ? AND as_of < ?
+    ORDER BY as_of ASC
+  `,
+  );
 
   const best = new Map<string, { snapshotId: string; ts: number }>();
-  for (const snap of snaps) {
-    const ts = Date.parse(snap.as_of);
-    if (!Number.isFinite(ts) || isoDateInUsEastern(ts) !== sessionYmd) continue;
-    const prev = best.get(snap.account_id);
-    if (!prev || ts >= prev.ts) best.set(snap.account_id, { snapshotId: snap.snapshot_id, ts });
+  for (const account of accounts) {
+    const snaps = snapsStmt.all(account.id, startIso, endIso) as Array<{ snapshot_id: string; as_of: string }>;
+    for (const snap of snaps) {
+      const ts = Date.parse(snap.as_of);
+      if (!Number.isFinite(ts) || isoDateInUsEastern(ts) !== sessionYmd) continue;
+      const prev = best.get(account.id);
+      if (!prev || ts >= prev.ts) best.set(account.id, { snapshotId: snap.snapshot_id, ts });
+    }
   }
   return [...best.values()].map((row) => row.snapshotId);
 }
@@ -493,34 +511,20 @@ export function schwabPriorEquityFromLatestSync(db: Database.Database, flavor: F
   byAccount: Map<string, number>;
   asOfByAccount: Map<string, string>;
 } {
-  const rows = db
-    .prepare(
-      `
-      SELECT av.account_id AS account_id, av.as_of AS as_of, av.prior_equity_value AS prior_equity_value
-      FROM account_value_points av
-      JOIN accounts a ON a.id = av.account_id
-      JOIN (
-        SELECT account_id, MAX(as_of) AS max_as_of
-        FROM account_value_points
-        GROUP BY account_id
-      ) latest ON latest.account_id = av.account_id AND latest.max_as_of = av.as_of
-      WHERE a.id LIKE 'schwab_%'
-        AND ${allSyncedAccountsWhereSql(flavor, "a")}
-        AND av.prior_equity_value IS NOT NULL
-        AND av.prior_equity_value > 0
-    `,
-    )
-    .all() as Array<{ account_id: string; as_of: string; prior_equity_value: number }>;
-
+  const latest = latestAccountValueStmt(db);
   const byAccount = new Map<string, number>();
   const asOfByAccount = new Map<string, string>();
   let prior = 0;
-  for (const row of rows) {
+  for (const accountId of listSchwabAccountIds(db, flavor)) {
+    const row = latest.get(accountId) as
+      | { as_of: string; equity_value: number; prior_equity_value: number | null }
+      | undefined;
+    if (!row) continue;
     const v = row.prior_equity_value;
     const ts = Date.parse(row.as_of);
-    if (!Number.isFinite(v) || !Number.isFinite(ts)) continue;
-    byAccount.set(row.account_id, v);
-    asOfByAccount.set(row.account_id, isoDateInUsEastern(ts));
+    if (v == null || !Number.isFinite(v) || v <= 0 || !Number.isFinite(ts)) continue;
+    byAccount.set(accountId, v);
+    asOfByAccount.set(accountId, isoDateInUsEastern(ts));
     prior += v;
   }
   return { prior, byAccount, asOfByAccount };
@@ -633,8 +637,11 @@ export async function resolvePortfolioAccountTotals(
   flavor: FlavorId = "main",
 ): Promise<PortfolioAccountTotals | null> {
   const live = schwabAccountValuesFresh(db) ? null : await fetchSchwabLiquidationLive(flavor);
+  await yieldEventLoop();
   const schwabTotals = resolveStoredSchwabBaseline(db, sessionYmd, priorSessionYmd, flavor, live);
+  await yieldEventLoop();
   const external = await resolveExternalMarketValue(db, priorSessionYmd, flavor);
+  await yieldEventLoop();
 
   const schwabCurrent = schwabTotals.current;
   if (schwabCurrent <= 0 && external.current <= 0) return null;
