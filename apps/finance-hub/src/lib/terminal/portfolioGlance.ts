@@ -1,4 +1,5 @@
 import { getDb } from "@/lib/db";
+import { yieldEventLoop } from "@/lib/eventLoopDiag";
 import { logError } from "@/lib/log";
 import { computeExtendedChange, glanceChartContext, isUsEquityOvernightDeadZone } from "@/lib/market/glanceExtendedHours";
 import { nyWallTimeMs } from "@/lib/market/futuresGlanceSession";
@@ -318,9 +319,11 @@ export async function fetchPortfolioGlanceCard(
     const nowMs = now.getTime();
 
     const db = getDb();
+    await yieldEventLoop();
     const totals = await resolvePortfolioAccountTotals(sessionYmd, priorNySessionYmd(sessionYmd), db, flavor);
     if (!totals) return emptyPortfolioCard();
 
+    await yieldEventLoop();
     const intradayTotals = schwabIntradayTotalsFromDb(db, sessionYmd, flavor);
     const valuation = selectPortfolioSessionValuation({
       now,

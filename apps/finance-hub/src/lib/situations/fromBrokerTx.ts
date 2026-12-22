@@ -121,6 +121,9 @@ const LINKABLE_TX_COLUMNS = `
   quantity, asset_type, price
 `;
 
+/** TRADE rows, including ones stored before transaction_type was filled in. */
+const LINKABLE_TYPE_SQL = `(transaction_type IS NULL OR UPPER(transaction_type) = 'TRADE')`;
+
 type LinkableRow = {
   id: string;
   account_id: string;
@@ -173,7 +176,7 @@ export function loadLinkableBrokerTransactions(db: Database.Database): LinkableT
       `
       SELECT ${LINKABLE_TX_COLUMNS}
       FROM broker_transactions
-      WHERE UPPER(COALESCE(transaction_type, 'TRADE')) = 'TRADE'
+      WHERE ${LINKABLE_TYPE_SQL}
       ORDER BY trade_date ASC, id ASC
     `,
     )
@@ -199,7 +202,7 @@ export async function loadLinkableBrokerTransactionsCooperative(
     `
     SELECT ${LINKABLE_TX_COLUMNS}
     FROM broker_transactions
-    WHERE UPPER(COALESCE(transaction_type, 'TRADE')) = 'TRADE'
+    WHERE ${LINKABLE_TYPE_SQL}
       AND (trade_date > @trade_date OR (trade_date = @trade_date AND id > @id))
     ORDER BY trade_date ASC, id ASC
     LIMIT @limit

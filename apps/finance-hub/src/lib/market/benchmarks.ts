@@ -1,8 +1,10 @@
 import { getDb } from "@/lib/db";
+import { yieldEventLoop } from "@/lib/eventLoopDiag";
 import { logError } from "@/lib/log";
 import { closesFromYahooChartResult } from "@/lib/market/performanceBenchmarks";
 import { fetchYahooDailyChart, yahooChartSymbol } from "@/lib/market/yahooChartFetch";
 import { schwabMarketFetch } from "@/lib/schwab/client";
+import { numbersDiffer } from "@/lib/sqlite/valueEqual";
 
 type SchwabPriceHistoryResp = {
   candles?: Array<{
@@ -39,11 +41,6 @@ export function latestBenchmarkDate(symbol: string): string | null {
 
 async function fetchAndUpsertBenchmarkHistory(symbol: string): Promise<void> {
   const db = getDb();
-  const upsert = db.prepare(`
-    INSERT INTO price_points (provider, symbol, date, close)
-    VALUES ('schwab', @symbol, @date, @close)
-    ON CONFLICT(provider, symbol, date) DO UPDATE SET close = excluded.close
-  `);
 
   for (const period of ["20", "5", "1"] as const) {
     const params = new URLSearchParams();
@@ -70,13 +67,41 @@ async function fetchAndUpsertBenchmarkHistory(symbol: string): Promise<void> {
       continue;
     }
 
+    await writeChangedCloses(db, "schwab", symbol, candles.map((c) => ({ date: isoDateFromMs(c.datetime), close: c.close })));
+    return;
+  }
+}
+
+const CLOSE_WRITE_SLICE = 200;
+
+async function writeChangedCloses(
+  db: ReturnType<typeof getDb>,
+  provider: "schwab" | "yahoo",
+  symbol: string,
+  bars: Array<{ date: string; close: number }>,
+): Promise<void> {
+  const existing = new Map<string, number>();
+  const stored = db
+    .prepare(`SELECT date, close FROM price_points WHERE provider = ? AND symbol = ?`)
+    .all(provider, symbol) as Array<{ date: string; close: number }>;
+  for (const row of stored) existing.set(row.date, row.close);
+  const changed = bars.filter((bar) => {
+    const prev = existing.get(bar.date);
+    return prev == null || numbersDiffer(prev, bar.close);
+  });
+  if (changed.length === 0) return;
+  const upsert = db.prepare(`
+    INSERT INTO price_points (provider, symbol, date, close)
+    VALUES (@provider, @symbol, @date, @close)
+    ON CONFLICT(provider, symbol, date) DO UPDATE SET close = excluded.close
+  `);
+  for (let i = 0; i < changed.length; i += CLOSE_WRITE_SLICE) {
+    const slice = changed.slice(i, i + CLOSE_WRITE_SLICE);
     const tx = db.transaction(() => {
-      for (const c of candles) {
-        upsert.run({ symbol, date: isoDateFromMs(c.datetime), close: c.close });
-      }
+      for (const bar of slice) upsert.run({ provider, symbol, date: bar.date, close: bar.close });
     });
     tx();
-    return;
+    await yieldEventLoop();
   }
 }
 
@@ -133,15 +158,7 @@ export async function ensureYahooBenchmarkHistory(symbol: string, minThroughDate
     return;
   }
 
-  const upsert = db.prepare(`
-    INSERT INTO price_points (provider, symbol, date, close)
-    VALUES ('yahoo', @symbol, @date, @close)
-    ON CONFLICT(provider, symbol, date) DO UPDATE SET close = excluded.close
-  `);
-  const tx = db.transaction(() => {
-    for (const bar of bars) upsert.run({ symbol: sym, date: bar.date, close: bar.close });
-  });
-  tx();
+  await writeChangedCloses(db, "yahoo", sym, bars);
 }
 
 export function getCachedBenchmarkSeries(symbol: string): Array<{ date: string; close: number }> {

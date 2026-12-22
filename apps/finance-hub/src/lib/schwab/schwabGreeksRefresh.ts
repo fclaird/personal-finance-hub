@@ -1,11 +1,12 @@
 import type Database from "better-sqlite3";
 
 import { getDb } from "@/lib/db";
+import { yieldEventLoop } from "@/lib/eventLoopDiag";
 import { newId } from "@/lib/id";
 import { isUsEquityRegularSessionOpen } from "@/lib/market/usEquitySession";
 import { carryForwardGreeksFromPriorSnapshots, getLatestSchwabSnapshotIds } from "@/lib/schwab/greeksCarryForward";
 import { optionMarketValueFromMark, resolveOptionContractMultiplier } from "@/lib/options/optionContractMultiplier";
-import { pickSchwabQuotePrice, writeQuoteCloses } from "@/lib/schwab/schwabQuotesPersist";
+import { pickSchwabQuotePrice, writeQuoteCloses, type QuoteCloseWrite } from "@/lib/schwab/schwabQuotesPersist";
 import { numbersDiffer } from "@/lib/sqlite/valueEqual";
 import { schwabMarketFetch } from "@/lib/schwab/client";
 import { schwabQuoteObjectFromEntry } from "@/lib/schwab/quoteEntry";
@@ -162,6 +163,7 @@ export async function runSchwabGreeksRefresh(db?: Database.Database): Promise<Sc
 
   try {
     const snapshotsJson = JSON.stringify(snapshotIds);
+    await yieldEventLoop();
     const carryForwardApplied = carryForwardGreeksFromPriorSnapshots(database, snapshotIds);
 
     const optionPositions = database
@@ -198,6 +200,7 @@ export async function runSchwabGreeksRefresh(db?: Database.Database): Promise<Sc
     let updatedCount = 0;
     let pricesUpdated = 0;
     const today = new Date().toISOString().slice(0, 10);
+    const closes: QuoteCloseWrite[] = [];
 
     const updatePositionMark = database.prepare(`
       UPDATE positions
@@ -236,9 +239,7 @@ export async function runSchwabGreeksRefresh(db?: Database.Database): Promise<Sc
         if (!quote) continue;
 
         const px = pickSchwabQuotePrice(quote);
-        if (px != null && px > 0) {
-          pricesUpdated += writeQuoteCloses(database, [{ symbol: sym, date: today, close: px }]).written;
-        }
+        if (px != null && px > 0) closes.push({ symbol: sym, date: today, close: px });
 
         const delta = pickGreek(quote, "delta");
         const gamma = pickGreek(quote, "gamma");
@@ -265,6 +266,9 @@ export async function runSchwabGreeksRefresh(db?: Database.Database): Promise<Sc
       }
     }
 
+    await yieldEventLoop();
+    pricesUpdated = writeQuoteCloses(database, closes).written;
+    await yieldEventLoop();
     writeOptionGreeks(database, greekWrites);
 
     return { ok: true, carryForwardApplied, updated: updatedCount, pricesUpdated };

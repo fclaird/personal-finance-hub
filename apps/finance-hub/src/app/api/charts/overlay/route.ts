@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { loadBookOverlay } from "@/lib/charts/bookOverlay";
 import { loadStockCostBasis } from "@/lib/charts/costBasisQuery";
+import { floatSharesFromFundamentals } from "@/lib/charts/homily/floatShares";
 import { getDb } from "@/lib/db";
 import { resolveViewScope } from "@/lib/viewScope";
 
@@ -14,6 +15,22 @@ function chartSymbol(raw: string): string | null {
   return symbol;
 }
 
+function loadCachedFloatShares(db: ReturnType<typeof getDb>, symbol: string): number | null {
+  const table = db.prepare(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'dividend_model_symbol_fundamentals_snap'`).get();
+  if (!table) return null;
+  const row = db
+    .prepare(
+      `SELECT raw_json FROM dividend_model_symbol_fundamentals_snap WHERE symbol = ? ORDER BY captured_at DESC LIMIT 1`,
+    )
+    .get(symbol) as { raw_json: string | null } | undefined;
+  if (!row?.raw_json) return null;
+  try {
+    return floatSharesFromFundamentals(JSON.parse(row.raw_json) as unknown).shares;
+  } catch {
+    return null;
+  }
+}
+
 /** Open option strikes and expiries for one underlying. Read only. */
 export async function GET(req: Request) {
   const symbol = chartSymbol(new URL(req.url).searchParams.get("symbol") ?? "");
@@ -23,9 +40,10 @@ export async function GET(req: Request) {
     const db = getDb();
     const overlay = loadBookOverlay(db, symbol, scope.flavor, scope.dataMode);
     const costBasis = loadStockCostBasis(db, symbol, scope.flavor, scope.dataMode);
-    return NextResponse.json({ ok: true, ...overlay, costBasis });
+    const floatShares = loadCachedFloatShares(db, symbol);
+    return NextResponse.json({ ok: true, ...overlay, costBasis, floatShares });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return NextResponse.json({ ok: false, error: message, strikes: [], expiries: [], costBasis: null }, { status: 500 });
+    return NextResponse.json({ ok: false, error: message, strikes: [], expiries: [], costBasis: null, floatShares: null }, { status: 500 });
   }
 }

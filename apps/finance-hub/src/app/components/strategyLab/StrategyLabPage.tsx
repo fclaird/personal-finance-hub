@@ -188,12 +188,12 @@ function ageOf(iso: string): string {
 export function StrategyLabPage() {
   const privacy = usePrivacy();
   const { chain, lab, evaluation, loading, error, hint, load, ensureUnderlying, edit, replace } = useStrategyLab();
-  const [mode, setMode] = useState<"book" | "hypothetical">("hypothetical");
+  const [mode, setMode] = useState<"book" | "hypothetical">("book");
   const pnlApi = useRef<{ overlay: (id: string) => void; alone: (id: string) => void } | null>(null);
   const bindPnlPlot = useCallback((api: { overlay: (id: string) => void; alone: (id: string) => void }) => {
     pnlApi.current = api;
   }, []);
-  const [symbol, setSymbol] = useState("NOW");
+  const [symbol, setSymbol] = useState("");
   const [template, setTemplate] = useState<TemplateChoice>("callDebit");
   const [expiryPick, setExpiryPick] = useState<string>("");
   const [frontPick, setFrontPick] = useState<string>("");
@@ -471,7 +471,8 @@ export function StrategyLabPage() {
           <input
             value={symbol}
             onChange={(e) => setSymbol(e.target.value.toUpperCase())}
-            className={`mt-1 block w-32 px-2 py-1.5 text-sm font-semibold tracking-wide ${labControl}`}
+            placeholder="Ticker (e.g. PLTR)"
+            className={`mt-1 block w-48 px-2 py-1.5 text-sm font-semibold tracking-wide placeholder:font-normal placeholder:tracking-normal placeholder:text-zinc-500 dark:placeholder:text-zinc-400 ${labControl}`}
             aria-label="Underlying symbol"
           />
         </label>
@@ -503,6 +504,7 @@ export function StrategyLabPage() {
           structures={lab?.structures ?? []}
           masked={privacy.masked}
           onUnderlyingSelected={handleUnderlyingSelected}
+          onTickerPicked={setSymbol}
           onSave={async (edits, view) => {
             const pack = edits.find((item) => item.kind === "savePackage");
             const underlying = pack && pack.kind === "savePackage" ? pack.underlying : null;

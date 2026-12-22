@@ -83,7 +83,7 @@ export function ExpirySummary({
   const crosses = boards.flatMap((board) => board.crossovers.map((crossover) => crossover.spot));
   const hi = Math.max(evaluation.spot * 2, ...(crosses.length ? [Math.max(...crosses) * 1.08] : [evaluation.spot * 2]));
   const lo = Math.min(evaluation.spot * 0.7, whatIfSpot);
-  const capital = evaluation.basis.kind === "equalCapital" ? evaluation.basis.capital : evaluation.spot * 100;
+  const capital = evaluation.stockCapital;
 
   return (
     <section className={`${labCard} box-border min-w-0 max-w-full p-4`}>
