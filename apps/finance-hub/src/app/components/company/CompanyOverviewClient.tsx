@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
+import { CompanyFilingsPanel } from "@/app/components/company/CompanyFilingsPanel";
+import { CompanyFinancialsCharts } from "@/app/components/company/CompanyFinancialsCharts";
 import { CompanyNewsGrid } from "@/app/components/company/CompanyNewsGrid";
 import { CompanyRangeChart } from "@/app/components/company/CompanyRangeChart";
 import { CompanyRightRail } from "@/app/components/company/CompanyRightRail";
@@ -447,6 +449,8 @@ export function CompanyOverviewClient() {
               </div>
             </div>
 
+            <CompanyFinancialsCharts symbol={sym} compact />
+
             <div className="grid gap-4 lg:grid-cols-2">
               <div className={COMPANY_CARD}>
                 <div className="text-sm font-semibold text-zinc-50">Employees</div>
@@ -587,50 +591,30 @@ export function CompanyOverviewClient() {
         ) : null}
 
         {tab === "financials" ? (
-          <div className={"mt-4 " + COMPANY_CARD}>
-            <div className="text-sm font-semibold text-zinc-50">Financials</div>
-            <p className="mt-1 text-sm text-zinc-300">
-              Trailing figures from SEC companyfacts, Schwab, and Yahoo. SEC EDGAR XBRL charts land in the next update.
-            </p>
-            <dl className="mt-3 grid gap-x-8 md:grid-cols-2">
-              <Stat label="Revenue (TTM)" value={formatMaybeUsdCompact(stats?.revenueTtm)} />
-              <Stat label="EPS (TTM)" value={formatMaybeNumber(stats?.epsTtm, 2)} />
-              <Stat label="Net income (TTM)" value={formatMaybeUsdCompact(stats?.netIncomeTtm)} />
-              <Stat label="Free cash flow" value={formatMaybeUsdCompact(stats?.freeCashFlow)} />
-              <Stat label="Net margin" value={formatMaybePct(stats?.netMargin, 1)} />
-              <Stat label="ROE" value={formatMaybePct(stats?.roe, 1)} />
-              <Stat label="P/E TTM" value={formatMaybeNumber(stats?.peTtm, 1)} />
-              <Stat label="P/S" value={formatMaybeNumber(stats?.ps, 2)} />
-              <Stat label="P/B" value={formatMaybeNumber(stats?.pb, 2)} />
-              <Stat label="Debt/Equity" value={formatMaybeNumber(stats?.debtEquity, 2)} />
-            </dl>
+          <div className="mt-4 grid gap-4">
+            <CompanyFinancialsCharts symbol={sym} />
+            <div className={COMPANY_CARD}>
+              <div className="text-sm font-semibold text-zinc-50">Trailing figures</div>
+              <p className="mt-1 text-sm text-zinc-300">TTM figures from SEC companyfacts, Schwab, and Yahoo.</p>
+              <dl className="mt-3 grid gap-x-8 md:grid-cols-2">
+                <Stat label="Revenue (TTM)" value={formatMaybeUsdCompact(stats?.revenueTtm)} />
+                <Stat label="EPS (TTM)" value={formatMaybeNumber(stats?.epsTtm, 2)} />
+                <Stat label="Net income (TTM)" value={formatMaybeUsdCompact(stats?.netIncomeTtm)} />
+                <Stat label="Free cash flow" value={formatMaybeUsdCompact(stats?.freeCashFlow)} />
+                <Stat label="Net margin" value={formatMaybePct(stats?.netMargin, 1)} />
+                <Stat label="ROE" value={formatMaybePct(stats?.roe, 1)} />
+                <Stat label="P/E TTM" value={formatMaybeNumber(stats?.peTtm, 1)} />
+                <Stat label="P/S" value={formatMaybeNumber(stats?.ps, 2)} />
+                <Stat label="P/B" value={formatMaybeNumber(stats?.pb, 2)} />
+                <Stat label="Debt/Equity" value={formatMaybeNumber(stats?.debtEquity, 2)} />
+              </dl>
+            </div>
           </div>
         ) : null}
 
         {tab === "filings" ? (
-          <div className={"mt-4 " + COMPANY_CARD}>
-            <div className="text-sm font-semibold text-zinc-50">SEC Filings</div>
-            <p className="mt-1 text-sm text-zinc-300">Recent EDGAR submissions with direct document links.</p>
-            {overview?.filings?.length ? (
-              <ul className="mt-3 divide-y divide-zinc-800">
-                {overview.filings.map((filing) => (
-                  <li key={filing.accessionNumber} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                    <span className="font-semibold text-zinc-50">{filing.form}</span>
-                    <span className="tabular-nums text-zinc-300">{formatDisplayDate(filing.filingDate)}</span>
-                    <a
-                      href={filing.documentUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-cyan-300 hover:underline"
-                    >
-                      Open on SEC EDGAR
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-3 text-sm text-zinc-300">No recent filings available.</p>
-            )}
+          <div className="mt-4">
+            <CompanyFilingsPanel filings={overview?.filings ?? []} />
           </div>
         ) : null}
 

@@ -33,6 +33,7 @@ Base: `https://127.0.0.1:3000` (or Electron `3049`). When `FINANCE_HUB_API_KEY` 
 | `/api/charts/drawings` | Saved chart drawings for one ticker (`?symbol=`). Local SQLite only. Not on the MCP allowlist |
 | `/api/charts/prefs` | Saved Charts prefs blob (indicators, interval, list, and the other chart controls). Local SQLite only. Not on the MCP allowlist |
 | `/api/terminal/company-overview` | Aggregated company overview for one ticker (`?symbol=`): Schwab profile, Yahoo quoteSummary, SEC TTM + recent filings, Finnhub earnings/peers. Slow providers time out independently. Read only. Not on the MCP allowlist |
+| `/api/terminal/company-financials` | Cached SEC EDGAR XBRL annual and quarterly financial series for one ticker (`?symbol=`), plus Finnhub EPS actual vs estimate. SQLite cache keyed by CIK with stale-while-revalidate. Read only. Not on the MCP allowlist |
 
 Other `GET /api/*` pages (terminal, dividends, earnings, taxonomy, …) are also read-only.
 

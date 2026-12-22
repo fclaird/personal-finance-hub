@@ -30,11 +30,13 @@ export type EdgarFilingRef = {
   documentUrl: string;
 };
 
-type SubmissionsRecent = {
+export type SubmissionsRecent = {
   form?: string[];
   filingDate?: string[];
+  reportDate?: string[];
   accessionNumber?: string[];
   primaryDocument?: string[];
+  primaryDocDescription?: string[];
 };
 
 function padCik10(cik: number): string {

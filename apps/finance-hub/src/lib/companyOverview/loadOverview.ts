@@ -1,6 +1,6 @@
 import { withDeadline } from "@/lib/async/deadline";
 import { parseFinnhubEarningsHistory, parseLocalEarningsRaw, type EarningsPrint } from "@/lib/companyOverview/earningsBeat";
-import { listRecentFilings, type RecentFiling } from "@/lib/companyOverview/filingsList";
+import { listCompanyFilings, type RecentFiling } from "@/lib/companyOverview/filingsList";
 import {
   mergeCompanyStats,
   pickNumber,
@@ -96,7 +96,7 @@ async function loadSec(symbol: string): Promise<{
         employeesYearAgo: null,
       };
   const subs = await fetchEdgarSubmissions(entry.cik);
-  const filings = subs ? listRecentFilings(subs.recent, entry.cik, 25) : [];
+  const filings = subs ? listCompanyFilings(subs.recent, entry.cik, 200) : [];
   return {
     slice: { ...ttm, cik: entry.cik },
     filings,
