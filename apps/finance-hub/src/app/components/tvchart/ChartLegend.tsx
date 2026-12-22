@@ -2,7 +2,8 @@
 
 import type { ReactNode } from "react";
 
-import { HomilyHelpPopup, HomilyHelpTarget, useHomilyHelp } from "@/app/components/tvchart/HomilyHelpPopup";
+import { ChartHelpButton, ChartHelpPopup, useChartHelp } from "@/app/components/tvchart/ChartHelpPopup";
+import type { ChartHelpId } from "@/lib/charts/chartHelp";
 import { formatPx } from "@/lib/charts/format";
 import { enableFullHomilySuite, patchHomilySettings, toggleHomilyMaster } from "@/lib/charts/homily/homilyToggles";
 import {
@@ -32,6 +33,7 @@ export function ChartLegend({
   openGear,
   onGear,
   onChange,
+  showHomily = true,
 }: {
   settings: IndicatorSettings;
   values: LegendValues;
@@ -40,8 +42,9 @@ export function ChartLegend({
   openGear: ChartGearId;
   onGear: (id: ChartGearId) => void;
   onChange: (next: IndicatorSettings) => void;
+  showHomily?: boolean;
 }) {
-  const help = useHomilyHelp();
+  const help = useChartHelp();
   return (
     <div className="pointer-events-auto absolute left-2 top-2 z-20 max-h-[58%] w-[340px] overflow-y-auto rounded-md border border-zinc-700 bg-[#131722]/95 p-2 text-xs text-zinc-100">
       <Row
@@ -52,6 +55,8 @@ export function ChartLegend({
         gearOpen={openGear === "ma"}
         onEye={() => onChange({ ...settings, maVisible: !settings.maVisible })}
         onGear={() => onGear(openGear === "ma" ? null : "ma")}
+        helpId="ma"
+        onHelp={help.toggleFrom}
       >
         <div data-ma-settings className="col-span-2 flex flex-col gap-1.5">
           {settings.ma.map((line, index) => (
@@ -82,6 +87,8 @@ export function ChartLegend({
         gearOpen={openGear === "ichimoku"}
         onEye={() => onChange({ ...settings, ichimoku: { ...settings.ichimoku, visible: !settings.ichimoku.visible } })}
         onGear={() => onGear(openGear === "ichimoku" ? null : "ichimoku")}
+        helpId="ichimoku"
+        onHelp={help.toggleFrom}
       >
         <NumberField label="Conversion" value={settings.ichimoku.conversion} min={1} max={200} onChange={(conversion) => patchIchimoku(settings, onChange, { conversion })} />
         <NumberField label="Base" value={settings.ichimoku.base} min={1} max={200} onChange={(base) => patchIchimoku(settings, onChange, { base })} />
@@ -143,6 +150,8 @@ export function ChartLegend({
         gearOpen={openGear === "bb"}
         onEye={() => onChange({ ...settings, bb: { ...settings.bb, visible: !settings.bb.visible } })}
         onGear={() => onGear(openGear === "bb" ? null : "bb")}
+        helpId="bb"
+        onHelp={help.toggleFrom}
       >
         <NumberField label="Period" value={settings.bb.period} min={2} max={400} onChange={(period) => onChange({ ...settings, bb: { ...settings.bb, period } })} />
         <NumberField label="Stdev" value={settings.bb.mult} min={0.5} max={5} step={0.1} onChange={(mult) => onChange({ ...settings, bb: { ...settings.bb, mult } })} />
@@ -184,6 +193,8 @@ export function ChartLegend({
         gearOpen={openGear === "bmsb"}
         onEye={() => onChange({ ...settings, bmsb: { ...settings.bmsb, visible: !settings.bmsb.visible } })}
         onGear={() => onGear(openGear === "bmsb" ? null : "bmsb")}
+        helpId="bmsb"
+        onHelp={help.toggleFrom}
       >
         <NumberField label="Weekly SMA" value={settings.bmsb.smaPeriod} min={2} max={100} onChange={(smaPeriod) => onChange({ ...settings, bmsb: { ...settings.bmsb, smaPeriod } })} />
         <NumberField label="Weekly EMA" value={settings.bmsb.emaPeriod} min={2} max={100} onChange={(emaPeriod) => onChange({ ...settings, bmsb: { ...settings.bmsb, emaPeriod } })} />
@@ -216,6 +227,8 @@ export function ChartLegend({
         gearOpen={openGear === "vwap"}
         onEye={() => onChange({ ...settings, vwap: { ...settings.vwap, visible: !settings.vwap.visible } })}
         onGear={() => onGear(openGear === "vwap" ? null : "vwap")}
+        helpId="vwap"
+        onHelp={help.toggleFrom}
       >
         <ColorField label="Color" value={settings.vwap.color} onChange={(color) => onChange({ ...settings, vwap: { ...settings.vwap, color } })} />
         <WidthField value={settings.vwap.width} onChange={(width) => onChange({ ...settings, vwap: { ...settings.vwap, width } })} />
@@ -229,6 +242,8 @@ export function ChartLegend({
         gearOpen={openGear === "volume"}
         onEye={() => onChange({ ...settings, volume: { ...settings.volume, visible: !settings.volume.visible } })}
         onGear={() => onGear(openGear === "volume" ? null : "volume")}
+        helpId="volume"
+        onHelp={help.toggleFrom}
       >
         <PartField
           label="Up"
@@ -254,6 +269,8 @@ export function ChartLegend({
         gearOpen={openGear === "profile"}
         onEye={() => onChange({ ...settings, profile: { ...settings.profile, visible: !settings.profile.visible } })}
         onGear={() => onGear(openGear === "profile" ? null : "profile")}
+        helpId="profile"
+        onHelp={help.toggleFrom}
       >
         <PartField
           label="Up"
@@ -301,6 +318,8 @@ export function ChartLegend({
         gearOpen={false}
         onEye={() => onChange({ ...settings, book: { visible: !settings.book.visible } })}
         onGear={() => onGear(null)}
+        helpId="book"
+        onHelp={help.toggleFrom}
       />
       <Row
         label="Cost basis line"
@@ -310,6 +329,8 @@ export function ChartLegend({
         gearOpen={false}
         onEye={() => onChange({ ...settings, costBasis: { visible: !settings.costBasis.visible } })}
         onGear={() => onGear(null)}
+        helpId="costBasis"
+        onHelp={help.toggleFrom}
       />
       <Row
         label="Extended-hours line"
@@ -319,8 +340,10 @@ export function ChartLegend({
         gearOpen={false}
         onEye={() => onChange({ ...settings, extendedLine: { visible: !settings.extendedLine.visible } })}
         onGear={() => onGear(null)}
+        helpId="extendedLine"
+        onHelp={help.toggleFrom}
       />
-      <HomilyHelpTarget id="suite" onOpen={help.openFrom} onLeave={help.scheduleClose}>
+      {showHomily ? (
         <Row
           label="Homily suite"
           color="#E53935"
@@ -329,67 +352,53 @@ export function ChartLegend({
           gearOpen={openGear === "homily"}
           onEye={() => onChange({ ...settings, homily: toggleHomilyMaster(settings.homily) })}
           onGear={() => onGear(openGear === "homily" ? null : "homily")}
+          helpId="suite"
+          onHelp={help.toggleFrom}
         >
-          <HomilyHelpTarget id="macd" onOpen={help.openFrom} onLeave={help.scheduleClose}>
-            <HomilyToggle label="MACD 12 26 9" on={settings.homily.macd} onToggle={(macd) => patchHomily(settings, onChange, { macd })} />
-          </HomilyHelpTarget>
-          <HomilyHelpTarget id="rsi" onOpen={help.openFrom} onLeave={help.scheduleClose}>
-            <HomilyToggle label="RSI 9 14 24" on={settings.homily.rsi} onToggle={(rsi) => patchHomily(settings, onChange, { rsi })} />
-          </HomilyHelpTarget>
-          <HomilyHelpTarget id="mcdx" onOpen={help.openFrom} onLeave={help.scheduleClose}>
-            <HomilyToggle label="MCDX" on={settings.homily.mcdx} onToggle={(mcdx) => patchHomily(settings, onChange, { mcdx })} />
-          </HomilyHelpTarget>
-          <HomilyHelpTarget id="mcdxMode" onOpen={help.openFrom} onLeave={help.scheduleClose}>
-            <label className="col-span-2 flex items-center gap-1.5 text-[10px] text-zinc-200">
-              MCDX mode
-              <select
-                aria-label="MCDX mode"
-                value={settings.homily.mcdxMode}
-                onChange={(event) => patchHomily(settings, onChange, { mcdxMode: event.target.value === "cyq" ? "cyq" : "rsi" })}
-                className="h-7 rounded border border-zinc-400 bg-zinc-900 px-1 text-xs text-zinc-100"
-                style={{ colorScheme: "dark" }}
-              >
-                <option value="rsi">RSI</option>
-                <option value="cyq">CYQ</option>
-              </select>
-            </label>
-          </HomilyHelpTarget>
-          <HomilyHelpTarget id="te" onOpen={help.openFrom} onLeave={help.scheduleClose}>
-            <HomilyToggle label="TE Trend Expert" on={settings.homily.te} onToggle={(te) => patchHomily(settings, onChange, { te })} />
-          </HomilyHelpTarget>
-          <HomilyHelpTarget id="bbe" onOpen={help.openFrom} onLeave={help.scheduleClose}>
-            <HomilyToggle label="BBE ribbon" on={settings.homily.bbe} onToggle={(bbe) => patchHomily(settings, onChange, { bbe })} />
-          </HomilyHelpTarget>
-          <HomilyHelpTarget id="gcand" onOpen={help.openFrom} onLeave={help.scheduleClose}>
-            <HomilyToggle label="GCAND candles" on={settings.homily.gcand} onToggle={(gcand) => patchHomily(settings, onChange, { gcand })} />
-          </HomilyHelpTarget>
-          <HomilyHelpTarget id="cyq" onOpen={help.openFrom} onLeave={help.scheduleClose}>
-            <HomilyToggle label="Chip distribution" on={settings.homily.cyq} onToggle={(cyq) => patchHomily(settings, onChange, { cyq })} />
-          </HomilyHelpTarget>
-          <HomilyHelpTarget id="hvn" onOpen={help.openFrom} onLeave={help.scheduleClose}>
-            <HomilyToggle label="HVN rays" on={settings.homily.hvn} onToggle={(hvn) => patchHomily(settings, onChange, { hvn })} />
-          </HomilyHelpTarget>
-          <HomilyHelpTarget id="squeeze" onOpen={help.openFrom} onLeave={help.scheduleClose}>
-            <HomilyToggle
-              label="Squeeze / Exhaustion Zone"
-              subtitle="Custom Squeeze Proxy (Not Homily Volatility Hole)"
-              on={settings.homily.squeeze}
-              onToggle={(squeeze) => patchHomily(settings, onChange, { squeeze })}
-            />
-          </HomilyHelpTarget>
-          <HomilyHelpTarget id="fullSuite" onOpen={help.openFrom} onLeave={help.scheduleClose}>
+          <HomilyToggle helpId="macd" onHelp={help.toggleFrom} label="MACD 12 26 9" on={settings.homily.macd} onToggle={(macd) => patchHomily(settings, onChange, { macd })} />
+          <HomilyToggle helpId="rsi" onHelp={help.toggleFrom} label="RSI 9 14 24" on={settings.homily.rsi} onToggle={(rsi) => patchHomily(settings, onChange, { rsi })} />
+          <HomilyToggle helpId="mcdx" onHelp={help.toggleFrom} label="MCDX" on={settings.homily.mcdx} onToggle={(mcdx) => patchHomily(settings, onChange, { mcdx })} />
+          <label className="col-span-2 flex items-center gap-1.5 text-[10px] text-zinc-200">
+            MCDX mode
+            <select
+              aria-label="MCDX mode"
+              value={settings.homily.mcdxMode}
+              onChange={(event) => patchHomily(settings, onChange, { mcdxMode: event.target.value === "cyq" ? "cyq" : "rsi" })}
+              className="h-7 rounded border border-zinc-400 bg-zinc-900 px-1 text-xs text-zinc-100"
+              style={{ colorScheme: "dark" }}
+            >
+              <option value="rsi">RSI</option>
+              <option value="cyq">CYQ</option>
+            </select>
+            <ChartHelpButton id="mcdxMode" label="MCDX mode" onToggle={help.toggleFrom} />
+          </label>
+          <HomilyToggle helpId="te" onHelp={help.toggleFrom} label="TE Trend Expert" on={settings.homily.te} onToggle={(te) => patchHomily(settings, onChange, { te })} />
+          <HomilyToggle helpId="bbe" onHelp={help.toggleFrom} label="BBE ribbon" on={settings.homily.bbe} onToggle={(bbe) => patchHomily(settings, onChange, { bbe })} />
+          <HomilyToggle helpId="gcand" onHelp={help.toggleFrom} label="GCAND candles" on={settings.homily.gcand} onToggle={(gcand) => patchHomily(settings, onChange, { gcand })} />
+          <HomilyToggle helpId="cyq" onHelp={help.toggleFrom} label="Chip distribution" on={settings.homily.cyq} onToggle={(cyq) => patchHomily(settings, onChange, { cyq })} />
+          <HomilyToggle helpId="hvn" onHelp={help.toggleFrom} label="HVN rays" on={settings.homily.hvn} onToggle={(hvn) => patchHomily(settings, onChange, { hvn })} />
+          <HomilyToggle
+            helpId="squeeze"
+            onHelp={help.toggleFrom}
+            label="Squeeze / Exhaustion Zone"
+            subtitle="Custom Squeeze Proxy (Not Homily Volatility Hole)"
+            on={settings.homily.squeeze}
+            onToggle={(squeeze) => patchHomily(settings, onChange, { squeeze })}
+          />
+          <div className="col-span-2 flex items-center gap-1">
             <button
               type="button"
-              className="col-span-2 h-8 w-full rounded border border-zinc-400 bg-zinc-900 text-xs text-zinc-100"
+              className="h-8 min-w-0 flex-1 rounded border border-zinc-400 bg-zinc-900 text-xs text-zinc-100"
               onClick={() => onChange({ ...settings, homily: enableFullHomilySuite(settings.homily) })}
             >
               Turn on full suite
             </button>
-          </HomilyHelpTarget>
+            <ChartHelpButton id="fullSuite" label="full Homily suite" onToggle={help.toggleFrom} />
+          </div>
           <ResetButton label="Homily suite" onClick={() => onChange(resetIndicator(settings, "homily"))} />
         </Row>
-      </HomilyHelpTarget>
-      <HomilyHelpPopup anchor={help.anchor} onEnter={help.cancelClose} onLeave={help.scheduleClose} />
+      ) : null}
+      <ChartHelpPopup anchor={help.anchor} onClose={help.closeNow} />
     </div>
   );
 }
@@ -423,29 +432,36 @@ function HomilyToggle({
   subtitle,
   on,
   onToggle,
+  helpId,
+  onHelp,
 }: {
   label: string;
   subtitle?: string;
   on: boolean;
   onToggle: (next: boolean) => void;
+  helpId: ChartHelpId;
+  onHelp: (id: ChartHelpId, target: HTMLElement) => void;
 }) {
   return (
-    <button
-      type="button"
-      aria-pressed={on}
-      aria-label={`${on ? "Hide" : "Show"} ${label}`}
-      onClick={() => onToggle(!on)}
-      className={
-        "flex w-full items-center justify-between rounded border border-zinc-400 bg-zinc-900 px-2 text-[10px] text-zinc-100 " +
-        (subtitle ? "min-h-10 py-1" : "h-7")
-      }
-    >
-      <span className="flex min-w-0 flex-col items-start text-left">
-        <span>{label}</span>
-        {subtitle ? <span className="text-[9px] leading-3 text-zinc-300">{subtitle}</span> : null}
-      </span>
-      <span className="shrink-0 pl-2">{on ? "On" : "Off"}</span>
-    </button>
+    <div className="col-span-2 flex items-center gap-1">
+      <button
+        type="button"
+        aria-pressed={on}
+        aria-label={`${on ? "Hide" : "Show"} ${label}`}
+        onClick={() => onToggle(!on)}
+        className={
+          "flex min-w-0 flex-1 items-center justify-between rounded border border-zinc-400 bg-zinc-900 px-2 text-[10px] text-zinc-100 " +
+          (subtitle ? "min-h-10 py-1" : "h-7")
+        }
+      >
+        <span className="flex min-w-0 flex-col items-start text-left">
+          <span>{label}</span>
+          {subtitle ? <span className="text-[9px] leading-3 text-zinc-300">{subtitle}</span> : null}
+        </span>
+        <span className="shrink-0 pl-2">{on ? "On" : "Off"}</span>
+      </button>
+      <ChartHelpButton id={helpId} label={label} onToggle={onHelp} />
+    </div>
   );
 }
 
@@ -563,6 +579,8 @@ function Row({
   gearOpen,
   onEye,
   onGear,
+  helpId,
+  onHelp,
   children,
 }: {
   label: string;
@@ -572,6 +590,8 @@ function Row({
   gearOpen: boolean;
   onEye: () => void;
   onGear: () => void;
+  helpId?: ChartHelpId;
+  onHelp?: (id: ChartHelpId, target: HTMLElement) => void;
   children?: ReactNode;
 }) {
   return (
@@ -582,6 +602,7 @@ function Row({
         <span className="min-w-0 flex-1 font-medium tabular-nums leading-4" style={{ color }}>
           {value}
         </span>
+        {helpId && onHelp ? <ChartHelpButton id={helpId} label={label} onToggle={onHelp} /> : null}
         <button type="button" aria-pressed={visible} aria-label={`${visible ? "Hide" : "Show"} ${label}`} onClick={onEye} className="h-6 w-6 rounded border border-zinc-400 bg-zinc-900 text-[10px] text-zinc-100">
           {visible ? "On" : "Off"}
         </button>

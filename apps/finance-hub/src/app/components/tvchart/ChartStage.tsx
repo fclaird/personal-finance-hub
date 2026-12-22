@@ -21,6 +21,9 @@ import { drawTimeFromLogical } from "@/lib/charts/futureDraw";
 import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintExpiryLines, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
 import { paintBbeRibbon, paintChipDistribution, paintHvnRays, paintSqueezeZones } from "@/app/components/tvchart/paintHomily";
+import { paintEarningsMarkers, paintPivotBuyZone, paintRelativeStrength, paintSwingLabels } from "@/app/components/tvchart/paintMarketSurge";
+import type { BuyZone, RsPoint, SwingPivot } from "@/lib/charts/marketSurge/calc";
+import type { LinePoint } from "@/lib/charts/model";
 import type { BbeRibbonPoint, GcandColor } from "@/lib/charts/homily/bbe";
 import type { CyqSnapshot } from "@/lib/charts/homily/cyq";
 import type { HvnRay } from "@/lib/charts/homily/hvn";
@@ -96,6 +99,16 @@ type StageProps = {
   homilyHvn: readonly HvnRay[];
   homilyCyq: CyqSnapshot | null;
   homilySqueeze: readonly SqueezeZone[];
+  marketSurge?: {
+    rs: readonly RsPoint[];
+    swings: readonly SwingPivot[];
+    zone: BuyZone | null;
+    showPivot: boolean;
+    earnings: readonly ChartTime[];
+    volumeAvg: readonly LinePoint[];
+    volumeBars: ChartModel["volume"] | null;
+    showVolume: boolean;
+  } | null;
 };
 
 type Draft =
@@ -172,11 +185,20 @@ export function ChartStage(props: StageProps) {
         priceLineVisible: false,
         lastValueVisible: false,
       });
+      const volumeAvg = chart.addSeries(lwc.LineSeries, {
+        color: "#FBBF24",
+        lineWidth: 2,
+        priceScaleId: "volume",
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      });
       const bag: ChartBag = {
         lwc,
         chart,
         candles,
         volume,
+        volumeAvg,
         ma: Array.from({ length: MAX_MA_LINES }, () => line("#ffffff", 2)),
         conversion: line("#2962FF", 2),
         base: line("#E53935", 2),
@@ -246,13 +268,19 @@ export function ChartStage(props: StageProps) {
     };
     guard("candles", () => bag.candles.setData(gcandCandleData(model.candleData, props.homilyGcand) as never));
     guard("volume", () => {
+      const surge = props.marketSurge;
+      const bars = surge?.volumeBars ?? model.volume;
+      const volumeOn = surge?.showVolume ? true : settingsVisible.volume;
       bag.volume.setData(
-        model.volume.map((bar) => {
+        bars.map((bar) => {
+          if (surge?.showVolume) return bar;
           const show = bar.up ? settingsVisible.volumeUp : settingsVisible.volumeDown;
           return show ? bar : { ...bar, value: 0 };
         }) as never,
       );
-      bag.volume.applyOptions({ visible: settingsVisible.volume });
+      bag.volume.applyOptions({ visible: volumeOn });
+      bag.volumeAvg.setData((surge?.volumeAvg ?? []) as never);
+      bag.volumeAvg.applyOptions({ visible: Boolean(surge?.showVolume && surge.volumeAvg.length > 0) });
     });
     for (let i = 0; i < bag.ma.length; i++) {
       const series = model.mas[i];
@@ -279,8 +307,9 @@ export function ChartStage(props: StageProps) {
     guard("bmsbEma", () => applyLine(bag.bmsbEma, model.bmsbEma, colors.bmsbEma, colors.bmsbEmaWidth, settingsVisible.bmsbEma));
     guard("vwap", () => applyLine(bag.vwap, model.vwap, colors.vwap, colors.vwapWidth, settingsVisible.vwap));
     guard("scale", () => {
+      const volumeOn = props.marketSurge?.showVolume ? true : settingsVisible.volume;
       bag.chart.priceScale("right").applyOptions({
-        scaleMargins: { top: 0.08, bottom: settingsVisible.volume ? 0.22 : 0.08 },
+        scaleMargins: { top: 0.08, bottom: volumeOn ? 0.22 : 0.08 },
         mode: props.logScale ? bag.lwc.PriceScaleMode.Logarithmic : bag.lwc.PriceScaleMode.Normal,
       });
       bag.chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 }, mode: bag.lwc.PriceScaleMode.Normal });
@@ -317,7 +346,7 @@ export function ChartStage(props: StageProps) {
       );
     });
     paintRef.current();
-  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale, props.homilyGcand, props.profileVisible]);
+  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale, props.homilyGcand, props.profileVisible, props.marketSurge]);
 
   useEffect(() => {
     const bag = bagRef.current;
@@ -380,6 +409,12 @@ export function ChartStage(props: StageProps) {
     if (current.homilySqueeze.length > 0) paintSqueezeZones(ctx, current.homilySqueeze, p);
     if (current.homilyHvn.length > 0) paintHvnRays(ctx, current.homilyHvn, p);
     if (current.homilyCyq) paintChipDistribution(ctx, current.homilyCyq, p);
+    if (current.marketSurge) {
+      if (current.marketSurge.showPivot) paintPivotBuyZone(ctx, current.marketSurge.zone, true, p);
+      if (current.marketSurge.rs.length > 1) paintRelativeStrength(ctx, current.marketSurge.rs, p);
+      if (current.marketSurge.swings.length > 0) paintSwingLabels(ctx, current.marketSurge.swings, p);
+      if (current.marketSurge.earnings.length > 0) paintEarningsMarkers(ctx, current.marketSurge.earnings, p);
+    }
     if (current.profileVisible && current.profile) {
       paintProfile(
         ctx,
@@ -688,6 +723,7 @@ type ChartBag = {
   chart: import("lightweight-charts").IChartApi;
   candles: import("lightweight-charts").ISeriesApi<"Candlestick">;
   volume: import("lightweight-charts").ISeriesApi<"Histogram">;
+  volumeAvg: import("lightweight-charts").ISeriesApi<"Line">;
   ma: Array<import("lightweight-charts").ISeriesApi<"Line">>;
   conversion: import("lightweight-charts").ISeriesApi<"Line">;
   base: import("lightweight-charts").ISeriesApi<"Line">;

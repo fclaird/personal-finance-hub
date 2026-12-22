@@ -46,6 +46,9 @@ describe("chart prefs defaults", () => {
     assert.equal(prefs.indicators.maVisible, true);
     assert.equal(prefs.indicators.ichimoku.visible, true);
     assert.equal(prefs.indicators.profile.opacity, 85);
+    assert.equal(prefs.chartMode, "standard");
+    assert.equal(prefs.marketSurge.stats, true);
+    assert.equal(prefs.marketSurge.pivot, true);
   });
 });
 

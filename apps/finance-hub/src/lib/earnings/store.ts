@@ -164,6 +164,19 @@ export function upsertMetrics(params: {
   });
 }
 
+/** Indexed lookup of stored earnings dates for one ticker. Empty when none are cached. */
+export function listEarningsDatesForSymbol(symbol: string): string[] {
+  const key = symbol.trim().toUpperCase();
+  if (!key) return [];
+  const db = getDb();
+  const table = db.prepare(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'earnings_events'`).get();
+  if (!table) return [];
+  const rows = db
+    .prepare(`SELECT earnings_date FROM earnings_events WHERE symbol = ? ORDER BY earnings_date ASC`)
+    .all(key) as Array<{ earnings_date: string }>;
+  return rows.map((row) => row.earnings_date).filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date));
+}
+
 export function listEarningsRanked(fromDate: string, toDate: string): EarningsRow[] {
   const db = getDb();
   return db
