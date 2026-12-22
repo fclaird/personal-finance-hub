@@ -7,7 +7,7 @@
     "build": "vite build && node scripts/build-worker.mjs",
     "dev": "vite",
     "lint": "../finance-hub/node_modules/.bin/eslint client/src src test",
-    "test": "tsx --test test/**/*.test.ts client/src/*.test.ts",
+    "test": "tsx --test test/*.test.ts client/src/*.test.ts",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
