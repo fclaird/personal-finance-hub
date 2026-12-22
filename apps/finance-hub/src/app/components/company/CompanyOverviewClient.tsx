@@ -281,20 +281,20 @@ export function CompanyOverviewClient() {
         ? ((last - prevClose) / prevClose) * 100
         : null;
   const ext = quote?.extendedPrice ?? chartMeta?.postMarket?.price ?? chartMeta?.preMarket?.price ?? null;
-  const displayQuote: QuoteLite | null =
-    last != null || quote != null
-      ? {
-          symbol: sym,
-          last,
-          close: prevClose,
-          change: chg,
-          changePercent: chgPct != null ? chgPct / 100 : null,
-          volume: quote?.volume ?? lastBar?.volume ?? null,
-          week52High: quote?.week52High ?? stats?.week52High ?? null,
-          week52Low: quote?.week52Low ?? stats?.week52Low ?? null,
-          extendedPrice: ext,
-        }
-      : null;
+  const displayQuote = useMemo((): QuoteLite | null => {
+    if (last == null && quote == null) return null;
+    return {
+      symbol: sym,
+      last,
+      close: prevClose,
+      change: chg,
+      changePercent: chgPct != null ? chgPct / 100 : null,
+      volume: quote?.volume ?? lastBar?.volume ?? null,
+      week52High: quote?.week52High ?? stats?.week52High ?? null,
+      week52Low: quote?.week52Low ?? stats?.week52Low ?? null,
+      extendedPrice: ext,
+    };
+  }, [last, quote, sym, prevClose, chg, chgPct, lastBar, stats, ext]);
   const exposure = useMemo(() => computeSymbolPageExposure(positions, displayQuote), [positions, displayQuote]);
   const name = profile?.companyName ?? chartMeta?.name ?? quote?.symbol ?? sym;
   const employees = profile?.employees ?? null;

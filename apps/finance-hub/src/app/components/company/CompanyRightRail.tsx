@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { COMPANY_INPUT, COMPANY_LABEL } from "@/app/components/company/companyUi";
@@ -59,6 +60,7 @@ export function CompanyRightRail({
   collapsed: boolean;
   onToggle: () => void;
 }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [book, setBook] = useState<string[]>([]);
   const [watchlist, setWatchlist] = useState<string[]>([]);
@@ -192,7 +194,7 @@ export function CompanyRightRail({
                 event.preventDefault();
                 const next = jumpSymbolFromQuery(rows, query);
                 if (!next) return;
-                window.location.href = companyPageHref(next, tab);
+                router.push(companyPageHref(next, tab));
               }}
             >
               <input
