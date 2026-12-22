@@ -13,5 +13,6 @@ await build({
   target: "es2022",
   alias: {
     "@": path.resolve(app, "../finance-hub/src"),
+    zod: path.resolve(app, "node_modules/zod"),
   },
 });
