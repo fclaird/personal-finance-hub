@@ -12,6 +12,8 @@ import {
 } from "@/lib/companyOverview/mergeFundamentals";
 import { secTtmFromCompanyFacts } from "@/lib/companyOverview/secFacts";
 import type { CompanyEarningsView, CompanyOverviewPayload, CompanyProfileView } from "@/lib/companyOverview/types";
+import { loadForwardConsensus } from "@/lib/companyOverview/forwardConsensus";
+import { upcomingConsensusEstimates } from "@/lib/companyOverview/forwardConsensusParse";
 import { parseYahooCompanyOverview, type YahooCompanyOverview } from "@/lib/companyOverview/yahooParse";
 import { getDb } from "@/lib/db";
 import {
@@ -116,6 +118,8 @@ function localEarningsView(symbol: string): CompanyEarningsView {
     nextTime: upcoming?.time_of_day ?? null,
     epsEstimate: parsed.epsEstimate,
     revenueEstimate: parsed.revenueEstimate,
+    epsEstimateSource: parsed.epsEstimate != null ? "local" : null,
+    revenueEstimateSource: parsed.revenueEstimate != null ? "local" : null,
     history: [],
   };
 }
@@ -143,34 +147,63 @@ async function loadFinnhub(symbol: string): Promise<{
       nextTime: upcoming?.time ?? null,
       epsEstimate: upcoming?.epsEstimated ?? null,
       revenueEstimate: upcoming?.revenueEstimated ?? null,
+      epsEstimateSource: upcoming?.epsEstimated != null ? "finnhub" : null,
+      revenueEstimateSource: upcoming?.revenueEstimated != null ? "finnhub" : null,
       history: prints,
     },
     peers: peers.slice(0, 8),
   };
 }
 
-function mergeEarnings(local: CompanyEarningsView, remote: CompanyEarningsView | null): CompanyEarningsView {
+function mergeEarnings(
+  local: CompanyEarningsView,
+  remote: CompanyEarningsView | null,
+  consensus?: { epsEstimate: number | null; revenueEstimate: number | null; source: string | null },
+): CompanyEarningsView {
+  const epsEstimate = pickNumber(local.epsEstimate, remote?.epsEstimate, consensus?.epsEstimate);
+  const revenueEstimate = pickNumber(local.revenueEstimate, remote?.revenueEstimate, consensus?.revenueEstimate);
+  const epsEstimateSource =
+    local.epsEstimate != null
+      ? local.epsEstimateSource
+      : remote?.epsEstimate != null
+        ? remote.epsEstimateSource
+        : consensus?.epsEstimate != null
+          ? consensus.source
+          : null;
+  const revenueEstimateSource =
+    local.revenueEstimate != null
+      ? local.revenueEstimateSource
+      : remote?.revenueEstimate != null
+        ? remote.revenueEstimateSource
+        : consensus?.revenueEstimate != null
+          ? consensus.source
+          : null;
   return {
     nextDate: local.nextDate ?? remote?.nextDate ?? null,
     nextTime: local.nextTime ?? remote?.nextTime ?? null,
-    epsEstimate: pickNumber(local.epsEstimate, remote?.epsEstimate),
-    revenueEstimate: pickNumber(local.revenueEstimate, remote?.revenueEstimate),
+    epsEstimate,
+    revenueEstimate,
+    epsEstimateSource,
+    revenueEstimateSource,
     history: remote?.history?.length ? remote.history : local.history,
   };
 }
 
 export async function loadCompanyOverview(symbol: string): Promise<CompanyOverviewPayload> {
-  const [schwabResult, yahooResult, secResult, finnhubResult] = await Promise.allSettled([
+  const [schwabResult, yahooResult, secResult, finnhubResult, consensusResult] = await Promise.allSettled([
     withDeadline(PROVIDER_TIMEOUT_MS, () => fetchEnrichedCompanyProfile(symbol)),
     withDeadline(PROVIDER_TIMEOUT_MS, () => loadYahoo(symbol)),
     withDeadline(SEC_TIMEOUT_MS, () => loadSec(symbol)),
     withDeadline(PROVIDER_TIMEOUT_MS, () => loadFinnhub(symbol)),
+    withDeadline(PROVIDER_TIMEOUT_MS, () => loadForwardConsensus(symbol)),
   ]);
 
   const schwab = schwabResult.status === "fulfilled" ? schwabResult.value : null;
   const yahoo = yahooResult.status === "fulfilled" ? yahooResult.value : null;
   const sec = secResult.status === "fulfilled" ? secResult.value : null;
   const finnhub = finnhubResult.status === "fulfilled" ? finnhubResult.value : null;
+  const consensus = consensusResult.status === "fulfilled" ? consensusResult.value : null;
+  const upcoming = upcomingConsensusEstimates(consensus);
 
   const identity = await settledValue(
     withDeadline(4_000, () => resolveIssuerIdentity(symbol, { schwabCompanyName: schwab?.companyName })),
@@ -181,6 +214,8 @@ export async function loadCompanyOverview(symbol: string): Promise<CompanyOvervi
     nextTime: null,
     epsEstimate: null,
     revenueEstimate: null,
+    epsEstimateSource: null,
+    revenueEstimateSource: null,
     history: [],
   };
   let localOk = false;
@@ -216,7 +251,11 @@ export async function loadCompanyOverview(symbol: string): Promise<CompanyOvervi
     symbol,
     profile,
     stats,
-    earnings: mergeEarnings(localEarnings, finnhub?.earnings ?? null),
+    earnings: mergeEarnings(localEarnings, finnhub?.earnings ?? null, {
+      epsEstimate: upcoming.epsEstimate,
+      revenueEstimate: upcoming.revenueEstimate,
+      source: upcoming.source,
+    }),
     filings: sec?.filings ?? [],
     peers: finnhub?.peers ?? [],
     sources: {

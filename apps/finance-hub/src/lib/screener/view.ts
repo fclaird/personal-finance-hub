@@ -1,12 +1,16 @@
 import type Database from "better-sqlite3";
 
+import { peekForwardConsensusMany } from "@/lib/companyOverview/forwardConsensus";
+import { parseCompanyFactsFinancials, type ParsedXbrlFinancials } from "@/lib/companyOverview/secXbrlFinancials";
+import { readXbrlCacheBySymbol } from "@/lib/companyOverview/secXbrlStore";
 import { chooseCited, citedIsBlank } from "@/lib/screener/cited";
+import { buildScreenerForwardMetrics, emptyForwardMetrics } from "@/lib/screener/forwardMetrics";
 import { SCREENER_NAME } from "@/lib/screener/name";
 import { screenerSeedMeta } from "@/lib/screener/seed";
 import { ALPHA_VANTAGE_ENV, FINNHUB_ENV, FMP_ENV } from "@/lib/screener/fetchers";
 import { FIELD_PRIORITY } from "@/lib/screener/sourcesMeta";
 import { loadJointBook } from "@/lib/screener/jointBook";
-import { listObservations, listPresets, listSecurities, listWarEdits } from "@/lib/screener/store";
+import { cacheGet, listObservations, listPresets, listSecurities, listWarEdits } from "@/lib/screener/store";
 import type { Cited, CorrWindow, ScreenerPageData, ScreenerRow, SourceAvailability, StoredObservation } from "@/lib/screener/types";
 import { isStaleAsOf } from "@/lib/screener/secTtm";
 import { CORR_WINDOWS, EMPTY_CITED, corrStorageField } from "@/lib/screener/types";
@@ -48,6 +52,24 @@ function blankWindows(): Record<CorrWindow, Cited> {
   return { "3m": { ...EMPTY_CITED }, "1y": { ...EMPTY_CITED }, "3y": { ...EMPTY_CITED } };
 }
 
+function parsedXbrlForTicker(
+  db: Database.Database,
+  ticker: string,
+  cik: number | null,
+): ParsedXbrlFinancials | null {
+  const cached = readXbrlCacheBySymbol(db, ticker);
+  if (cached) return cached.payload;
+  if (cik == null) return null;
+  const padded = String(Math.trunc(cik)).padStart(10, "0");
+  const factsText = cacheGet(db, `sec:companyfacts:${padded}`, Date.now());
+  if (!factsText) return null;
+  try {
+    return parseCompanyFactsFinancials(JSON.parse(factsText) as unknown);
+  } catch {
+    return null;
+  }
+}
+
 function schwabReady(): SourceAvailability {
   const base = { id: "schwab", label: "Schwab marketdata fundamentals", env: "FINANCE_HUB_PASSPHRASE" };
   const passphrase = process.env.FINANCE_HUB_PASSPHRASE?.trim();
@@ -86,6 +108,11 @@ export function loadScreenerPage(db: Database.Database, now = new Date().toISOSt
     byTicker.set(obs.ticker, list);
   }
   const edits = new Map(listWarEdits(db).map((edit) => [edit.ticker, edit]));
+  const consensusByTicker = peekForwardConsensusMany(
+    securities.map((security) => security.ticker),
+    db,
+  );
+  let consensusCached = 0;
   const rows: ScreenerRow[] = securities.map((security) => {
     const own = byTicker.get(security.ticker) ?? [];
     const corrSpy = blankWindows();
@@ -119,6 +146,26 @@ export function loadScreenerPage(db: Database.Database, now = new Date().toISOSt
         warShown = { ...war, sourceUrl: edit.sourceUrl };
       }
     }
+    const marketCap = choose(own, "market_cap");
+    const peTrailing = choose(own, "pe_trailing");
+    const revenueTtm = choose(own, "revenue_ttm");
+    const epsTtm = choose(own, "eps_ttm");
+    const snapshot = consensusByTicker.get(security.ticker) ?? null;
+    if (snapshot) consensusCached += 1;
+    const xbrl = snapshot ? parsedXbrlForTicker(db, security.ticker, security.cik) : null;
+    const derivedPrice =
+      peTrailing.valueNum != null && epsTtm.valueNum != null && epsTtm.valueNum !== 0
+        ? peTrailing.valueNum * epsTtm.valueNum
+        : null;
+    const forward = snapshot || xbrl
+      ? buildScreenerForwardMetrics({
+          snapshot,
+          xbrl,
+          lastPrice: snapshot?.lastPrice ?? derivedPrice,
+          marketCap: marketCap.valueNum,
+          revenueTtm: revenueTtm.valueNum,
+        })
+      : emptyForwardMetrics();
     return {
       ticker: security.ticker,
       name: security.name,
@@ -128,15 +175,16 @@ export function loadScreenerPage(db: Database.Database, now = new Date().toISOSt
       sector: withVendorPeers(choose(own, "gics_sector"), own, "sector_vendor"),
       industry,
       blurb: choose(own, "blurb"),
-      marketCap: choose(own, "market_cap"),
-      peTrailing: choose(own, "pe_trailing"),
+      marketCap,
+      peTrailing,
       peForward: choose(own, "pe_forward"),
       peg: choose(own, "peg"),
       psTrailing: choose(own, "ps_trailing"),
       psForward: choose(own, "ps_forward"),
       peSchwab: choose(own, "pe_schwab"),
-      revenueTtm: choose(own, "revenue_ttm"),
-      epsTtm: choose(own, "eps_ttm"),
+      revenueTtm,
+      epsTtm,
+      ...forward,
       corrSpy,
       corrQqq,
       corrJoint,
@@ -171,6 +219,10 @@ export function loadScreenerPage(db: Database.Database, now = new Date().toISOSt
       note: jointBook.note,
       positionsAsOf: jointBook.positionsAsOf,
       stockOnly: jointBook.stockOnly,
+    },
+    forwardConsensus: {
+      cached: consensusCached,
+      missing: Math.max(0, rows.length - consensusCached),
     },
     generatedAt: now,
   };

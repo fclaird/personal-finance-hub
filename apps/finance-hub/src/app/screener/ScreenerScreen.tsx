@@ -2,9 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
+import { CompanyRightRail } from "@/app/components/company/CompanyRightRail";
 import { PAGE_FRAME } from "@/app/components/pageFrame";
+import type { PriceBar } from "@/lib/companyOverview/rangeReturns";
+import type { CompanyOverviewPayload } from "@/lib/companyOverview/types";
 import { MARKET_CAP_BAND_RULES } from "@/lib/screener/bands";
-import { citationLines, formatCorrelation, formatMarketCap, formatRatio } from "@/lib/screener/display";
+import { citationLines, formatCorrelation, formatMarketCap, formatPctPoints, formatRatio } from "@/lib/screener/display";
 import { applyFilters, EMPTY_FILTERS } from "@/lib/screener/filter";
 import { SCREENER_API, SCREENER_NAME, SCREENER_REFRESH_LIMIT } from "@/lib/screener/name";
 import { screenerCsv } from "@/lib/screener/csv";
@@ -18,7 +21,38 @@ const label = "text-[11px] font-semibold uppercase tracking-wide text-zinc-300";
 const button =
   "rounded-md border border-zinc-400 bg-zinc-950 px-3 py-1.5 text-sm font-semibold text-zinc-100 hover:bg-zinc-900";
 
-type SortKey = "ticker" | "name" | "sector" | "marketCap" | "peTrailing" | "peForward" | "peg" | "psTrailing" | "psForward" | "corrSpy" | "corrQqq" | "corrJoint" | "war" | "sizeRank";
+type SortKey =
+  | "ticker"
+  | "name"
+  | "sector"
+  | "marketCap"
+  | "peTrailing"
+  | "peForward"
+  | "peg"
+  | "psTrailing"
+  | "psForward"
+  | "fwdEpsFy1"
+  | "fwdPe"
+  | "fwdRevFy1"
+  | "fwdRevGrowthPct"
+  | "fwdEbitdaFy1"
+  | "impliedFwdFcf"
+  | "impliedFwdFcfYieldPct"
+  | "corrSpy"
+  | "corrQqq"
+  | "corrJoint"
+  | "war"
+  | "sizeRank";
+
+type QuoteLite = {
+  symbol: string;
+  last: number | null;
+  close: number | null;
+  change: number | null;
+  changePercent: number | null;
+  volume: number | null;
+  extendedPrice?: number | null;
+};
 
 function numOf(cited: Cited): number | null {
   return cited.valueNum;
@@ -44,6 +78,20 @@ function sortValue(row: ScreenerRow, key: SortKey, window: CorrWindow): string |
       return numOf(row.psTrailing);
     case "psForward":
       return numOf(row.psForward);
+    case "fwdEpsFy1":
+      return numOf(row.fwdEpsFy1);
+    case "fwdPe":
+      return numOf(row.fwdPe);
+    case "fwdRevFy1":
+      return numOf(row.fwdRevFy1);
+    case "fwdRevGrowthPct":
+      return numOf(row.fwdRevGrowthPct);
+    case "fwdEbitdaFy1":
+      return numOf(row.fwdEbitdaFy1);
+    case "impliedFwdFcf":
+      return numOf(row.impliedFwdFcf);
+    case "impliedFwdFcfYieldPct":
+      return numOf(row.impliedFwdFcfYieldPct);
     case "corrSpy":
       return numOf(row.corrSpy[window]);
     case "corrQqq":
@@ -121,6 +169,12 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
   const [busy, setBusy] = useState(false);
   const tableFrameRef = useRef<HTMLDivElement>(null);
   const compareFrameRef = useRef<HTMLDivElement>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [overview, setOverview] = useState<CompanyOverviewPayload | null>(null);
+  const [quote, setQuote] = useState<QuoteLite | null>(null);
+  const [bars, setBars] = useState<Array<PriceBar & { volume?: number | null }>>([]);
+  const consensusPolls = useRef(0);
 
   useEffect(() => {
     if (data) return;
@@ -135,6 +189,7 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
           return;
         }
         setData(json);
+        if (!preview && json.rows[0]?.ticker) setPreview(json.rows[0].ticker);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
       }
@@ -142,7 +197,71 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
     return () => {
       cancelled = true;
     };
+  }, [data, preview]);
+
+  useEffect(() => {
+    if (!data || (data.forwardConsensus?.missing ?? 0) <= 0) return;
+    if (consensusPolls.current >= 4) return;
+    const timer = window.setTimeout(() => {
+      consensusPolls.current += 1;
+      void fetch(SCREENER_API)
+        .then((resp) => resp.json() as Promise<ScreenerPageData & { ok?: boolean }>)
+        .then((json) => {
+          if (json.ok === false) return;
+          setData(json);
+        })
+        .catch(() => undefined);
+    }, 4000);
+    return () => window.clearTimeout(timer);
   }, [data]);
+
+  useEffect(() => {
+    if (!preview) return;
+    let cancel = false;
+    void fetch(`/api/terminal/company-overview?symbol=${encodeURIComponent(preview)}`, { cache: "no-store" })
+      .then((r) => r.json() as Promise<CompanyOverviewPayload & { ok?: boolean; error?: string }>)
+      .then((json) => {
+        if (!cancel) setOverview(json.ok === true ? json : null);
+      })
+      .catch(() => {
+        if (!cancel) setOverview(null);
+      });
+    void fetch("/api/quotes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbols: [preview] }),
+    })
+      .then((r) => r.json() as Promise<{ quotes?: QuoteLite[] }>)
+      .then((json) => {
+        if (!cancel) setQuote(json.quotes?.[0] ?? null);
+      })
+      .catch(() => {
+        if (!cancel) setQuote(null);
+      });
+    void fetch(`/api/charts/candles?symbol=${encodeURIComponent(preview)}&interval=1d`, { cache: "no-store" })
+      .then((r) => r.json() as Promise<{ candles?: Array<{ time?: string | number; close?: number; volume?: number | null }> }>)
+      .then((json) => {
+        if (cancel) return;
+        const next: Array<PriceBar & { volume?: number | null }> = [];
+        for (const candle of json.candles ?? []) {
+          const date =
+            typeof candle.time === "string" && /^\d{4}-\d{2}-\d{2}/.test(candle.time)
+              ? candle.time.slice(0, 10)
+              : typeof candle.time === "number"
+                ? new Date(candle.time * 1000).toISOString().slice(0, 10)
+                : null;
+          if (!date || !(typeof candle.close === "number" && candle.close > 0)) continue;
+          next.push({ date, close: candle.close, volume: candle.volume });
+        }
+        setBars(next);
+      })
+      .catch(() => {
+        if (!cancel) setBars([]);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [preview]);
 
   const filtered = useMemo(() => {
     if (!data) return [];
@@ -201,19 +320,39 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
     URL.revokeObjectURL(url);
   }
 
+  const railSymbol = preview ?? filtered[0]?.ticker ?? data?.rows[0]?.ticker ?? "PLTR";
+  const rail = (
+    <CompanyRightRail
+      symbol={railSymbol}
+      overview={overview}
+      quote={quote}
+      bars={bars}
+      collapsed={railCollapsed}
+      onToggle={() => setRailCollapsed((value) => !value)}
+      selectMode="preview"
+      onSelectSymbol={(symbol) => setPreview(symbol)}
+    />
+  );
+
   if (error) {
     return (
-      <div className={PAGE_FRAME}>
-        <h1 className="text-2xl font-semibold text-zinc-100">{SCREENER_NAME}</h1>
-        <p className="text-sm text-zinc-300">{error}</p>
+      <div className="flex w-full flex-col bg-[#0a0a0a] lg:flex-row">
+        <div className={PAGE_FRAME}>
+          <h1 className="text-2xl font-semibold text-zinc-100">{SCREENER_NAME}</h1>
+          <p className="text-sm text-zinc-300">{error}</p>
+        </div>
+        {rail}
       </div>
     );
   }
   if (!data) {
     return (
-      <div className={PAGE_FRAME}>
-        <h1 className="text-2xl font-semibold text-zinc-100">{SCREENER_NAME}</h1>
-        <p className="text-sm text-zinc-300">Loading cited figures.</p>
+      <div className="flex w-full flex-col bg-[#0a0a0a] lg:flex-row">
+        <div className={PAGE_FRAME}>
+          <h1 className="text-2xl font-semibold text-zinc-100">{SCREENER_NAME}</h1>
+          <p className="text-sm text-zinc-300">Loading cited figures.</p>
+        </div>
+        {rail}
       </div>
     );
   }
@@ -223,13 +362,15 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
   const activePreset = data.presets.find((preset) => JSON.stringify(preset.filters) === JSON.stringify(filters));
 
   return (
-    <div className={PAGE_FRAME}>
+    <div className="flex w-full flex-col bg-[#0a0a0a] lg:min-h-0 lg:flex-1 lg:flex-row">
+    <div className={`${PAGE_FRAME} lg:min-h-0 lg:overflow-y-auto`}>
       <style>{`@media print { .screener-no-print { display: none !important; } .screener-cite { display: block !important; color: #111 !important; } body, main { background: #fff !important; color: #111 !important; height: auto !important; overflow: visible !important; } }`}</style>
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-100 print:text-black">{data.name}</h1>
           <p className="mt-1 max-w-3xl text-sm text-zinc-300 print:text-black">
             Analysis only. A cell stays blank unless a source and an as-of date are on file. Forward P/E and forward P/S are consensus estimates.
+            FY+1E figures come from cached FMP annual consensus, with Yahoo +1y as the fallback. Implied FCF (modeled) is Consensus Rev × Trailing SEC FCF Margin.
             Correlation bands use the absolute value: H ≥ 0.50, M 0.25–0.49, L below 0.25.
           </p>
         </div>
@@ -378,6 +519,23 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
           <NumberField label="Fwd P/S max" value={filters.psForwardMax} onChange={(psForwardMax) => setFilters({ ...filters, psForwardMax })} />
         </div>
 
+        <div className="flex flex-wrap items-end gap-3">
+          <NumberField label="Fwd EPS min" value={filters.fwdEpsMin} onChange={(fwdEpsMin) => setFilters({ ...filters, fwdEpsMin })} />
+          <NumberField label="Fwd EPS max" value={filters.fwdEpsMax} onChange={(fwdEpsMax) => setFilters({ ...filters, fwdEpsMax })} />
+          <NumberField label="FY+1E P/E min" value={filters.fwdPeMin} onChange={(fwdPeMin) => setFilters({ ...filters, fwdPeMin })} />
+          <NumberField label="FY+1E P/E max" value={filters.fwdPeMax} onChange={(fwdPeMax) => setFilters({ ...filters, fwdPeMax })} />
+          <NumberField label="Fwd Rev min" value={filters.fwdRevMin} onChange={(fwdRevMin) => setFilters({ ...filters, fwdRevMin })} />
+          <NumberField label="Fwd Rev max" value={filters.fwdRevMax} onChange={(fwdRevMax) => setFilters({ ...filters, fwdRevMax })} />
+          <NumberField label="Fwd Rev gr min" value={filters.fwdRevGrowthMin} onChange={(fwdRevGrowthMin) => setFilters({ ...filters, fwdRevGrowthMin })} />
+          <NumberField label="Fwd Rev gr max" value={filters.fwdRevGrowthMax} onChange={(fwdRevGrowthMax) => setFilters({ ...filters, fwdRevGrowthMax })} />
+          <NumberField label="Fwd EBITDA min" value={filters.fwdEbitdaMin} onChange={(fwdEbitdaMin) => setFilters({ ...filters, fwdEbitdaMin })} />
+          <NumberField label="Fwd EBITDA max" value={filters.fwdEbitdaMax} onChange={(fwdEbitdaMax) => setFilters({ ...filters, fwdEbitdaMax })} />
+          <NumberField label="Impl FCF min" value={filters.impliedFcfMin} onChange={(impliedFcfMin) => setFilters({ ...filters, impliedFcfMin })} />
+          <NumberField label="Impl FCF max" value={filters.impliedFcfMax} onChange={(impliedFcfMax) => setFilters({ ...filters, impliedFcfMax })} />
+          <NumberField label="Impl FCF yld min" value={filters.impliedFcfYieldMin} onChange={(impliedFcfYieldMin) => setFilters({ ...filters, impliedFcfYieldMin })} />
+          <NumberField label="Impl FCF yld max" value={filters.impliedFcfYieldMax} onChange={(impliedFcfYieldMax) => setFilters({ ...filters, impliedFcfYieldMax })} />
+        </div>
+
         <fieldset className="flex flex-col gap-2">
           <legend className={label}>War exposure</legend>
           <div className="flex flex-wrap gap-2">
@@ -422,13 +580,14 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
         {" "}{data.joint.note}
       </p>
 
-      <div ref={tableFrameRef} className="screener-frame max-h-[min(70vh,calc(100dvh-2.5rem))] overflow-auto rounded-lg border print:max-h-none print:overflow-visible">
+      <div ref={tableFrameRef} className="screener-frame max-h-[min(70vh,calc(100dvh-2.5rem))] shrink-0 overflow-auto rounded-lg border print:max-h-none print:overflow-visible">
         <table className="screener-table text-sm">
           <thead>
             <tr className="screener-groups">
               <th className="px-2 pt-2" colSpan={6}>Company</th>
               <th className="screener-split px-2 pt-2" colSpan={5}>Valuation</th>
               <th className="screener-split px-2 pt-2" colSpan={2}>Fundamentals</th>
+              <th className="screener-split px-2 pt-2" colSpan={7}>Forward consensus</th>
               <th className="screener-split px-2 pt-2" colSpan={3}>Correlation</th>
               <th className="px-2 pt-2" colSpan={2} />
             </tr>
@@ -446,6 +605,13 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
               <SortHead label="Fwd P/S" active={sortKey === "psForward"} onClick={() => toggleSort("psForward")} />
               <th className="screener-split p-2">Rev TTM</th>
               <th className="p-2">EPS TTM</th>
+              <SortHead label="Fwd EPS" title="Fwd EPS (FY+1E)" active={sortKey === "fwdEpsFy1"} onClick={() => toggleSort("fwdEpsFy1")} split />
+              <SortHead label="Fwd P/E" title="Last price / FY+1E consensus EPS" active={sortKey === "fwdPe"} onClick={() => toggleSort("fwdPe")} />
+              <SortHead label="Fwd Rev" title="Fwd Rev (FY+1E)" active={sortKey === "fwdRevFy1"} onClick={() => toggleSort("fwdRevFy1")} />
+              <SortHead label="Rev gr %" title="Fwd Rev Growth %" active={sortKey === "fwdRevGrowthPct"} onClick={() => toggleSort("fwdRevGrowthPct")} />
+              <SortHead label="Fwd EBITDA" title="Fwd EBITDA (FY+1E)" active={sortKey === "fwdEbitdaFy1"} onClick={() => toggleSort("fwdEbitdaFy1")} />
+              <SortHead label="Impl FCF" title="Implied FCF (modeled): Consensus Rev × Trailing SEC FCF Margin" active={sortKey === "impliedFwdFcf"} onClick={() => toggleSort("impliedFwdFcf")} />
+              <SortHead label="Impl yld %" title="Implied Fwd FCF Yield % (modeled)" active={sortKey === "impliedFwdFcfYieldPct"} onClick={() => toggleSort("impliedFwdFcfYieldPct")} />
               <SortHead label="SPY" active={sortKey === "corrSpy"} onClick={() => toggleSort("corrSpy")} split />
               <SortHead label="QQQ" active={sortKey === "corrQqq"} onClick={() => toggleSort("corrQqq")} />
               <SortHead label="Joint" title="Corr to Joint" active={sortKey === "corrJoint"} onClick={() => toggleSort("corrJoint")} />
@@ -455,7 +621,12 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
           </thead>
           <tbody>
             {filtered.map((row) => (
-              <tr key={row.ticker} data-selected={selected.includes(row.ticker) ? "true" : "false"} className="align-top">
+              <tr
+                key={row.ticker}
+                data-selected={selected.includes(row.ticker) || preview === row.ticker ? "true" : "false"}
+                className="align-top"
+                onClick={() => setPreview(row.ticker)}
+              >
                 <td className="screener-pin screener-pin-check p-2">
                   <input
                     className="screener-no-print"
@@ -467,7 +638,11 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
                     }}
                   />
                 </td>
-                <td className="screener-pin screener-pin-ticker p-2 font-mono">{row.ticker}</td>
+                <td className="screener-pin screener-pin-ticker p-2 font-mono">
+                  <button type="button" className="font-mono text-cyan-300 hover:underline" onClick={() => setPreview(row.ticker)}>
+                    {row.ticker}
+                  </button>
+                </td>
                 <td className="p-2">{row.name ?? "—"}</td>
                 <td className="p-2"><Cite id={`${row.ticker}:sector`} open={openCite} setOpen={setOpenCite} cited={row.sector} text={row.sector.valueText ?? "—"} /></td>
                 <td className="p-2"><Cite id={`${row.ticker}:ind`} open={openCite} setOpen={setOpenCite} cited={row.industry} text={row.industry.valueText ?? "—"} /></td>
@@ -479,6 +654,33 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
                 <td className="p-2 font-mono"><Cite id={`${row.ticker}:psf`} open={openCite} setOpen={setOpenCite} cited={row.psForward} text={formatRatio(row.psForward.valueNum)} estimate /></td>
                 <td className="screener-split p-2 font-mono"><Cite id={`${row.ticker}:rev`} open={openCite} setOpen={setOpenCite} cited={row.revenueTtm} text={formatMarketCap(row.revenueTtm.valueNum)} /></td>
                 <td className="p-2 font-mono"><Cite id={`${row.ticker}:eps`} open={openCite} setOpen={setOpenCite} cited={row.epsTtm} text={formatRatio(row.epsTtm.valueNum)} /></td>
+                <td className="screener-split p-2 font-mono"><Cite id={`${row.ticker}:feps`} open={openCite} setOpen={setOpenCite} cited={row.fwdEpsFy1} text={formatRatio(row.fwdEpsFy1.valueNum)} estimate /></td>
+                <td className="p-2 font-mono"><Cite id={`${row.ticker}:fpe`} open={openCite} setOpen={setOpenCite} cited={row.fwdPe} text={formatRatio(row.fwdPe.valueNum)} estimate /></td>
+                <td className="p-2 font-mono"><Cite id={`${row.ticker}:frev`} open={openCite} setOpen={setOpenCite} cited={row.fwdRevFy1} text={formatMarketCap(row.fwdRevFy1.valueNum)} estimate /></td>
+                <td className="p-2 font-mono"><Cite id={`${row.ticker}:fgr`} open={openCite} setOpen={setOpenCite} cited={row.fwdRevGrowthPct} text={formatPctPoints(row.fwdRevGrowthPct.valueNum)} estimate /></td>
+                <td className="p-2 font-mono"><Cite id={`${row.ticker}:febitda`} open={openCite} setOpen={setOpenCite} cited={row.fwdEbitdaFy1} text={formatMarketCap(row.fwdEbitdaFy1.valueNum)} estimate /></td>
+                <td className="p-2 font-mono">
+                  <Cite
+                    id={`${row.ticker}:iffcf`}
+                    open={openCite}
+                    setOpen={setOpenCite}
+                    cited={row.impliedFwdFcf}
+                    text={formatMarketCap(row.impliedFwdFcf.valueNum)}
+                    modeled
+                    note="Implied FCF (modeled): Consensus Rev × Trailing SEC FCF Margin. Not Street FCF consensus."
+                  />
+                </td>
+                <td className="p-2 font-mono">
+                  <Cite
+                    id={`${row.ticker}:ifyld`}
+                    open={openCite}
+                    setOpen={setOpenCite}
+                    cited={row.impliedFwdFcfYieldPct}
+                    text={formatPctPoints(row.impliedFwdFcfYieldPct.valueNum)}
+                    modeled
+                    note="Implied FCF (modeled): Consensus Rev × Trailing SEC FCF Margin. Not Street FCF consensus."
+                  />
+                </td>
                 <td className="screener-split p-2 font-mono"><Cite id={`${row.ticker}:spy`} open={openCite} setOpen={setOpenCite} cited={row.corrSpy[filters.corrWindow]} text={formatCorrelation(row.corrSpy[filters.corrWindow].valueNum)} /></td>
                 <td className="p-2 font-mono"><Cite id={`${row.ticker}:qqq`} open={openCite} setOpen={setOpenCite} cited={row.corrQqq[filters.corrWindow]} text={formatCorrelation(row.corrQqq[filters.corrWindow].valueNum)} /></td>
                 <td className="p-2 font-mono"><Cite id={`${row.ticker}:joint`} open={openCite} setOpen={setOpenCite} cited={row.corrJoint[filters.corrWindow]} text={formatCorrelation(row.corrJoint[filters.corrWindow].valueNum)} note={row.corrJoint[filters.corrWindow].valueNum == null ? data.joint.note : null} /></td>
@@ -502,7 +704,7 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
         </table>
       </div>
 
-      <section className="screener-frame rounded-lg border p-4">
+      <section className="screener-frame shrink-0 rounded-lg border p-4">
         <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Compare</h2>
         {compared.length < 2 ? (
           <p className="screener-muted mt-2 text-sm">Select two or more tickers to put them side by side.</p>
@@ -530,6 +732,13 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
                 <CompareRow label="Forward P/S (consensus)" values={compared.map((row) => formatRatio(row.psForward.valueNum))} cites={compared.map((row) => row.psForward)} />
                 <CompareRow label="Revenue TTM" values={compared.map((row) => formatMarketCap(row.revenueTtm.valueNum))} cites={compared.map((row) => row.revenueTtm)} />
                 <CompareRow label="EPS TTM" values={compared.map((row) => formatRatio(row.epsTtm.valueNum))} cites={compared.map((row) => row.epsTtm)} />
+                <CompareRow label="Fwd EPS (FY+1E)" values={compared.map((row) => formatRatio(row.fwdEpsFy1.valueNum))} cites={compared.map((row) => row.fwdEpsFy1)} />
+                <CompareRow label="Fwd P/E" values={compared.map((row) => formatRatio(row.fwdPe.valueNum))} cites={compared.map((row) => row.fwdPe)} />
+                <CompareRow label="Fwd Rev (FY+1E)" values={compared.map((row) => formatMarketCap(row.fwdRevFy1.valueNum))} cites={compared.map((row) => row.fwdRevFy1)} />
+                <CompareRow label="Fwd Rev Growth %" values={compared.map((row) => formatPctPoints(row.fwdRevGrowthPct.valueNum))} cites={compared.map((row) => row.fwdRevGrowthPct)} />
+                <CompareRow label="Fwd EBITDA (FY+1E)" values={compared.map((row) => formatMarketCap(row.fwdEbitdaFy1.valueNum))} cites={compared.map((row) => row.fwdEbitdaFy1)} />
+                <CompareRow label="Implied Fwd FCF (modeled)" values={compared.map((row) => formatMarketCap(row.impliedFwdFcf.valueNum))} cites={compared.map((row) => row.impliedFwdFcf)} />
+                <CompareRow label="Implied Fwd FCF Yield % (modeled)" values={compared.map((row) => formatPctPoints(row.impliedFwdFcfYieldPct.valueNum))} cites={compared.map((row) => row.impliedFwdFcfYieldPct)} />
                 <CompareRow label="Schwab P/E (basis unstated)" values={compared.map((row) => formatRatio(row.peSchwab.valueNum))} cites={compared.map((row) => row.peSchwab)} />
                 <CompareRow label={`SPY ${filters.corrWindow}`} values={compared.map((row) => formatCorrelation(row.corrSpy[filters.corrWindow].valueNum))} cites={compared.map((row) => row.corrSpy[filters.corrWindow])} />
                 <CompareRow label={`QQQ ${filters.corrWindow}`} values={compared.map((row) => formatCorrelation(row.corrQqq[filters.corrWindow].valueNum))} cites={compared.map((row) => row.corrQqq[filters.corrWindow])} />
@@ -543,7 +752,10 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
       <p className="text-xs text-zinc-300 print:text-black">
         Market-cap bands are screen definitions: mega ≥ $200B, large $10B–$200B, mid $2B–$10B, small $300M–$2B, micro below $300M.
         Size rank is the order of cited market caps.
+        Implied FCF (modeled) is Consensus Rev × Trailing SEC FCF Margin, not Street FCF consensus.
       </p>
+    </div>
+    {rail}
     </div>
   );
 }
@@ -583,6 +795,7 @@ function Cite({
   cited,
   text,
   estimate,
+  modeled,
   unverified,
   note,
 }: {
@@ -592,6 +805,7 @@ function Cite({
   cited: Cited;
   text: string;
   estimate?: boolean;
+  modeled?: boolean;
   unverified?: boolean;
   note?: string | null;
 }) {
@@ -609,6 +823,7 @@ function Cite({
       >
         {text}
         {estimate && text !== "—" ? <span className="screener-muted ml-1 text-[10px] uppercase tracking-wide">cons.</span> : null}
+        {modeled && text !== "—" ? <span className="ml-1 text-[10px] uppercase tracking-wide text-amber-200">modeled</span> : null}
         {cited.singleSource && text !== "—" ? <sup className="screener-muted ml-0.5">1</sup> : null}
         {cited.disagreement ? <sup className="screener-mark ml-0.5">≠</sup> : null}
         {unverified && text !== "—" ? <sup className="screener-muted ml-0.5">?</sup> : null}

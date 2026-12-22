@@ -1,5 +1,13 @@
 import { withDeadline } from "@/lib/async/deadline";
 import { buildAnnualEpsSeries, buildQuarterlyEpsSeries, type EpsPoint } from "@/lib/companyOverview/epsSeries";
+import { loadForwardConsensus, type LoadedForwardConsensus } from "@/lib/companyOverview/forwardConsensus";
+import {
+  impliedFcfSeries,
+  trailingFcfMargin,
+  yahooPeriod,
+  type ImpliedFcfPoint,
+} from "@/lib/companyOverview/forwardConsensusParse";
+import { trailingFcfFromXbrl } from "@/lib/companyOverview/trailingFcf";
 import {
   emptyParsedFinancials,
   parseCompanyFactsFinancials,
@@ -35,7 +43,10 @@ export type CompanyFinancialsPayload = {
   quarterly: FinancialPeriod[];
   epsAnnual: EpsPoint[];
   epsQuarterly: EpsPoint[];
-  sources: { sec: boolean; cache: boolean; finnhub: boolean };
+  sources: { sec: boolean; cache: boolean; finnhub: boolean; fmp: boolean; yahoo: boolean };
+  forward: LoadedForwardConsensus | null;
+  trailingFcfMargin: number | null;
+  impliedFcf: ImpliedFcfPoint[];
 };
 
 const refreshInFlight = new Set<string>();
@@ -108,7 +119,12 @@ function payloadFromParsed(opts: {
   stale: boolean;
   cache: boolean;
   history: FinnhubEarningsHistoryItem[];
+  forward: LoadedForwardConsensus | null;
 }): CompanyFinancialsPayload {
+  const trailing = trailingFcfFromXbrl(opts.parsed);
+  const margin = trailingFcfMargin(trailing.freeCashFlow, trailing.revenue);
+  const annual = opts.parsed.annual;
+  const quarterly = opts.parsed.quarterly;
   return {
     ok: true,
     symbol: opts.symbol,
@@ -116,16 +132,86 @@ function payloadFromParsed(opts: {
     entityName: opts.parsed.entityName,
     fetchedAt: opts.fetchedAt,
     stale: opts.stale,
-    annual: opts.parsed.annual,
-    quarterly: opts.parsed.quarterly,
-    epsAnnual: buildAnnualEpsSeries(opts.parsed.annual, opts.history),
-    epsQuarterly: buildQuarterlyEpsSeries(opts.parsed.quarterly, opts.history),
+    annual,
+    quarterly,
+    epsAnnual: appendForwardAnnualEps(buildAnnualEpsSeries(annual, opts.history), opts.forward),
+    epsQuarterly: appendForwardQuarterlyEps(buildQuarterlyEpsSeries(quarterly, opts.history), opts.forward),
     sources: {
-      sec: opts.parsed.annual.length > 0 || opts.parsed.quarterly.length > 0,
+      sec: annual.length > 0 || quarterly.length > 0,
       cache: opts.cache,
       finnhub: opts.history.length > 0,
+      fmp: Boolean(opts.forward?.sources.fmp),
+      yahoo: Boolean(opts.forward?.sources.yahoo),
     },
+    forward: opts.forward,
+    trailingFcfMargin: margin,
+    impliedFcf: impliedFcfSeries(opts.forward?.fmpAnnual ?? [], margin, opts.forward?.yahooTrend ?? []),
   };
+}
+
+function appendForwardAnnualEps(history: EpsPoint[], forward: LoadedForwardConsensus | null): EpsPoint[] {
+  if (!forward) return history;
+  const extra: EpsPoint[] = [];
+  for (const row of forward.fmpAnnual.slice(0, 3)) {
+    extra.push({
+      label: row.label || row.date,
+      periodEnd: row.date,
+      fy: row.fiscalYear,
+      fp: "FY",
+      actual: null,
+      estimate: row.epsAvg,
+      surprisePct: null,
+      result: null,
+      estimateLow: row.epsLow,
+      estimateHigh: row.epsHigh,
+      numAnalysts: row.numAnalystsEps,
+      forward: true,
+    });
+  }
+  if (extra.length === 0) {
+    const yahoo = yahooPeriod(forward.yahooTrend, "+1y");
+    if (yahoo?.eps.avg != null) {
+      extra.push({
+        label: "FY+1E",
+        periodEnd: yahoo.endDate,
+        fy: null,
+        fp: "FY",
+        actual: null,
+        estimate: yahoo.eps.avg,
+        surprisePct: null,
+        result: null,
+        estimateLow: yahoo.eps.low,
+        estimateHigh: yahoo.eps.high,
+        numAnalysts: yahoo.eps.numAnalysts,
+        forward: true,
+      });
+    }
+  }
+  return [...history, ...extra];
+}
+
+function appendForwardQuarterlyEps(history: EpsPoint[], forward: LoadedForwardConsensus | null): EpsPoint[] {
+  if (!forward) return history;
+  const extra: EpsPoint[] = [];
+  for (const period of ["0q", "+1q"] as const) {
+    const row = yahooPeriod(forward.yahooTrend, period);
+    if (!row || (row.eps.avg == null && row.eps.low == null && row.eps.high == null)) continue;
+    extra.push({
+      label: period === "0q" ? "Q0E" : "Q+1E",
+      periodEnd: row.endDate,
+      fy: null,
+      fp: period,
+      actual: null,
+      estimate: row.eps.avg,
+      surprisePct: null,
+      result: null,
+      estimateLow: row.eps.low,
+      estimateHigh: row.eps.high,
+      numAnalysts: row.eps.numAnalysts,
+      forward: true,
+    });
+  }
+  return [...history, ...extra];
 }
 
 /**
@@ -133,6 +219,22 @@ function payloadFromParsed(opts: {
  * Fresh cache returns immediately. Stale cache returns immediately and refreshes in the background.
  * A miss waits on SEC with a deadline, then falls back to any stored row.
  */
+async function loadForwardForFinancials(
+  symbol: string,
+  parsed: ParsedXbrlFinancials,
+): Promise<LoadedForwardConsensus | null> {
+  const trailing = trailingFcfFromXbrl(parsed);
+  try {
+    return await loadForwardConsensus(symbol, {
+      lastReportedEnd: trailing.lastReportedEnd,
+      lastReportedFy: trailing.lastReportedFy,
+    });
+  } catch (e) {
+    logError("forward_consensus_financials", e);
+    return null;
+  }
+}
+
 export async function loadCompanyFinancials(symbol: string): Promise<CompanyFinancialsPayload> {
   const db = getDb();
   const historyPromise = loadFinnhubHistory(symbol);
@@ -144,6 +246,7 @@ export async function loadCompanyFinancials(symbol: string): Promise<CompanyFina
 
   if (cached) {
     const freshness = cacheFreshness(cached, now);
+    const forward = await loadForwardForFinancials(symbol, cached.payload);
     if (freshness === "fresh") {
       return payloadFromParsed({
         symbol,
@@ -153,6 +256,7 @@ export async function loadCompanyFinancials(symbol: string): Promise<CompanyFina
         stale: false,
         cache: true,
         history,
+        forward,
       });
     }
     if (cik10) scheduleRefresh(symbol, cik10);
@@ -169,6 +273,7 @@ export async function loadCompanyFinancials(symbol: string): Promise<CompanyFina
               stale: false,
               cache: false,
               history,
+              forward: await loadForwardForFinancials(symbol, refreshed),
             });
           }
         } catch (e) {
@@ -183,6 +288,7 @@ export async function loadCompanyFinancials(symbol: string): Promise<CompanyFina
         stale: true,
         cache: true,
         history,
+        forward,
       });
     }
   }
@@ -199,6 +305,7 @@ export async function loadCompanyFinancials(symbol: string): Promise<CompanyFina
           stale: false,
           cache: false,
           history,
+          forward: await loadForwardForFinancials(symbol, parsed),
         });
       }
     } catch (e) {
@@ -206,13 +313,15 @@ export async function loadCompanyFinancials(symbol: string): Promise<CompanyFina
     }
   }
 
+  const empty = emptyParsedFinancials();
   return payloadFromParsed({
     symbol,
     cik: cik10,
-    parsed: emptyParsedFinancials(),
+    parsed: empty,
     fetchedAt: null,
     stale: false,
     cache: false,
     history,
+    forward: await loadForwardForFinancials(symbol, empty),
   });
 }

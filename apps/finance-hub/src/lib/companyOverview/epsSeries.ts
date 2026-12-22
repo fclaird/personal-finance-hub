@@ -11,6 +11,10 @@ export type EpsPoint = {
   estimate: number | null;
   surprisePct: number | null;
   result: BeatMiss | null;
+  estimateLow?: number | null;
+  estimateHigh?: number | null;
+  numAnalysts?: number | null;
+  forward?: boolean;
 };
 
 function finite(v: unknown): number | null {

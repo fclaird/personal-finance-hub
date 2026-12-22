@@ -7,6 +7,7 @@ import { refreshScreener } from "@/lib/screener/refresh";
 import { screenerCsv } from "@/lib/screener/csv";
 import { addUserTicker, deletePreset, savePreset, saveWarEdit } from "@/lib/screener/store";
 import { WAR_RATINGS, type CorrWindow, type ScreenerFilters, type WarRating } from "@/lib/screener/types";
+import { hydrateForwardConsensusNow, scheduleForwardConsensusHydration } from "@/lib/companyOverview/forwardConsensus";
 import { loadScreenerPage } from "@/lib/screener/view";
 
 export const runtime = "nodejs";
@@ -19,6 +20,7 @@ export async function GET(req: Request) {
   try {
     const db = getDb();
     const page = loadScreenerPage(db);
+    scheduleForwardConsensusHydration(page.rows.map((row) => row.ticker));
     const url = new URL(req.url);
     if (url.searchParams.get("format") === "csv") {
       const window = (url.searchParams.get("window") ?? "1y") as CorrWindow;
@@ -44,6 +46,7 @@ export async function POST(req: Request) {
     if (body.op === "refresh") {
       const tickers = Array.isArray(body.tickers) ? body.tickers : [];
       const refresh = await refreshScreener(db, tickers);
+      await hydrateForwardConsensusNow(tickers);
       return NextResponse.json({ ok: true, refresh, ...loadScreenerPage(db) });
     }
     if (body.op === "addTicker") {

@@ -416,8 +416,34 @@ export function CompanyOverviewClient() {
                 <div className="text-sm font-semibold text-zinc-50">Upcoming Earnings</div>
                 <dl className="mt-2">
                   <Stat label="Next date" value={overview?.earnings.nextDate ? formatDisplayDate(overview.earnings.nextDate) : "—"} />
-                  <Stat label="EPS estimate" value={formatMaybeNumber(overview?.earnings.epsEstimate, 2)} />
-                  <Stat label="Revenue estimate" value={formatMaybeUsdCompact(overview?.earnings.revenueEstimate)} />
+                  <Stat
+                    label="EPS estimate"
+                    value={
+                      overview?.earnings.epsEstimate == null
+                        ? "—"
+                        : `${formatMaybeNumber(overview.earnings.epsEstimate, 2)}${
+                            overview.earnings.epsEstimateSource === "yahoo_0q"
+                              ? " · Yahoo 0q"
+                              : overview.earnings.epsEstimateSource === "fmp_annual"
+                                ? " · FMP FY+1E"
+                                : ""
+                          }`
+                    }
+                  />
+                  <Stat
+                    label="Revenue estimate"
+                    value={
+                      overview?.earnings.revenueEstimate == null
+                        ? "—"
+                        : `${formatMaybeUsdCompact(overview.earnings.revenueEstimate)}${
+                            overview.earnings.revenueEstimateSource === "yahoo_0q"
+                              ? " · Yahoo 0q"
+                              : overview.earnings.revenueEstimateSource === "fmp_annual"
+                                ? " · FMP FY+1E"
+                                : ""
+                          }`
+                    }
+                  />
                 </dl>
                 <div className="mt-3 text-xs font-medium text-zinc-300">Recent quarters</div>
                 {overview?.earnings.history?.length ? (

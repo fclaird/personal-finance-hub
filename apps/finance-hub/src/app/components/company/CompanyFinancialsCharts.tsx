@@ -18,6 +18,15 @@ import {
 
 import { COMPANY_CARD, COMPANY_LABEL } from "@/app/components/company/companyUi";
 import type { EpsPoint } from "@/lib/companyOverview/epsSeries";
+import {
+  consensusNetMarginPct,
+  IMPLIED_FCF_FORMULA,
+  IMPLIED_FCF_LABEL,
+  snapshotHasConsensus,
+  yahooPeriod,
+  type ForwardConsensusSnapshot,
+  type ImpliedFcfPoint,
+} from "@/lib/companyOverview/forwardConsensusParse";
 import { buildProfitWaterfall } from "@/lib/companyOverview/financialsWaterfall";
 import { formatMaybeNumber, formatMaybePct, formatMaybeUsdCompact } from "@/lib/companyOverview/format";
 import type { FinancialPeriod } from "@/lib/companyOverview/secXbrlFinancials";
@@ -33,6 +42,28 @@ type FinancialsResponse = {
   epsAnnual?: EpsPoint[];
   epsQuarterly?: EpsPoint[];
   stale?: boolean;
+  forward?: (ForwardConsensusSnapshot & { stale?: boolean }) | null;
+  impliedFcf?: ImpliedFcfPoint[];
+  trailingFcfMargin?: number | null;
+};
+
+type PerfRow = {
+  label: string;
+  periodEnd: string;
+  revenue: number | null;
+  netIncome: number | null;
+  netMarginPct: number | null;
+  forward: boolean;
+};
+
+type CashRow = {
+  label: string;
+  periodEnd: string;
+  totalDebt: number | null;
+  cash: number | null;
+  freeCashFlow: number | null;
+  impliedFcf: number | null;
+  forward: boolean;
 };
 
 const AXIS = { fill: "#e4e4e7", fontSize: 11 };
@@ -48,6 +79,7 @@ const ESTIMATE = "#e4e4e7";
 const WATERFALL_TOTAL = "#22d3ee";
 const WATERFALL_DOWN = "#fb7185";
 const WATERFALL_UP = "#4ade80";
+const IMPLIED_FCF = "#fbbf24";
 
 function ChartTooltip({
   active,
@@ -56,14 +88,29 @@ function ChartTooltip({
   valueKind,
 }: {
   active?: boolean;
-  payload?: Array<{ name?: string; value?: number | string | null; color?: string; dataKey?: string }>;
+  payload?: Array<{
+    name?: string;
+    value?: number | string | null;
+    color?: string;
+    dataKey?: string;
+    payload?: {
+      estimateLow?: number | null;
+      estimateHigh?: number | null;
+      numAnalysts?: number | null;
+      forward?: boolean;
+    };
+  }>;
   label?: string;
   valueKind: "usd" | "eps" | "mixed";
 }) {
   if (!active || !payload?.length) return null;
+  const extra = payload[0]?.payload;
   return (
     <div className="rounded-md border border-zinc-400 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 shadow-lg">
-      <div className="mb-1 font-semibold text-zinc-50">{label}</div>
+      <div className="mb-1 font-semibold text-zinc-50">
+        {label}
+        {extra?.forward ? " · consensus" : ""}
+      </div>
       {payload
         .filter((item, index, list) => {
           const key = String(item.dataKey ?? item.name ?? "");
@@ -87,6 +134,14 @@ function ChartTooltip({
           </div>
         );
       })}
+      {valueKind === "eps" && extra && (extra.estimateLow != null || extra.estimateHigh != null || extra.numAnalysts != null) ? (
+        <div className="mt-1 border-t border-zinc-700 pt-1 text-zinc-300">
+          {extra.estimateLow != null || extra.estimateHigh != null
+            ? `Low–High ${formatMaybeNumber(extra.estimateLow ?? null, 2)} – ${formatMaybeNumber(extra.estimateHigh ?? null, 2)}`
+            : null}
+          {extra.numAnalysts != null ? ` · ${extra.numAnalysts} analysts` : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -116,12 +171,145 @@ function EmptyChart({ message }: { message: string }) {
   return <p className="mt-6 text-sm text-zinc-300">{message}</p>;
 }
 
-function PerformanceChart({ rows, height }: { rows: FinancialPeriod[]; height: number }) {
+function buildPerfRows(
+  periods: FinancialPeriod[],
+  forward: ForwardConsensusSnapshot | null,
+  mode: PeriodMode,
+  includeForward: boolean,
+): PerfRow[] {
+  const hist: PerfRow[] = periods.map((row) => ({
+    label: row.label,
+    periodEnd: row.periodEnd,
+    revenue: row.revenue,
+    netIncome: row.netIncome,
+    netMarginPct: row.netMarginPct,
+    forward: false,
+  }));
+  if (!includeForward || !forward) return hist;
+  if (mode === "annual") {
+    if (forward.fmpAnnual.length > 0) {
+      for (const row of forward.fmpAnnual.slice(0, 3)) {
+        hist.push({
+          label: row.label || row.date,
+          periodEnd: row.date,
+          revenue: row.revenueAvg,
+          netIncome: row.netIncomeAvg,
+          netMarginPct: consensusNetMarginPct(row.netIncomeAvg, row.revenueAvg),
+          forward: true,
+        });
+      }
+      return hist;
+    }
+    const yahoo = yahooPeriod(forward.yahooTrend, "+1y");
+    if (yahoo) {
+      hist.push({
+        label: "FY+1E",
+        periodEnd: yahoo.endDate ?? "FY+1E",
+        revenue: yahoo.revenue.avg,
+        netIncome: null,
+        netMarginPct: null,
+        forward: true,
+      });
+    }
+    return hist;
+  }
+  for (const period of ["0q", "+1q"] as const) {
+    const row = yahooPeriod(forward.yahooTrend, period);
+    if (!row) continue;
+    hist.push({
+      label: period === "0q" ? "Q0E" : "Q+1E",
+      periodEnd: row.endDate ?? period,
+      revenue: row.revenue.avg,
+      netIncome: null,
+      netMarginPct: null,
+      forward: true,
+    });
+  }
+  return hist;
+}
+
+function buildCashRows(
+  periods: FinancialPeriod[],
+  implied: ImpliedFcfPoint[],
+  forward: ForwardConsensusSnapshot | null,
+  mode: PeriodMode,
+  includeForward: boolean,
+): CashRow[] {
+  const hist: CashRow[] = periods.map((row) => ({
+    label: row.label,
+    periodEnd: row.periodEnd,
+    totalDebt: row.totalDebt,
+    cash: row.cash,
+    freeCashFlow: row.freeCashFlow,
+    impliedFcf: null,
+    forward: false,
+  }));
+  if (!includeForward) return hist;
+  if (mode === "annual") {
+    const byLabel = new Map(implied.map((row) => [row.label, row]));
+    const annual = forward?.fmpAnnual ?? [];
+    if (annual.length > 0) {
+      for (const row of annual.slice(0, 3)) {
+        const point = byLabel.get(row.label);
+        hist.push({
+          label: row.label || row.date,
+          periodEnd: row.date,
+          totalDebt: null,
+          cash: null,
+          freeCashFlow: null,
+          impliedFcf: point?.impliedFcf ?? null,
+          forward: true,
+        });
+      }
+      return hist;
+    }
+    const point = implied[0];
+    if (point) {
+      hist.push({
+        label: point.label,
+        periodEnd: point.date ?? point.label,
+        totalDebt: null,
+        cash: null,
+        freeCashFlow: null,
+        impliedFcf: point.impliedFcf,
+        forward: true,
+      });
+    }
+    return hist;
+  }
+  return hist;
+}
+
+function HatchDefs() {
+  return (
+    <defs>
+      <pattern id="fwdRevHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="6" height="6" fill="rgba(34,211,238,0.18)" />
+        <line x1="0" y1="0" x2="0" y2="6" stroke={REVENUE} strokeWidth="2" />
+      </pattern>
+      <pattern id="fwdIncHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="6" height="6" fill="rgba(74,222,128,0.18)" />
+        <line x1="0" y1="0" x2="0" y2="6" stroke={INCOME} strokeWidth="2" />
+      </pattern>
+      <pattern id="fwdEpsHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="6" height="6" fill="rgba(228,228,231,0.16)" />
+        <line x1="0" y1="0" x2="0" y2="6" stroke={ESTIMATE} strokeWidth="2" />
+      </pattern>
+      <pattern id="fwdFcfHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="6" height="6" fill="rgba(251,191,36,0.18)" />
+        <line x1="0" y1="0" x2="0" y2="6" stroke={IMPLIED_FCF} strokeWidth="2" />
+      </pattern>
+    </defs>
+  );
+}
+
+function PerformanceChart({ rows, height }: { rows: PerfRow[]; height: number }) {
   if (rows.length === 0) return <EmptyChart message="No revenue or net income series in SEC XBRL." />;
   return (
     <div className="mt-3 w-full min-w-0" style={{ height }}>
       <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={height} initialDimension={{ width: 480, height }}>
         <ComposedChart data={rows}>
+          <HatchDefs />
           <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
           <XAxis dataKey="label" tick={AXIS} minTickGap={16} />
           <YAxis yAxisId="usd" tick={AXIS} tickFormatter={(v) => formatMaybeUsdCompact(Number(v))} width={56} />
@@ -134,8 +322,26 @@ function PerformanceChart({ rows, height }: { rows: FinancialPeriod[]; height: n
           />
           <Tooltip content={<ChartTooltip valueKind="mixed" />} />
           <Legend wrapperStyle={{ color: "#e4e4e7", fontSize: 12 }} />
-          <Bar yAxisId="usd" dataKey="revenue" name="Revenue" fill={REVENUE} maxBarSize={28} />
-          <Bar yAxisId="usd" dataKey="netIncome" name="Net Income" fill={INCOME} maxBarSize={28} />
+          <Bar yAxisId="usd" dataKey="revenue" name="Revenue" fill={REVENUE} maxBarSize={28}>
+            {rows.map((row) => (
+              <Cell
+                key={`rev-${row.label}`}
+                fill={row.forward ? "url(#fwdRevHatch)" : REVENUE}
+                stroke={row.forward ? REVENUE : undefined}
+                strokeWidth={row.forward ? 1.5 : 0}
+              />
+            ))}
+          </Bar>
+          <Bar yAxisId="usd" dataKey="netIncome" name="Net Income" fill={INCOME} maxBarSize={28}>
+            {rows.map((row) => (
+              <Cell
+                key={`ni-${row.label}`}
+                fill={row.forward ? "url(#fwdIncHatch)" : INCOME}
+                stroke={row.forward ? INCOME : undefined}
+                strokeWidth={row.forward ? 1.5 : 0}
+              />
+            ))}
+          </Bar>
           <Line
             yAxisId="pct"
             type="monotone"
@@ -263,13 +469,24 @@ function WaterfallChart({
   );
 }
 
-function DebtCashChart({ rows, height }: { rows: FinancialPeriod[]; height: number }) {
-  const hasAny = rows.some((row) => row.totalDebt != null || row.cash != null || row.freeCashFlow != null);
+function DebtCashChart({
+  rows,
+  height,
+  showImplied,
+}: {
+  rows: CashRow[];
+  height: number;
+  showImplied: boolean;
+}) {
+  const hasAny = rows.some(
+    (row) => row.totalDebt != null || row.cash != null || row.freeCashFlow != null || (showImplied && row.impliedFcf != null),
+  );
   if (!hasAny) return <EmptyChart message="No debt, cash, or free cash flow figures in SEC XBRL." />;
   return (
     <div className="mt-3 w-full min-w-0" style={{ height }}>
       <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={height} initialDimension={{ width: 480, height }}>
         <BarChart data={rows}>
+          <HatchDefs />
           <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
           <XAxis dataKey="label" tick={AXIS} minTickGap={16} />
           <YAxis tick={AXIS} tickFormatter={(v) => formatMaybeUsdCompact(Number(v))} width={56} />
@@ -278,6 +495,18 @@ function DebtCashChart({ rows, height }: { rows: FinancialPeriod[]; height: numb
           <Bar dataKey="totalDebt" name="Total Debt" fill={DEBT} maxBarSize={22} />
           <Bar dataKey="cash" name="Cash & Equivalents" fill={CASH} maxBarSize={22} />
           <Bar dataKey="freeCashFlow" name="Free Cash Flow" fill={FCF} maxBarSize={22} />
+          {showImplied ? (
+            <Bar dataKey="impliedFcf" name={IMPLIED_FCF_LABEL} fill="url(#fwdFcfHatch)" maxBarSize={22}>
+              {rows.map((row) => (
+                <Cell
+                  key={`ifc-${row.label}`}
+                  fill={row.impliedFcf == null ? "transparent" : "url(#fwdFcfHatch)"}
+                  stroke={IMPLIED_FCF}
+                  strokeWidth={row.impliedFcf == null ? 0 : 1.5}
+                />
+              ))}
+            </Bar>
+          ) : null}
         </BarChart>
       </ResponsiveContainer>
     </div>
@@ -297,8 +526,18 @@ function EpsChart({ rows, height }: { rows: EpsPoint[]; height: number }) {
             <YAxis tick={AXIS} tickFormatter={(v) => Number(v).toFixed(2)} width={44} />
             <Tooltip content={<ChartTooltip valueKind="eps" />} />
             <Legend wrapperStyle={{ color: "#e4e4e7", fontSize: 12 }} />
+            <HatchDefs />
             <Bar dataKey="actual" name="Reported EPS" fill={ACTUAL} maxBarSize={22} />
-            <Bar dataKey="estimate" name="Consensus Estimate" fill={ESTIMATE} maxBarSize={22} />
+            <Bar dataKey="estimate" name="Consensus Estimate" fill={ESTIMATE} maxBarSize={22}>
+              {rows.map((row) => (
+                <Cell
+                  key={`eps-${row.label}`}
+                  fill={row.forward ? "url(#fwdEpsHatch)" : ESTIMATE}
+                  stroke={row.forward ? ESTIMATE : undefined}
+                  strokeWidth={row.forward ? 1.5 : 0}
+                />
+              ))}
+            </Bar>
           </ComposedChart>
         </ResponsiveContainer>
       </div>
@@ -337,6 +576,8 @@ export function CompanyFinancialsCharts({
   const [data, setData] = useState<FinancialsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [waterfallEnd, setWaterfallEnd] = useState<string | null>(null);
+  const [includeForward, setIncludeForward] = useState(true);
+  const [showImpliedFcf, setShowImpliedFcf] = useState(true);
 
   useEffect(() => {
     let cancel = false;
@@ -359,8 +600,22 @@ export function CompanyFinancialsCharts({
     };
   }, [symbol]);
 
-  const periods = mode === "annual" ? data?.annual ?? [] : data?.quarterly ?? [];
-  const eps = mode === "annual" ? data?.epsAnnual ?? [] : data?.epsQuarterly ?? [];
+  const periods = useMemo(
+    () => (mode === "annual" ? data?.annual ?? [] : data?.quarterly ?? []),
+    [mode, data?.annual, data?.quarterly],
+  );
+  const epsAll = mode === "annual" ? data?.epsAnnual ?? [] : data?.epsQuarterly ?? [];
+  const hasForward = snapshotHasConsensus(data?.forward ?? null);
+  const showForward = includeForward && hasForward;
+  const eps = showForward ? epsAll : epsAll.filter((row) => !row.forward);
+  const perfRows = useMemo(
+    () => buildPerfRows(periods, data?.forward ?? null, mode, showForward),
+    [periods, data?.forward, mode, showForward],
+  );
+  const cashRows = useMemo(
+    () => buildCashRows(periods, data?.impliedFcf ?? [], data?.forward ?? null, mode, showForward && showImpliedFcf),
+    [periods, data?.impliedFcf, data?.forward, mode, showForward, showImpliedFcf],
+  );
   const height = compact ? 180 : 240;
   const lastPeriodEnd = periods[periods.length - 1]?.periodEnd ?? null;
   const selectedWaterfallEnd =
@@ -378,6 +633,15 @@ export function CompanyFinancialsCharts({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <PeriodToggle mode={mode} onChange={setMode} />
+          <label className="flex items-center gap-2 rounded-full border border-zinc-400 bg-zinc-900 px-3 py-1 text-xs text-zinc-100">
+            <input
+              type="checkbox"
+              checked={includeForward && hasForward}
+              disabled={!hasForward}
+              onChange={(event) => setIncludeForward(event.target.checked)}
+            />
+            Include Forward Estimates
+          </label>
           {compact ? (
             <Link href={companyPageHref(symbol, "financials")} className="text-xs font-semibold text-cyan-300 hover:underline">
               Full financials →
@@ -389,8 +653,11 @@ export function CompanyFinancialsCharts({
       <div className={"grid gap-4 " + (compact ? "lg:grid-cols-2" : "lg:grid-cols-2")}>
         <div className={COMPANY_CARD}>
           <div className="text-sm font-semibold text-zinc-50">Performance</div>
-          <p className={COMPANY_LABEL}>Revenue, net income, and net margin</p>
-          <PerformanceChart rows={periods} height={height} />
+          <p className={COMPANY_LABEL}>
+            Revenue, net income, and net margin
+            {showForward ? " · hatched bars are FY consensus, not reported actuals" : ""}
+          </p>
+          <PerformanceChart rows={perfRows} height={height} />
         </div>
         <div className={COMPANY_CARD}>
           <div className="text-sm font-semibold text-zinc-50">Revenue to Profit Conversion</div>
@@ -398,13 +665,37 @@ export function CompanyFinancialsCharts({
           <WaterfallChart rows={periods} selectedEnd={selectedWaterfallEnd} onSelect={setWaterfallEnd} height={height} />
         </div>
         <div className={COMPANY_CARD}>
-          <div className="text-sm font-semibold text-zinc-50">Debt vs Free Cash Flow vs Cash</div>
-          <p className={COMPANY_LABEL}>Balance sheet cash and debt with free cash flow</p>
-          <DebtCashChart rows={periods} height={height} />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold text-zinc-50">Debt vs Free Cash Flow vs Cash</div>
+              <p className={COMPANY_LABEL}>Balance sheet cash and debt with free cash flow</p>
+            </div>
+            <label
+              className="flex items-center gap-2 rounded-full border border-zinc-400 bg-zinc-900 px-3 py-1 text-xs text-zinc-100"
+              title={IMPLIED_FCF_FORMULA}
+            >
+              <input
+                type="checkbox"
+                checked={showImpliedFcf && hasForward}
+                disabled={!hasForward}
+                onChange={(event) => setShowImpliedFcf(event.target.checked)}
+              />
+              {IMPLIED_FCF_LABEL}
+            </label>
+          </div>
+          {showImpliedFcf && hasForward ? (
+            <p className="mt-1 text-xs text-amber-200">
+              {IMPLIED_FCF_LABEL}: {IMPLIED_FCF_FORMULA}. This is not Street FCF consensus.
+            </p>
+          ) : null}
+          <DebtCashChart rows={cashRows} height={height} showImplied={showImpliedFcf && showForward} />
         </div>
         <div className={COMPANY_CARD}>
           <div className="text-sm font-semibold text-zinc-50">EPS — Actual vs Estimate</div>
-          <p className={COMPANY_LABEL}>Reported diluted EPS against consensus</p>
+          <p className={COMPANY_LABEL}>
+            Reported diluted EPS against consensus
+            {showForward ? " · forward bars show Low–High and analyst count on hover" : ""}
+          </p>
           <EpsChart rows={eps} height={height} />
         </div>
       </div>

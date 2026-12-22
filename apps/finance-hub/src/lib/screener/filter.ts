@@ -23,6 +23,20 @@ export const EMPTY_FILTERS: ScreenerFilters = {
   psTrailingMax: null,
   psForwardMin: null,
   psForwardMax: null,
+  fwdEpsMin: null,
+  fwdEpsMax: null,
+  fwdPeMin: null,
+  fwdPeMax: null,
+  fwdRevMin: null,
+  fwdRevMax: null,
+  fwdRevGrowthMin: null,
+  fwdRevGrowthMax: null,
+  fwdEbitdaMin: null,
+  fwdEbitdaMax: null,
+  impliedFcfMin: null,
+  impliedFcfMax: null,
+  impliedFcfYieldMin: null,
+  impliedFcfYieldMax: null,
   warExposure: [],
   requireCited: true,
 };
@@ -45,7 +59,20 @@ function formatCorr(value: number): string {
 }
 
 export function rowHasCitedFigure(row: ScreenerRow): boolean {
-  const numeric = [row.marketCap, row.peTrailing, row.peForward, row.peg, row.psTrailing, row.psForward, row.revenueTtm, row.epsTtm];
+  const numeric = [
+    row.marketCap,
+    row.peTrailing,
+    row.peForward,
+    row.peg,
+    row.psTrailing,
+    row.psForward,
+    row.revenueTtm,
+    row.epsTtm,
+    row.fwdEpsFy1,
+    row.fwdPe,
+    row.fwdRevFy1,
+    row.impliedFwdFcf,
+  ];
   if (numeric.some((cited) => cited.valueNum != null)) return true;
   if (!citedIsBlank(row.war) || !citedIsBlank(row.blurb)) return true;
   for (const window of ["3m", "1y", "3y"] as const) {
@@ -105,6 +132,13 @@ export function matchRow(row: ScreenerRow, filters: ScreenerFilters): MatchResul
     [row.peg, filters.pegMin, filters.pegMax, "PEG", filters.pegMaxInclusive],
     [row.psTrailing, filters.psTrailingMin, filters.psTrailingMax, "Trailing P/S", true],
     [row.psForward, filters.psForwardMin, filters.psForwardMax, "Forward P/S", true],
+    [row.fwdEpsFy1, filters.fwdEpsMin, filters.fwdEpsMax, "Fwd EPS (FY+1E)", true],
+    [row.fwdPe, filters.fwdPeMin, filters.fwdPeMax, "Fwd P/E", true],
+    [row.fwdRevFy1, filters.fwdRevMin, filters.fwdRevMax, "Fwd Rev (FY+1E)", true],
+    [row.fwdRevGrowthPct, filters.fwdRevGrowthMin, filters.fwdRevGrowthMax, "Fwd Rev Growth %", true],
+    [row.fwdEbitdaFy1, filters.fwdEbitdaMin, filters.fwdEbitdaMax, "Fwd EBITDA (FY+1E)", true],
+    [row.impliedFwdFcf, filters.impliedFcfMin, filters.impliedFcfMax, "Implied Fwd FCF (modeled)", true],
+    [row.impliedFwdFcfYieldPct, filters.impliedFcfYieldMin, filters.impliedFcfYieldMax, "Implied Fwd FCF Yield %", true],
   ];
   for (const [cited, min, max, label, maxInclusive] of ratioChecks) {
     if (min == null && max == null) continue;

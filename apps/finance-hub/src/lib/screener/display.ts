@@ -17,6 +17,12 @@ export function formatRatio(value: number | null): string {
   return value.toFixed(2);
 }
 
+export function formatPctPoints(value: number | null): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${value.toFixed(1)}%`;
+}
+
 export function formatCorrelation(value: number | null): string {
   if (value == null || !Number.isFinite(value)) return "—";
   const band = correlationBand(value);
@@ -49,6 +55,9 @@ export function citationLines(cited: Cited): string[] {
   const growth = cited.meta?.growthRateLabel;
   if (typeof growth === "string") lines.push(`PEG growth rate: ${growth}`);
   if (cited.meta?.estimate === true) lines.push("Consensus estimate.");
+  if (cited.meta?.modeled === true) {
+    lines.push("Implied FCF (modeled). Not Street FCF consensus.");
+  }
   if (cited.meta?.shortHistory === true) {
     const note = typeof cited.meta.historyNote === "string" ? cited.meta.historyNote : "History is shorter than the window.";
     lines.push(note);
