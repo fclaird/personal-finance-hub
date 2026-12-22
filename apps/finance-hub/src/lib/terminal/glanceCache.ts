@@ -43,15 +43,36 @@ export function resetGlanceWarmClock(): void {
 
 const glanceWarmInFlight = new WeakMap<GlanceWarmClock, Promise<GlanceWarmResult>>();
 let glanceWarmRuns = 0;
+let glanceWarmAbort = false;
+let glanceWarmDeadline = 0;
+
+/** Stop a rebuild after the job watchdog fires so leftover SQLite work cannot keep freezing HTTP. */
+export const GLANCE_WARM_DEADLINE_MS = 110_000;
 
 export function glanceWarmIsRunning(): boolean {
   return glanceWarmRuns > 0;
+}
+
+export function abortGlanceWarm(): void {
+  glanceWarmAbort = true;
+}
+
+export function glanceWarmShouldStop(): boolean {
+  if (glanceWarmRuns <= 0) return false;
+  if (glanceWarmAbort) return true;
+  return glanceWarmDeadline > 0 && Date.now() >= glanceWarmDeadline;
+}
+
+function throwIfGlanceWarmStopped(): void {
+  if (glanceWarmShouldStop()) throw new Error("glance_warm_aborted");
 }
 
 export function resetGlanceWarmForTests(): void {
   resetGlanceWarmClock();
   glanceWarmInFlight.delete(glanceWarmClock);
   glanceWarmRuns = 0;
+  glanceWarmAbort = false;
+  glanceWarmDeadline = 0;
   inflight.clear();
   memoryCache.clear();
 }
@@ -118,22 +139,47 @@ export type GlancePayload = {
   updatedAt: string;
 };
 
-/** Assemble the full quick-glance payload from upstream sources (the expensive fan-out). */
-export async function buildGlancePayload(now: Date = new Date(), flavor: FlavorId = "main"): Promise<GlancePayload> {
+export type GlanceMarketCards = {
+  grid: Awaited<ReturnType<typeof fetchCanonicalGlanceGrid>>;
+  indexItems: UsMarketGlanceItem[];
+  futuresGlanceItems: UsMarketGlanceItem[];
+  alternateGlanceItems: UsMarketGlanceItem[];
+};
+
+/** Market tiles do not depend on flavor. Build them once per warm. */
+export async function buildGlanceMarketCards(now: Date = new Date()): Promise<GlanceMarketCards> {
+  throwIfGlanceWarmStopped();
   await ensureUsMarketIndexBenchmarks();
   await yieldEventLoop();
+  throwIfGlanceWarmStopped();
   const sessionYmd = glanceSessionYmd(now);
   const grid = await fetchCanonicalGlanceGrid(sessionYmd, now);
   await yieldEventLoop();
-  const portfolio = await fetchPortfolioGlanceCard(now, grid, flavor);
-  await yieldEventLoop();
+  throwIfGlanceWarmStopped();
   const indexItems = await fetchUsMarketIndexCards(now, grid);
   await yieldEventLoop();
+  throwIfGlanceWarmStopped();
   const futuresGlanceItems = await fetchRegionalGlanceItems(now);
   await yieldEventLoop();
+  throwIfGlanceWarmStopped();
   const alternateGlanceItems = await fetchGlanceAlternateCards(now, grid);
   await yieldEventLoop();
-  const russell2000 = alternateGlanceItems.find((item) => item.id === "russell2000") ?? null;
+  return { grid, indexItems, futuresGlanceItems, alternateGlanceItems };
+}
+
+/** Assemble the full quick-glance payload from upstream sources (the expensive fan-out). */
+export async function buildGlancePayload(
+  now: Date = new Date(),
+  flavor: FlavorId = "main",
+  market?: GlanceMarketCards,
+): Promise<GlancePayload> {
+  const cards = market ?? (await buildGlanceMarketCards(now));
+  throwIfGlanceWarmStopped();
+  const sessionYmd = glanceSessionYmd(now);
+  const portfolio = await fetchPortfolioGlanceCard(now, cards.grid, flavor);
+  await yieldEventLoop();
+  throwIfGlanceWarmStopped();
+  const russell2000 = cards.alternateGlanceItems.find((item) => item.id === "russell2000") ?? null;
   const session = usEquitySessionStatus(now);
   const chartCtx = glanceChartContext(now);
   const sessionLabel = formatGlanceSessionLabel(sessionYmd);
@@ -146,9 +192,9 @@ export async function buildGlancePayload(now: Date = new Date(), flavor: FlavorI
       sessionLabel,
       showingPriorSession: glanceSessionUsesPriorDay(now),
     },
-    items: [portfolio, ...indexItems],
-    alternateGlanceItems,
-    futuresGlanceItems: russell2000 ? [...futuresGlanceItems, russell2000] : futuresGlanceItems,
+    items: [portfolio, ...cards.indexItems],
+    alternateGlanceItems: cards.alternateGlanceItems,
+    futuresGlanceItems: russell2000 ? [...cards.futuresGlanceItems, russell2000] : cards.futuresGlanceItems,
     updatedAt: now.toISOString(),
   };
 }
@@ -388,13 +434,20 @@ function inflightKey(flavor: FlavorId, sessionYmd: string): string {
   return `${flavor}:${sessionYmd}`;
 }
 
-async function rebuildAndStore(now: Date, sessionYmd: string, flavor: FlavorId): Promise<GlancePayload> {
+async function rebuildAndStore(
+  now: Date,
+  sessionYmd: string,
+  flavor: FlavorId,
+  market?: GlanceMarketCards,
+): Promise<GlancePayload> {
   const key = inflightKey(flavor, sessionYmd);
   const existing = inflight.get(key);
   if (existing) return existing;
   const p = (async () => {
-    const payload = await buildGlancePayload(now, flavor);
+    throwIfGlanceWarmStopped();
+    const payload = await buildGlancePayload(now, flavor, market);
     await yieldEventLoop();
+    throwIfGlanceWarmStopped();
     try {
       await writeCacheRowYielding(getDb(), glanceCacheKey(flavor), sessionYmd, payload);
     } catch (e) {
@@ -446,6 +499,23 @@ export async function getGlancePayloadCached(now: Date = new Date(), flavor: Fla
   if (glanceWarmIsRunning() || inflight.has(inflightKey(flavor, sessionYmd))) {
     const pending = inflight.get(inflightKey(flavor, sessionYmd));
     if (pending) return pending;
+    const started = Date.now();
+    while (glanceWarmIsRunning() && Date.now() - started < 2_000) {
+      await yieldEventLoop();
+      const memoryNow = memoryPayload(cacheKey);
+      if (memoryNow) return memoryNow.payload;
+      const waiting = inflight.get(inflightKey(flavor, sessionYmd));
+      if (waiting) return waiting;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const memoryAfterWait = memoryPayload(cacheKey);
+    if (memoryAfterWait) return memoryAfterWait.payload;
+    const staleAfterWait = readLatestCacheRow(db, cacheKey);
+    const stalePayload = staleAfterWait ? parsePayload(staleAfterWait) : null;
+    if (stalePayload) {
+      rememberPayload(cacheKey, staleAfterWait!.session_ymd, stalePayload);
+      return stalePayload;
+    }
   }
   return rebuildAndStore(now, sessionYmd, flavor);
 }
@@ -477,8 +547,11 @@ async function pauseWhileSchedulerTickRuns(): Promise<void> {
 }
 
 async function warmGlanceCacheOnce(now: Date, deps: GlanceWarmDeps): Promise<GlanceWarmResult> {
+  glanceWarmAbort = false;
+  glanceWarmDeadline = Date.now() + GLANCE_WARM_DEADLINE_MS;
   await yieldEventLoop();
   await pauseWhileSchedulerTickRuns();
+  throwIfGlanceWarmStopped();
   const db = deps.db ?? getDb();
   const clock = deps.clock ?? glanceWarmClock;
   const rth = deps.rth ?? isUsEquityRegularSessionOpen(now);
@@ -490,20 +563,25 @@ async function warmGlanceCacheOnce(now: Date, deps: GlanceWarmDeps): Promise<Gla
   clock.lastAt = now.getTime();
   const build = deps.build;
   let stored = 0;
+  let market: GlanceMarketCards | undefined;
   for (const flavor of FLAVOR_IDS) {
     await yieldEventLoop();
     await pauseWhileSchedulerTickRuns();
+    throwIfGlanceWarmStopped();
     try {
       const sessionYmd = glanceSessionYmd(now);
       if (build) {
         const payload = await build(now, flavor);
+        throwIfGlanceWarmStopped();
         await writeCacheRowYielding(db, glanceCacheKey(flavor), sessionYmd, payload);
       } else {
-        await rebuildAndStore(now, sessionYmd, flavor);
+        if (!market) market = await buildGlanceMarketCards(now);
+        await rebuildAndStore(now, sessionYmd, flavor, market);
       }
       stored += 1;
       await yieldEventLoop();
     } catch (e) {
+      if (e instanceof Error && e.message === "glance_warm_aborted") throw e;
       logError("glance_cache_warm", e);
     }
   }
@@ -518,6 +596,7 @@ export async function warmGlanceCache(now: Date = new Date(), deps: GlanceWarmDe
   glanceWarmRuns += 1;
   const pending = warmGlanceCacheOnce(now, deps).finally(() => {
     glanceWarmRuns = Math.max(0, glanceWarmRuns - 1);
+    glanceWarmDeadline = 0;
     if (glanceWarmInFlight.get(clock) === pending) glanceWarmInFlight.delete(clock);
   });
   glanceWarmInFlight.set(clock, pending);

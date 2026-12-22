@@ -179,6 +179,35 @@ function pointsInSession(
   return out;
 }
 
+async function pointsInSessionYielding(
+  db: Database.Database,
+  accountIds: readonly string[],
+  sessionYmd: string,
+): Promise<SchwabValuePoint[]> {
+  if (accountIds.length === 0) return [];
+  const { startIso, endIso } = nySessionBoundsIso(sessionYmd);
+  const stmt = db.prepare(
+    `
+    SELECT account_id, as_of, equity_value
+    FROM account_value_points
+    WHERE account_id = ? AND as_of >= ? AND as_of < ?
+    ORDER BY as_of ASC
+  `,
+  );
+  const out: SchwabValuePoint[] = [];
+  for (const accountId of accountIds) {
+    const rows = stmt.all(accountId, startIso, endIso) as SchwabValuePoint[];
+    for (const row of rows) {
+      const ts = Date.parse(row.as_of);
+      if (!Number.isFinite(ts) || !Number.isFinite(row.equity_value)) continue;
+      if (isoDateInUsEastern(ts) !== sessionYmd) continue;
+      out.push(row);
+    }
+    await yieldEventLoop();
+  }
+  return out;
+}
+
 function latestPointBeforeSession(
   db: Database.Database,
   accountId: string,
@@ -254,8 +283,7 @@ export function externalMarketValueFromDb(db: Database.Database, priorSessionYmd
     .prepare(
       `
       SELECT COALESCE(SUM(${POSITION_MARKET_VALUE_SQL}), 0) AS mv
-      FROM holding_snapshots hs
-      JOIN accounts a ON a.id = hs.account_id
+      FROM accounts a
       ${latestSnapshotPerAccountJoinSql("hs")}
       JOIN positions p ON p.snapshot_id = hs.id
       WHERE a.id NOT LIKE 'schwab_%'
@@ -431,8 +459,7 @@ export async function resolveExternalMarketValue(
       .prepare(
         `
       SELECT hs.id AS snapshot_id
-      FROM holding_snapshots hs
-      JOIN accounts a ON a.id = hs.account_id
+      FROM accounts a
       ${latestSnapshotPerAccountJoinSql("hs")}
       WHERE a.id NOT LIKE 'schwab_%'
         AND ${allSyncedAccountsWhereSql(flavor, "a")}
@@ -610,13 +637,9 @@ export function resolveStoredSchwabBaseline(
 }
 
 /** Intraday Schwab liquidation totals for one NY session day (for portfolio sparklines). */
-export function schwabIntradayTotalsFromDb(
-  db: Database.Database,
-  sessionYmd: string,
-  flavor: FlavorId = "main",
-): Array<{ asOf: string; tsMs: number; total: number }> {
+function totalsFromSessionPoints(rows: SchwabValuePoint[]): Array<{ asOf: string; tsMs: number; total: number }> {
   const byAsOf = new Map<string, number>();
-  for (const row of pointsInSession(db, listSchwabAccountIds(db, flavor), sessionYmd)) {
+  for (const row of rows) {
     byAsOf.set(row.as_of, (byAsOf.get(row.as_of) ?? 0) + row.equity_value);
   }
   return [...byAsOf.entries()]
@@ -628,6 +651,22 @@ export function schwabIntradayTotalsFromDb(
       total,
     }))
     .filter((row) => Number.isFinite(row.tsMs));
+}
+
+export function schwabIntradayTotalsFromDb(
+  db: Database.Database,
+  sessionYmd: string,
+  flavor: FlavorId = "main",
+): Array<{ asOf: string; tsMs: number; total: number }> {
+  return totalsFromSessionPoints(pointsInSession(db, listSchwabAccountIds(db, flavor), sessionYmd));
+}
+
+export async function schwabIntradayTotalsFromDbYielding(
+  db: Database.Database,
+  sessionYmd: string,
+  flavor: FlavorId = "main",
+): Promise<Array<{ asOf: string; tsMs: number; total: number }>> {
+  return totalsFromSessionPoints(await pointsInSessionYielding(db, listSchwabAccountIds(db, flavor), sessionYmd));
 }
 
 export async function resolvePortfolioAccountTotals(

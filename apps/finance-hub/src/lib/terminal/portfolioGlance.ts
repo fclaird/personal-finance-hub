@@ -11,7 +11,7 @@ import type { FlavorId } from "@/lib/flavor";
 import {
   priorNySessionYmd,
   resolvePortfolioAccountTotals,
-  schwabIntradayTotalsFromDb,
+  schwabIntradayTotalsFromDbYielding,
 } from "@/lib/terminal/portfolioAccountTotals";
 import { loadPortfolioQuoteDayPct, presentPortfolioDayChange } from "@/lib/terminal/portfolioDayMove";
 import { selectPortfolioSessionValuation } from "@/lib/terminal/portfolioSessionValuation";
@@ -324,7 +324,7 @@ export async function fetchPortfolioGlanceCard(
     if (!totals) return emptyPortfolioCard();
 
     await yieldEventLoop();
-    const intradayTotals = schwabIntradayTotalsFromDb(db, sessionYmd, flavor);
+    const intradayTotals = await schwabIntradayTotalsFromDbYielding(db, sessionYmd, flavor);
     const valuation = selectPortfolioSessionValuation({
       now,
       sessionYmd,

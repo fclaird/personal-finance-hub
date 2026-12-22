@@ -14,8 +14,7 @@ export function getLatestSchwabSnapshotIds(db: Database.Database): string[] {
     .prepare(
       `
       SELECT hs.id AS snapshot_id
-      FROM holding_snapshots hs
-      JOIN accounts a ON a.id = hs.account_id
+      FROM accounts a
       ${latestSnapshotPerAccountJoinSql("hs")}
       WHERE a.id LIKE 'schwab_%'
         AND ${notPosterityWhereSql("a")}

@@ -152,7 +152,7 @@ export async function GET() {
     let series: Array<{ date: string; close: number }> = [];
     try {
       await ensureBenchmarkHistory(symbol);
-      series = getCachedBenchmarkSeries(symbol).slice(-90);
+      series = getCachedBenchmarkSeries(symbol, 90);
     } catch {
       series = [];
     }

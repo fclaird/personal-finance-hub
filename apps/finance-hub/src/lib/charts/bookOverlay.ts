@@ -120,12 +120,11 @@ export function loadBookOverlay(
       `SELECT s.symbol AS symbol, s.name AS name, us.symbol AS underlying,
               s.strike_price AS strike, s.expiration_date AS expiration,
               s.option_type AS right, p.quantity AS quantity
-       FROM positions p
-       JOIN holding_snapshots hs ON hs.id = p.snapshot_id
-       JOIN accounts a ON a.id = hs.account_id
+       FROM accounts a
+       ${latestSnapshotPerAccountJoinSql("hs")}
+       JOIN positions p ON p.snapshot_id = hs.id
        JOIN securities s ON s.id = p.security_id
        LEFT JOIN securities us ON us.id = s.underlying_security_id
-       ${latestSnapshotPerAccountJoinSql("hs")}
        WHERE s.security_type = 'option' AND ${accountsInViewWhereSql(flavor, mode, "a")}`,
     )
     .all() as OptionRow[];

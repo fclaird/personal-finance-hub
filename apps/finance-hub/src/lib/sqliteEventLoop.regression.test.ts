@@ -7,7 +7,9 @@ import test from "node:test";
 import Database from "better-sqlite3";
 
 import { latestPortfolioValueByBucket } from "@/lib/analytics/performance";
-import { latestSnapshotIds } from "@/lib/holdings/latestSnapshots";
+import { latestSnapshotIds, latestSnapshotPerAccountJoinSql } from "@/lib/holdings/latestSnapshots";
+import { schwabAccountValuesFresh } from "@/lib/schwab/accountValuePoints";
+import { getCachedCandles } from "@/lib/terminal/ohlcv";
 import {
   schwabLiquidationFromDb,
   schwabPriorEquityFromLatestSync,
@@ -384,6 +386,118 @@ test("latest snapshot lookup seeks one row per account", () => {
   assert.match(seek, /idx_holding_snapshots_account_as_of/);
   void groupedMs;
   db.close();
+});
+
+test("glance freshness seeks each Schwab account instead of scanning value history", () => {
+  const db = openSchemaDb();
+  const accounts = ["schwab_1", "schwab_2", "schwab_3", "schwab_4"];
+  const insertAccount = db.prepare(
+    `INSERT INTO accounts (id, connection_id, name, account_bucket, type) VALUES (?, 'c1', ?, 'brokerage', 'brokerage')`,
+  );
+  for (const id of accounts) insertAccount.run(id, id);
+  const insertPoint = db.prepare(
+    `INSERT INTO account_value_points (account_id, as_of, equity_value, source) VALUES (?, ?, ?, 'schwab_balances')`,
+  );
+  const points = 40_000;
+  db.transaction(() => {
+    const start = Date.now() - points * 60_000;
+    for (let i = 0; i < points; i++) {
+      const asOf = new Date(start + i * 60_000).toISOString();
+      for (const id of accounts) insertPoint.run(id, asOf, 1000 + i);
+    }
+  })();
+  const scanPlan = planDetail(
+    db,
+    `SELECT as_of AS maxAsOf FROM account_value_points WHERE account_id LIKE 'schwab_%' ORDER BY as_of DESC LIMIT 1`,
+  );
+  assert.match(scanPlan, /SCAN account_value_points/i);
+  const scanMs = elapsedMs(() => {
+    db.prepare(
+      `SELECT as_of AS maxAsOf FROM account_value_points WHERE account_id LIKE 'schwab_%' ORDER BY as_of DESC LIMIT 1`,
+    ).get();
+  });
+  const freshMs = elapsedMs(() => {
+    assert.equal(schwabAccountValuesFresh(db, 120_000), true);
+  });
+  assert.ok(freshMs < 50, `glance freshness blocked ${freshMs.toFixed(1)}ms`);
+  assert.ok(scanMs > freshMs * 4, `LIKE scan ${scanMs.toFixed(1)}ms vs seek ${freshMs.toFixed(1)}ms`);
+  const seek = planDetail(
+    db,
+    `SELECT as_of AS maxAsOf FROM account_value_points WHERE account_id = ? ORDER BY as_of DESC LIMIT 1`,
+    "schwab_1",
+  );
+  assert.match(seek, /sqlite_autoindex_account_value_points_1|PRIMARY KEY/i);
+  db.close();
+});
+
+test("latest snapshot join starts from accounts and does not scan snapshot history", () => {
+  const db = openSchemaDb();
+  db.prepare(
+    `INSERT INTO accounts (id, connection_id, name, account_bucket, type) VALUES ('schwab_1', 'c1', 'Brokerage', 'brokerage', 'brokerage')`,
+  ).run();
+  db.prepare(`INSERT INTO securities (id, symbol, name, security_type) VALUES ('sec_spy', 'SPY', 'SPY', 'equity')`).run();
+  const insertSnap = db.prepare(`INSERT INTO holding_snapshots (id, account_id, as_of) VALUES (?, 'schwab_1', ?)`);
+  const insertPos = db.prepare(
+    `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES (?, ?, 'sec_spy', 1, 10, 10)`,
+  );
+  db.transaction(() => {
+    for (let i = 0; i < 12_000; i++) {
+      const id = `snap_${String(i).padStart(5, "0")}`;
+      insertSnap.run(id, new Date(Date.UTC(2020, 0, 1) + i * 60_000).toISOString());
+      insertPos.run(`pos_${String(i).padStart(5, "0")}`, id);
+    }
+  })();
+  const sql = `
+    SELECT hs.id AS snapshot_id
+    FROM accounts a
+    ${latestSnapshotPerAccountJoinSql("hs")}
+    WHERE a.id = 'schwab_1'
+  `;
+  const plan = planDetail(db, sql);
+  assert.doesNotMatch(plan, /SCAN hs/);
+  assert.doesNotMatch(plan, /SCAN holding_snapshots/);
+  assert.match(plan, /SEARCH s_latest USING INDEX idx_holding_snapshots_account_as_of|SEARCH holding_snapshots/i);
+  const latestMs = elapsedMs(() => {
+    const ids = latestSnapshotIds(db, "schwab_only", "main");
+    assert.deepEqual(ids, ["snap_11999"]);
+  });
+  assert.ok(latestMs < 50, `latest snapshot lookup blocked ${latestMs.toFixed(1)}ms`);
+  db.close();
+});
+
+test("candle cache reads stay inside a bounded lookback", () => {
+  const db = openSchemaDb();
+  const insertCandle = db.prepare(
+    `INSERT INTO ohlcv_points (provider, symbol, interval, ts_ms, open, high, low, close, volume)
+     VALUES ('schwab', 'SPY', '5m', ?, 1, 1, 1, 1, 1)`,
+  );
+  const bars = 20_000;
+  const start = Date.now() - bars * 300_000;
+  db.transaction(() => {
+    for (let i = 0; i < bars; i++) insertCandle.run(start + i * 300_000);
+  })();
+  const previous = globalThis.__fhSqlite;
+  globalThis.__fhSqlite = db;
+  try {
+    const boundedPlan = planDetail(
+      db,
+      `SELECT ts_ms FROM ohlcv_points WHERE provider='schwab' AND symbol=? AND interval=? AND ts_ms >= ? ORDER BY ts_ms ASC`,
+      "SPY",
+      "5m",
+      Date.now() - 10 * 24 * 60 * 60 * 1000,
+    );
+    assert.match(boundedPlan, /ts_ms>/);
+    const boundedMs = elapsedMs(() => {
+      const rows = getCachedCandles("SPY", "5m");
+      assert.ok(rows.length < bars, `bounded candle read returned ${rows.length} of ${bars} bars`);
+      assert.ok(rows.length > 0);
+    });
+    assert.ok(boundedMs < 50, `bounded candle read blocked ${boundedMs.toFixed(1)}ms`);
+  } finally {
+    if (previous) globalThis.__fhSqlite = previous;
+    else delete globalThis.__fhSqlite;
+    db.close();
+  }
 });
 
 test("checkpoint is due every minute or when the WAL passes 1MB", () => {
