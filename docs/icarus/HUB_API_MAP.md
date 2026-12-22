@@ -27,13 +27,13 @@ Base: `https://127.0.0.1:3000` (or Electron `3049`). When `FINANCE_HUB_API_KEY` 
 | `/api/strategy-lab/chain` | Full option chain for Strategy Lab (`?symbol=&refresh=1`). Schwab, then Cboe delayed. Read only |
 | `/api/strategy-lab/snapshots` | List saved lab snapshots for a symbol (`?symbol=`). One row (`?id=`) includes the scenario, compact quotes, and provenance. The id is stable so a future journal entry can cite it. Local SQLite only. Not on the MCP allowlist |
 | `/api/strategy-lab/book` | Open equity and option legs for the Strategy Lab picker, with cost basis and fill dates reconstructed from local positions and `broker_transactions`. Local SQLite only. Not on the MCP allowlist |
-| `/api/screener` | Screener rows with a source and as-of on every figure. `?format=csv&window=1y` exports stored rows. Read only. Not on the MCP allowlist |
+| `/api/screener` | Screener rows with a source and as-of on every figure, plus SQLite-cached FY+1E consensus (FMP annual, Yahoo `earningsTrend` fallback) and clearly labeled Implied FCF (modeled). Missing consensus hydrates in a bounded background pass. `?format=csv&window=1y` exports stored rows. Read only. Not on the MCP allowlist |
 | `/api/charts/candles` | Daily or intraday OHLCV for one ticker (`?symbol=&interval=1d\|1wk\|1mo\|5m\|15m\|60m`). Yahoo chart, cached in SQLite. Read only. Not on the MCP allowlist |
 | `/api/charts/overlay` | Open option strikes and expiries for one underlying (`?symbol=`), plus cached float or shares outstanding when a fundamentals snapshot has it. Read only. Not on the MCP allowlist |
 | `/api/charts/drawings` | Saved chart drawings for one ticker (`?symbol=`). Local SQLite only. Not on the MCP allowlist |
 | `/api/charts/prefs` | Saved Charts prefs blob (indicators, interval, list, and the other chart controls). Local SQLite only. Not on the MCP allowlist |
-| `/api/terminal/company-overview` | Aggregated company overview for one ticker (`?symbol=`): Schwab profile, Yahoo quoteSummary, SEC TTM + recent filings, Finnhub earnings/peers. Slow providers time out independently. Read only. Not on the MCP allowlist |
-| `/api/terminal/company-financials` | Cached SEC EDGAR XBRL annual and quarterly financial series for one ticker (`?symbol=`), plus Finnhub EPS actual vs estimate. SQLite cache keyed by CIK with stale-while-revalidate. Read only. Not on the MCP allowlist |
+| `/api/terminal/company-overview` | Aggregated company overview for one ticker (`?symbol=`): Schwab profile, Yahoo quoteSummary, SEC TTM + recent filings, Finnhub earnings/peers. Upcoming EPS/revenue estimates fill from Yahoo `earningsTrend` 0q or FMP annual consensus when local/Finnhub prints are blank. Slow providers time out independently. Read only. Not on the MCP allowlist |
+| `/api/terminal/company-financials` | Cached SEC EDGAR XBRL annual and quarterly financial series for one ticker (`?symbol=`), plus Finnhub EPS actual vs estimate and SQLite-cached forward consensus (FMP annual + Yahoo quarterly). Implied FCF (modeled) is Consensus Rev × trailing SEC FCF margin, never Street FCF consensus. SQLite cache keyed by CIK with stale-while-revalidate. Read only. Not on the MCP allowlist |
 
 Other `GET /api/*` pages (terminal, dividends, earnings, taxonomy, …) are also read-only.
 

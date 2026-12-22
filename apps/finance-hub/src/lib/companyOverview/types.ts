@@ -24,6 +24,8 @@ export type CompanyEarningsView = {
   nextTime: string | null;
   epsEstimate: number | null;
   revenueEstimate: number | null;
+  epsEstimateSource: string | null;
+  revenueEstimateSource: string | null;
   history: EarningsPrint[];
 };
 

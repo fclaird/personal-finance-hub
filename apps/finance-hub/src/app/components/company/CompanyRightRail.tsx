@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { COMPANY_INPUT, COMPANY_LABEL } from "@/app/components/company/companyUi";
@@ -16,6 +15,7 @@ import {
   jumpSymbolFromQuery,
   type CompanyTab,
 } from "@/lib/companyOverview/symbolRail";
+import { chartPageHref } from "@/lib/symbolPage";
 import {
   formatMaybeInt,
   formatMaybeNumber,
@@ -51,16 +51,20 @@ export function CompanyRightRail({
   bars,
   collapsed,
   onToggle,
+  selectMode = "navigate",
+  onSelectSymbol,
 }: {
   symbol: string;
-  tab: CompanyTab;
+  tab?: CompanyTab;
   overview: CompanyOverviewPayload | null;
   quote: QuoteLite | null;
   bars: Array<PriceBar & { volume?: number | null }>;
   collapsed: boolean;
   onToggle: () => void;
+  selectMode?: "navigate" | "preview";
+  onSelectSymbol?: (symbol: string) => void;
 }) {
-  const router = useRouter();
+  const railTab = tab ?? "overview";
   const [query, setQuery] = useState("");
   const [book, setBook] = useState<string[]>([]);
   const [watchlist, setWatchlist] = useState<string[]>([]);
@@ -194,7 +198,11 @@ export function CompanyRightRail({
                 event.preventDefault();
                 const next = jumpSymbolFromQuery(rows, query);
                 if (!next) return;
-                router.push(companyPageHref(next, tab));
+                if (selectMode === "preview" && onSelectSymbol) {
+                  onSelectSymbol(next);
+                  return;
+                }
+                window.location.assign(companyPageHref(next, railTab));
               }}
             >
               <input
@@ -218,7 +226,13 @@ export function CompanyRightRail({
                   return (
                     <li key={row.symbol} className="border-b border-zinc-800">
                       <Link
-                        href={companyPageHref(row.symbol, tab)}
+                        href={companyPageHref(row.symbol, railTab)}
+                        onClick={(event) => {
+                          if (selectMode === "preview" && onSelectSymbol) {
+                            event.preventDefault();
+                            onSelectSymbol(row.symbol);
+                          }
+                        }}
                         className={
                           "grid grid-cols-[1fr_auto] gap-x-2 px-3 py-2 text-sm " +
                           (active ? "bg-zinc-800" : "hover:bg-zinc-900")
@@ -242,6 +256,14 @@ export function CompanyRightRail({
           <div className="min-h-0 flex-1 overflow-y-auto border-t border-zinc-600 p-3">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-300">Symbol summary</div>
             <div className="mt-2 font-mono text-lg font-semibold text-zinc-50">{symbol}</div>
+            <div className="mt-2 flex flex-wrap gap-2 text-xs">
+              <Link href={companyPageHref(symbol)} className="font-semibold text-cyan-300 hover:underline">
+                Open overview
+              </Link>
+              <Link href={chartPageHref(symbol) ?? `/charts/${encodeURIComponent(symbol)}`} className="font-semibold text-cyan-300 hover:underline">
+                Open chart
+              </Link>
+            </div>
             <div className="mt-1 text-2xl font-semibold tabular-nums text-zinc-50">{formatMaybeNumber(last, 2)}</div>
             <div className={"text-sm tabular-nums " + posNegClass(chg)}>
               {chg == null ? "—" : `${chg > 0 ? "+" : ""}${chg.toFixed(2)}`}{" "}

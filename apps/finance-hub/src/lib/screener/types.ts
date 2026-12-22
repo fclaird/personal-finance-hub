@@ -107,6 +107,20 @@ export type ScreenerFilters = {
   psTrailingMax: number | null;
   psForwardMin: number | null;
   psForwardMax: number | null;
+  fwdEpsMin: number | null;
+  fwdEpsMax: number | null;
+  fwdPeMin: number | null;
+  fwdPeMax: number | null;
+  fwdRevMin: number | null;
+  fwdRevMax: number | null;
+  fwdRevGrowthMin: number | null;
+  fwdRevGrowthMax: number | null;
+  fwdEbitdaMin: number | null;
+  fwdEbitdaMax: number | null;
+  impliedFcfMin: number | null;
+  impliedFcfMax: number | null;
+  impliedFcfYieldMin: number | null;
+  impliedFcfYieldMax: number | null;
   warExposure: WarRating[];
   /** Hide constituents that have no cited figure yet. */
   requireCited: boolean;
@@ -130,6 +144,13 @@ export type ScreenerRow = {
   peSchwab: Cited;
   revenueTtm: Cited;
   epsTtm: Cited;
+  fwdEpsFy1: Cited;
+  fwdPe: Cited;
+  fwdRevFy1: Cited;
+  fwdRevGrowthPct: Cited;
+  fwdEbitdaFy1: Cited;
+  impliedFwdFcf: Cited;
+  impliedFwdFcfYieldPct: Cited;
   corrSpy: Record<CorrWindow, Cited>;
   corrQqq: Record<CorrWindow, Cited>;
   corrJoint: Record<CorrWindow, Cited>;
@@ -174,6 +195,10 @@ export type ScreenerPageData = {
     note: string;
     positionsAsOf: string | null;
     stockOnly: boolean;
+  };
+  forwardConsensus: {
+    cached: number;
+    missing: number;
   };
   generatedAt: string;
 };
