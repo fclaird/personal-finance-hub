@@ -1,9 +1,10 @@
 /** Deterministic 2-source capital-structure and valuation cross-check. No I/O. */
 
+import { formatMaybeUsdCompact } from "@/lib/companyOverview/format";
 import { parseCompanyFactsFinancials } from "@/lib/companyOverview/secXbrlFinancials";
 import type { SecFact } from "@/lib/screener/secTtm";
 
-export const VALUATION_CHECK_PARSER_VERSION = 1;
+export const VALUATION_CHECK_PARSER_VERSION = 2;
 export const MARKET_CAP_DIVERGENCE_THRESHOLD = 0.1;
 export const ENTERPRISE_VALUE_DIVERGENCE_THRESHOLD = 0.1;
 export const SHARE_COUNT_DIVERGENCE_THRESHOLD = 0.1;
@@ -21,6 +22,31 @@ export type ValuationFlagId =
   | "enterprise_value_source_divergence"
   | "share_count_source_divergence"
   | "capital_structure_mismatch";
+
+export type ValuationRecommendationConfidence = "high" | "reconciled" | "medium" | "low";
+
+export type ValuationRecommendation = {
+  recommendedMarketCap: number | null;
+  recommendedEnterpriseValue: number | null;
+  marketCapBasis: string;
+  enterpriseValueBasis: string;
+  confidence: ValuationRecommendationConfidence;
+  solutionHeadline: string;
+  guidance: string;
+  matchingSources: string[];
+  outlierSource: string | null;
+};
+
+export type LiveEnterpriseValueCheck = {
+  yahooEv: number | null;
+  fmpSecLiveEv: number | null;
+  yahooSecLiveEv: number | null;
+  fmpAnnualEv: number | null;
+  netDebtUsed: number | null;
+  netDebtSource: ValuationSourceId | null;
+  noncontrollingInterest: number | null;
+  pair: ValuationPairCheck;
+};
 
 export type ValuationSourceSnapshot = {
   id: ValuationSourceId;
@@ -71,6 +97,8 @@ export type ValuationCheckPayload = {
   enterpriseValue: ValuationPairCheck;
   sharesOutstanding: ValuationPairCheck;
   capitalStructure: CapitalStructureCheck;
+  liveEnterpriseValue: LiveEnterpriseValueCheck;
+  recommendation: ValuationRecommendation;
   fetchedAt: string | null;
   cache: boolean;
   stale: boolean;
@@ -434,7 +462,7 @@ function explanationFor(flags: ValuationFlagId[], capital: CapitalStructureCheck
     parts.push("Yahoo Finance and FMP market caps differ by more than 10%, so multiples built on Market Cap are not comparable until the share-count basis is confirmed.");
   }
   if (flags.includes("enterprise_value_source_divergence")) {
-    parts.push("Yahoo Finance and FMP enterprise values differ by more than 10%.");
+    parts.push("Yahoo Finance live Enterprise Value and FMP Market Cap + SEC net debt differ by more than 10%.");
   }
   if (flags.includes("share_count_source_divergence")) {
     parts.push("Yahoo Finance and FMP shares outstanding differ by more than 10%.");
@@ -445,6 +473,326 @@ function explanationFor(flags: ValuationFlagId[], capital: CapitalStructureCheck
     );
   }
   return parts.join(" ");
+}
+
+function liveEnterpriseValue(
+  marketCap: number | null,
+  netDebt: number | null,
+  noncontrollingInterest: number | null,
+): number | null {
+  if (marketCap == null || netDebt == null) return null;
+  if (!Number.isFinite(marketCap) || !Number.isFinite(netDebt)) return null;
+  const nci = noncontrollingInterest != null && Number.isFinite(noncontrollingInterest) ? noncontrollingInterest : 0;
+  return marketCap + netDebt + nci;
+}
+
+function pickLiveNetDebt(
+  sec: ValuationSourceSnapshot,
+  fmp: ValuationSourceSnapshot,
+): { value: number | null; source: ValuationSourceId | null } {
+  if (sec.netDebt != null) return { value: sec.netDebt, source: "sec" };
+  if (fmp.netDebt != null) return { value: fmp.netDebt, source: "fmp" };
+  return { value: null, source: null };
+}
+
+function withinThreshold(a: number | null, b: number | null, threshold = MARKET_CAP_DIVERGENCE_THRESHOLD): boolean {
+  const div = relativeDivergence(a, b);
+  return div != null && div <= threshold;
+}
+
+function averageOf(a: number | null, b: number | null): number | null {
+  if (a != null && b != null) return (a + b) / 2;
+  return a ?? b;
+}
+
+function yahooPrice(yahoo: ValuationSourceSnapshot): number | null {
+  if (yahoo.marketCap == null || yahoo.sharesOutstanding == null || !(yahoo.sharesOutstanding > 0)) return null;
+  return yahoo.marketCap / yahoo.sharesOutstanding;
+}
+
+function secImpliedMarketCap(yahoo: ValuationSourceSnapshot, sec: ValuationSourceSnapshot): number | null {
+  const price = yahooPrice(yahoo);
+  if (price == null || sec.sharesOutstanding == null || !(sec.sharesOutstanding > 0)) return null;
+  return price * sec.sharesOutstanding;
+}
+
+type NamedSignal = { id: string; label: string; value: number | null };
+
+type TwoOfThreeMatch = {
+  left: NamedSignal;
+  right: NamedSignal;
+  outlier: NamedSignal | null;
+  consensus: number;
+};
+
+function twoOfThree(signals: NamedSignal[]): TwoOfThreeMatch | null {
+  const present = signals.filter((row) => row.value != null && Number.isFinite(row.value));
+  if (present.length < 2) return null;
+  const pairs: Array<[NamedSignal, NamedSignal]> = [];
+  for (let i = 0; i < present.length; i += 1) {
+    for (let j = i + 1; j < present.length; j += 1) {
+      if (withinThreshold(present[i]!.value, present[j]!.value)) pairs.push([present[i]!, present[j]!]);
+    }
+  }
+  if (pairs.length === 0) return null;
+  if (present.length === 2) {
+    const [left, right] = pairs[0]!;
+    return { left, right, outlier: null, consensus: averageOf(left.value, right.value)! };
+  }
+  const matching = pairs[0]!;
+  const outlier = present.find((row) => row.id !== matching[0].id && row.id !== matching[1].id) ?? null;
+  if (pairs.length >= 3) {
+    return {
+      left: present[0]!,
+      right: present[1]!,
+      outlier: null,
+      consensus: (present[0]!.value! + present[1]!.value! + present[2]!.value!) / 3,
+    };
+  }
+  if (outlier && withinThreshold(outlier.value, matching[0].value) && withinThreshold(outlier.value, matching[1].value)) {
+    return {
+      left: matching[0],
+      right: matching[1],
+      outlier: null,
+      consensus: (matching[0].value! + matching[1].value! + outlier.value!) / 3,
+    };
+  }
+  return {
+    left: matching[0],
+    right: matching[1],
+    outlier,
+    consensus: averageOf(matching[0].value, matching[1].value)!,
+  };
+}
+
+function nciExplainsGap(capital: CapitalStructureCheck, nci: number | null): boolean {
+  if (nci == null || !Number.isFinite(nci) || nci === 0) return false;
+  if (capital.gap == null || !Number.isFinite(capital.gap) || capital.gap === 0) return false;
+  return Math.abs(nci) / Math.abs(capital.gap) >= 0.5;
+}
+
+function upCReconciles(yahoo: ValuationSourceSnapshot, sec: ValuationSourceSnapshot): boolean {
+  const nci = sec.noncontrollingInterest;
+  if (nci == null || !Number.isFinite(nci) || nci === 0) return false;
+  if (yahoo.marketCap == null || yahoo.enterpriseValue == null || sec.netDebt == null) return false;
+  return withinThreshold(yahoo.marketCap + nci + sec.netDebt, yahoo.enterpriseValue);
+}
+
+function isUpCCase(
+  yahoo: ValuationSourceSnapshot,
+  sec: ValuationSourceSnapshot,
+  capital: CapitalStructureCheck,
+): boolean {
+  const nci = sec.noncontrollingInterest;
+  if (nci == null || !Number.isFinite(nci) || nci === 0) return false;
+  if (!capital.flagged) return false;
+  return nciExplainsGap(capital, nci) || upCReconciles(yahoo, sec);
+}
+
+function usd(value: number | null): string {
+  return formatMaybeUsdCompact(value);
+}
+
+function buildLiveEnterpriseValue(
+  yahoo: ValuationSourceSnapshot,
+  fmp: ValuationSourceSnapshot,
+  sec: ValuationSourceSnapshot,
+): LiveEnterpriseValueCheck {
+  const picked = pickLiveNetDebt(sec, fmp);
+  const nci = sec.noncontrollingInterest;
+  const fmpSecLiveEv = liveEnterpriseValue(fmp.marketCap, picked.value, nci);
+  const yahooSecLiveEv = liveEnterpriseValue(yahoo.marketCap, picked.value, nci);
+  const pair = pairCheck(
+    "yahoo",
+    "fmp",
+    yahoo.enterpriseValue,
+    fmpSecLiveEv,
+    ENTERPRISE_VALUE_DIVERGENCE_THRESHOLD,
+  );
+  return {
+    yahooEv: yahoo.enterpriseValue,
+    fmpSecLiveEv,
+    yahooSecLiveEv,
+    fmpAnnualEv: fmp.enterpriseValue,
+    netDebtUsed: picked.value,
+    netDebtSource: picked.source,
+    noncontrollingInterest: nci,
+    pair,
+  };
+}
+
+function caseARecommendation(
+  yahoo: ValuationSourceSnapshot,
+  fmp: ValuationSourceSnapshot,
+  liveEv: LiveEnterpriseValueCheck,
+  verified: boolean,
+): ValuationRecommendation {
+  const mcMatch = withinThreshold(yahoo.marketCap, fmp.marketCap);
+  const recommendedMarketCap = mcMatch ? averageOf(yahoo.marketCap, fmp.marketCap) : (yahoo.marketCap ?? fmp.marketCap);
+  const liveEvMatch = liveEv.pair.comparable && !liveEv.pair.flagged;
+  const recommendedEnterpriseValue = liveEvMatch
+    ? (yahoo.enterpriseValue ?? liveEv.fmpSecLiveEv)
+    : (yahoo.enterpriseValue ?? liveEv.yahooSecLiveEv ?? liveEv.fmpSecLiveEv);
+  const marketCapBasis = mcMatch
+    ? "2-source consensus (Yahoo + FMP)"
+    : yahoo.marketCap != null
+      ? "Yahoo Market Cap"
+      : "FMP Market Cap";
+  const enterpriseValueBasis = liveEvMatch
+    ? "2-source live EV (Yahoo + FMP/SEC)"
+    : yahoo.enterpriseValue != null
+      ? "Yahoo Enterprise Value"
+      : "Live FMP Market Cap + SEC net debt";
+  return {
+    recommendedMarketCap,
+    recommendedEnterpriseValue,
+    marketCapBasis,
+    enterpriseValueBasis,
+    confidence: verified ? "high" : "medium",
+    solutionHeadline: verified
+      ? "2-source consensus — Market Cap and live Enterprise Value agree"
+      : "Use available Market Cap and Enterprise Value; a second live source is incomplete",
+    guidance: verified
+      ? "Yahoo and FMP Market Cap agree within 10%, and Yahoo EV matches live FMP Market Cap + SEC net debt. Market Cap and EV multiples are comparable."
+      : "Treat these figures as provisional until a second live source confirms Market Cap and Enterprise Value.",
+    matchingSources: verified ? ["Yahoo", "FMP"] : [],
+    outlierSource: null,
+  };
+}
+
+function caseBRecommendation(
+  yahoo: ValuationSourceSnapshot,
+  fmp: ValuationSourceSnapshot,
+  sec: ValuationSourceSnapshot,
+): ValuationRecommendation {
+  const nci = sec.noncontrollingInterest ?? 0;
+  const reconciledEquity = yahoo.marketCap != null ? yahoo.marketCap + nci : null;
+  const reconstructedEv =
+    yahoo.marketCap != null && sec.netDebt != null ? yahoo.marketCap + nci + sec.netDebt : null;
+  const recommendedEnterpriseValue = yahoo.enterpriseValue;
+  const price = yahooPrice(yahoo);
+  const secSharesTimesPrice =
+    price != null && sec.sharesOutstanding != null ? price * sec.sharesOutstanding : null;
+  const impliedEquityFromEv =
+    yahoo.enterpriseValue != null && sec.netDebt != null ? yahoo.enterpriseValue - sec.netDebt : null;
+  const notes: string[] = [];
+  if (secSharesTimesPrice != null && impliedEquityFromEv != null && withinThreshold(secSharesTimesPrice, impliedEquityFromEv)) {
+    notes.push(`SEC shares × price (${usd(secSharesTimesPrice)}) also matches EV − SEC net debt.`);
+  }
+  if (fmp.marketCap != null && reconciledEquity != null && withinThreshold(fmp.marketCap, reconciledEquity)) {
+    notes.push(`FMP Market Cap (${usd(fmp.marketCap)}) matches reconciled total equity.`);
+  }
+  const extra = notes.length > 0 ? ` ${notes.join(" ")}` : "";
+  return {
+    recommendedMarketCap: reconciledEquity,
+    recommendedEnterpriseValue,
+    marketCapBasis: "Reconciled Total Equity (Yahoo Class A + SEC Noncontrolling Interest)",
+    enterpriseValueBasis:
+      reconstructedEv != null
+        ? `Yahoo EV; matches Yahoo Class A + SEC NCI + SEC net debt (${usd(reconstructedEv)})`
+        : "Yahoo Enterprise Value",
+    confidence: "reconciled",
+    solutionHeadline: `Use Enterprise Value (${usd(recommendedEnterpriseValue)}) — Market Cap is Class-A only`,
+    guidance: `Use EV (${usd(recommendedEnterpriseValue)}) and EV multiples (EV/Sales, EV/EBITDA), or reconciled total equity (~${usd(reconciledEquity)}). Do not use Class-A-only Market Cap (${usd(yahoo.marketCap)}) or trailing P/E.${extra}`,
+    matchingSources: ["Yahoo EV", "Yahoo Class A + SEC NCI + SEC net debt"],
+    outlierSource: "Yahoo Class-A Market Cap",
+  };
+}
+
+function caseCRecommendation(
+  yahoo: ValuationSourceSnapshot,
+  fmp: ValuationSourceSnapshot,
+  sec: ValuationSourceSnapshot,
+  liveEv: LiveEnterpriseValueCheck,
+): ValuationRecommendation {
+  const impliedMcFromEv =
+    yahoo.enterpriseValue != null && sec.netDebt != null
+      ? yahoo.enterpriseValue - sec.netDebt - (sec.noncontrollingInterest ?? 0)
+      : null;
+  const mcMatch = twoOfThree([
+    { id: "yahoo", label: "Yahoo", value: yahoo.marketCap },
+    { id: "fmp", label: "FMP", value: fmp.marketCap },
+    { id: "sec", label: "SEC Shares × Price", value: secImpliedMarketCap(yahoo, sec) },
+  ]);
+  const evMatch = twoOfThree([
+    { id: "yahoo", label: "Yahoo EV", value: yahoo.enterpriseValue },
+    { id: "fmp", label: "FMP/SEC live EV", value: liveEv.fmpSecLiveEv },
+    { id: "yahoo-sec", label: "Yahoo Market Cap + SEC net debt", value: liveEv.yahooSecLiveEv },
+  ]);
+  const mcFromEvBridge =
+    impliedMcFromEv != null && yahoo.marketCap != null && withinThreshold(impliedMcFromEv, yahoo.marketCap)
+      ? yahoo.marketCap
+      : impliedMcFromEv != null && fmp.marketCap != null && withinThreshold(impliedMcFromEv, fmp.marketCap)
+        ? fmp.marketCap
+        : null;
+
+  if (mcMatch || evMatch || mcFromEvBridge != null) {
+    const recommendedMarketCap = mcMatch?.consensus ?? mcFromEvBridge ?? yahoo.marketCap ?? fmp.marketCap;
+    const recommendedEnterpriseValue = evMatch?.consensus ?? yahoo.enterpriseValue ?? liveEv.fmpSecLiveEv;
+    const outlier = mcMatch?.outlier?.label ?? evMatch?.outlier?.label ?? null;
+    const matchingSources = [
+      ...(mcMatch ? [mcMatch.left.label, mcMatch.right.label] : []),
+      ...(evMatch ? [evMatch.left.label, evMatch.right.label] : []),
+    ];
+    const uniqueMatching = [...new Set(matchingSources)];
+    const pairLabel = mcMatch
+      ? `${mcMatch.left.label} + ${mcMatch.right.label}`
+      : evMatch
+        ? `${evMatch.left.label} + ${evMatch.right.label}`
+        : "EV − SEC net debt";
+    return {
+      recommendedMarketCap,
+      recommendedEnterpriseValue,
+      marketCapBasis: mcMatch
+        ? `2-source consensus (${mcMatch.left.label} + ${mcMatch.right.label})`
+        : mcFromEvBridge != null
+          ? "Market Cap confirmed by EV − SEC net debt"
+          : "Available Market Cap",
+      enterpriseValueBasis: evMatch
+        ? `2-source live EV (${evMatch.left.label} + ${evMatch.right.label})`
+        : "Available Enterprise Value",
+      confidence: outlier ? "medium" : "high",
+      solutionHeadline: outlier
+        ? `Use the 2-source match (${pairLabel}) — ${outlier} is the outlier`
+        : `Use the matching Market Cap and Enterprise Value from ${pairLabel}`,
+      guidance: outlier
+        ? `${pairLabel} agree within 10%. ${outlier} is the outlier. Prefer the matching pair for multiples and ignore the outlier until the latest filing is confirmed.`
+        : `Two live sources agree within 10%. Prefer ${usd(recommendedMarketCap)} Market Cap and ${usd(recommendedEnterpriseValue)} Enterprise Value.`,
+      matchingSources: uniqueMatching,
+      outlierSource: outlier,
+    };
+  }
+
+  return {
+    recommendedMarketCap: null,
+    recommendedEnterpriseValue: yahoo.enterpriseValue,
+    marketCapBasis: "Unconfirmed — no 2 sources match",
+    enterpriseValueBasis: yahoo.enterpriseValue != null ? "Yahoo Enterprise Value (unconfirmed)" : "Unavailable",
+    confidence: "low",
+    solutionHeadline: "No 2 sources match — verify latest 10-Q/10-K share count before relying on Market Cap multiples",
+    guidance:
+      "Open the Filings tab and confirm the latest 10-Q/10-K share count before using Market Cap, P/E, or P/S. Enterprise Value is safer only after the share-count basis is confirmed.",
+    matchingSources: [],
+    outlierSource: null,
+  };
+}
+
+function buildRecommendation(input: {
+  yahoo: ValuationSourceSnapshot;
+  fmp: ValuationSourceSnapshot;
+  sec: ValuationSourceSnapshot;
+  capital: CapitalStructureCheck;
+  liveEv: LiveEnterpriseValueCheck;
+  hasWarning: boolean;
+  verified: boolean;
+}): ValuationRecommendation {
+  if (isUpCCase(input.yahoo, input.sec, input.capital)) {
+    return caseBRecommendation(input.yahoo, input.fmp, input.sec);
+  }
+  if (!input.hasWarning) {
+    return caseARecommendation(input.yahoo, input.fmp, input.liveEv, input.verified);
+  }
+  return caseCRecommendation(input.yahoo, input.fmp, input.sec, input.liveEv);
 }
 
 export function emptyValuationCheck(detail?: string): ValuationCheckPayload {
@@ -465,13 +813,8 @@ export function computeValuationCheck(input: {
 }): ValuationCheckPayload {
   const sourcesChecked = [input.yahoo, input.fmp, input.sec];
   const marketCap = pairCheck("yahoo", "fmp", input.yahoo.marketCap, input.fmp.marketCap, MARKET_CAP_DIVERGENCE_THRESHOLD);
-  const enterpriseValue = pairCheck(
-    "yahoo",
-    "fmp",
-    input.yahoo.enterpriseValue,
-    input.fmp.enterpriseValue,
-    ENTERPRISE_VALUE_DIVERGENCE_THRESHOLD,
-  );
+  const liveEnterpriseValueCheck = buildLiveEnterpriseValue(input.yahoo, input.fmp, input.sec);
+  const enterpriseValue = liveEnterpriseValueCheck.pair;
   const sharesOutstanding = pairCheck(
     "yahoo",
     "fmp",
@@ -492,7 +835,7 @@ export function computeValuationCheck(input: {
     (marketCap.flagged ? sourcesDiverged : sourcesMatched).push("Yahoo vs FMP Market Cap");
   }
   if (enterpriseValue.comparable) {
-    (enterpriseValue.flagged ? sourcesDiverged : sourcesMatched).push("Yahoo vs FMP Enterprise Value");
+    (enterpriseValue.flagged ? sourcesDiverged : sourcesMatched).push("Yahoo EV vs live FMP/SEC EV");
   }
   if (sharesOutstanding.comparable) {
     (sharesOutstanding.flagged ? sourcesDiverged : sourcesMatched).push("Yahoo vs FMP shares outstanding");
@@ -509,10 +852,21 @@ export function computeValuationCheck(input: {
     !marketCap.flagged &&
     (!enterpriseValue.comparable || !enterpriseValue.flagged);
 
-  return {
-    hasWarning: flags.length > 0,
+  const hasWarning = flags.length > 0;
+  const recommendation = buildRecommendation({
+    yahoo: input.yahoo,
+    fmp: input.fmp,
+    sec: input.sec,
+    capital: capitalStructure,
+    liveEv: liveEnterpriseValueCheck,
+    hasWarning,
     verified,
-    headline: flags.length > 0 ? VALUATION_MISMATCH_HEADLINE : null,
+  });
+
+  return {
+    hasWarning,
+    verified,
+    headline: hasWarning ? VALUATION_MISMATCH_HEADLINE : null,
     explanation: explanationFor(flags, capitalStructure),
     flags,
     sourcesChecked,
@@ -522,6 +876,8 @@ export function computeValuationCheck(input: {
     enterpriseValue,
     sharesOutstanding,
     capitalStructure,
+    liveEnterpriseValue: liveEnterpriseValueCheck,
+    recommendation,
     fetchedAt: input.fetchedAt ?? null,
     cache: Boolean(input.cache),
     stale: Boolean(input.stale),

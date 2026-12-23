@@ -39,6 +39,8 @@ function parsePayload(raw: string): ValuationCheckPayload | null {
   try {
     const json = JSON.parse(raw) as ValuationCheckPayload;
     if (!json || !Array.isArray(json.sourcesChecked) || typeof json.hasWarning !== "boolean") return null;
+    if (!json.recommendation || typeof json.recommendation !== "object") return null;
+    if (!json.liveEnterpriseValue || typeof json.liveEnterpriseValue !== "object") return null;
     return json;
   } catch {
     return null;

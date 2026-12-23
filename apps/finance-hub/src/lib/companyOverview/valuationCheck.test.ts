@@ -24,7 +24,7 @@ import {
 } from "@/lib/companyOverview/valuationCheckStore";
 
 const AVEX_YAHOO: YahooValuationSlice = {
-  marketCap: 1.45e9,
+  marketCap: 1.46e9,
   enterpriseValue: 2.45e9,
   sharesOutstanding: 69.2e6,
   totalDebt: 195.808e6,
@@ -32,11 +32,11 @@ const AVEX_YAHOO: YahooValuationSlice = {
 };
 
 const AVEX_SEC: SecValuationSlice = {
-  totalDebt: 195.808e6,
+  totalDebt: 195.843e6,
   cash: 78.643e6,
-  netDebt: 117e6,
+  netDebt: 117.2e6,
   sharesOutstanding: 69.2e6,
-  noncontrollingInterest: 871.63e6,
+  noncontrollingInterest: 871.6e6,
   periodEnd: "2026-09-30",
 };
 
@@ -93,8 +93,55 @@ describe("valuation cross-check", () => {
     assert.equal(result.headline, null);
     assert.deepEqual(result.flags, []);
     assert.ok(result.sourcesMatched.includes("Yahoo vs FMP Market Cap"));
+    assert.ok(result.sourcesMatched.includes("Yahoo EV vs live FMP/SEC EV"));
     assert.equal(result.marketCap.flagged, false);
     assert.ok((result.marketCap.divergencePct ?? 1) < 0.1);
+    assert.equal(result.recommendation.confidence, "high");
+    assert.equal(result.recommendation.marketCapBasis, "2-source consensus (Yahoo + FMP)");
+    assert.equal(result.recommendation.enterpriseValueBasis, "2-source live EV (Yahoo + FMP/SEC)");
+  });
+
+  it("passes a PLTR-like live EV check even when FMP annual EV is a stale snapshot", () => {
+    const yahoo: YahooValuationSlice = {
+      marketCap: 495.8e9,
+      enterpriseValue: 485.5e9,
+      sharesOutstanding: 2.4e9,
+      totalDebt: 0.2e9,
+      totalCash: 10.5e9,
+    };
+    const fmp: FmpValuationSlice = {
+      marketCap: 474.6e9,
+      enterpriseValue: 420.0e9,
+      sharesOutstanding: 2.39e9,
+      totalDebt: 0.2e9,
+      cash: 10.5e9,
+    };
+    const sec: SecValuationSlice = {
+      totalDebt: 0.2e9,
+      cash: 10.5e9,
+      netDebt: -10.3e9,
+      sharesOutstanding: 2.4e9,
+      noncontrollingInterest: 117.119e6,
+      periodEnd: "2026-09-30",
+    };
+    const result = checkFrom(yahoo, fmp, sec);
+    const annualDiv = relativeDivergence(yahoo.enterpriseValue, fmp.enterpriseValue);
+    assert.ok((annualDiv ?? 0) > 0.1);
+    assert.equal(result.hasWarning, false);
+    assert.equal(result.verified, true);
+    assert.deepEqual(result.flags, []);
+    assert.equal(result.enterpriseValue.flagged, false);
+    assert.ok((result.marketCap.divergencePct ?? 1) < 0.1);
+    assert.ok((result.enterpriseValue.divergencePct ?? 1) < 0.1);
+    assert.equal(result.liveEnterpriseValue.fmpAnnualEv, 420.0e9);
+    assert.equal(result.liveEnterpriseValue.fmpSecLiveEv, 474.6e9 + -10.3e9 + 117.119e6);
+    assert.equal(result.recommendation.confidence, "high");
+    assert.equal(result.recommendation.marketCapBasis, "2-source consensus (Yahoo + FMP)");
+    assert.equal(result.recommendation.enterpriseValueBasis, "2-source live EV (Yahoo + FMP/SEC)");
+    assert.equal(result.recommendation.recommendedEnterpriseValue, 485.5e9);
+    assert.ok(Math.abs((result.recommendation.recommendedMarketCap ?? 0) - (495.8e9 + 474.6e9) / 2) < 1);
+    assert.equal(result.recommendation.confidence, "high");
+    assert.notEqual(result.recommendation.confidence, "reconciled");
   });
 
   it("flags Yahoo vs FMP market-cap divergence above 10%", () => {
@@ -135,8 +182,8 @@ describe("valuation cross-check", () => {
     assert.equal(result.verified, false);
     assert.ok(result.flags.includes("capital_structure_mismatch"));
     assert.ok(result.flags.includes("market_cap_source_divergence"));
-    assert.equal(result.capitalStructure.impliedEvMinusMarketCap, 1.0e9);
-    assert.equal(result.capitalStructure.netDebt, 117e6);
+    assert.equal(result.capitalStructure.impliedEvMinusMarketCap, 0.99e9);
+    assert.equal(result.capitalStructure.netDebt, 117.2e6);
     assert.equal(result.capitalStructure.netDebtSource, "sec");
     assert.ok((result.capitalStructure.gap ?? 0) > 50e6);
     assert.ok((result.capitalStructure.gapPctOfMax ?? 0) > 0.15);
@@ -145,12 +192,59 @@ describe("valuation cross-check", () => {
     const yahoo = result.sourcesChecked.find((row) => row.id === "yahoo");
     const fmp = result.sourcesChecked.find((row) => row.id === "fmp");
     const sec = result.sourcesChecked.find((row) => row.id === "sec");
-    assert.equal(yahoo?.marketCap, 1.45e9);
+    assert.equal(yahoo?.marketCap, 1.46e9);
     assert.equal(yahoo?.enterpriseValue, 2.45e9);
     assert.equal(yahoo?.sharesOutstanding, 69.2e6);
     assert.equal(fmp?.marketCap, 2.67e9);
-    assert.equal(sec?.netDebt, 117e6);
-    assert.equal(sec?.noncontrollingInterest, 871.63e6);
+    assert.equal(sec?.netDebt, 117.2e6);
+    assert.equal(sec?.noncontrollingInterest, 871.6e6);
+    assert.equal(result.recommendation.confidence, "reconciled");
+    assert.equal(result.recommendation.recommendedMarketCap, 1.46e9 + 871.6e6);
+    assert.equal(result.recommendation.recommendedEnterpriseValue, 2.45e9);
+    assert.equal(
+      result.recommendation.marketCapBasis,
+      "Reconciled Total Equity (Yahoo Class A + SEC Noncontrolling Interest)",
+    );
+    assert.ok(result.recommendation.solutionHeadline.includes("Use Enterprise Value"));
+    assert.ok(result.recommendation.solutionHeadline.includes("Class-A only"));
+    assert.ok(result.recommendation.guidance.includes("EV/Sales"));
+    assert.ok(result.recommendation.guidance.includes("trailing P/E"));
+    const reconstructed = 1.46e9 + 871.6e6 + 117.2e6;
+    assert.ok((relativeDivergence(reconstructed, 2.45e9) ?? 1) < 0.01);
+  });
+
+  it("resolves a 2-of-3 Market Cap mismatch by keeping the matching pair and naming the outlier", () => {
+    const yahoo: YahooValuationSlice = {
+      marketCap: 100e9,
+      enterpriseValue: 110e9,
+      sharesOutstanding: 1e9,
+      totalDebt: 12e9,
+      totalCash: 2e9,
+    };
+    const fmp: FmpValuationSlice = {
+      marketCap: 130e9,
+      enterpriseValue: 140e9,
+      sharesOutstanding: 1.3e9,
+      totalDebt: 12e9,
+      cash: 2e9,
+    };
+    const sec: SecValuationSlice = {
+      totalDebt: 12e9,
+      cash: 2e9,
+      netDebt: 10e9,
+      sharesOutstanding: 1.01e9,
+      noncontrollingInterest: 0,
+      periodEnd: "2026-09-30",
+    };
+    const result = checkFrom(yahoo, fmp, sec);
+    assert.equal(result.hasWarning, true);
+    assert.ok(result.flags.includes("market_cap_source_divergence"));
+    assert.equal(result.recommendation.outlierSource, "FMP");
+    assert.ok(result.recommendation.matchingSources.includes("Yahoo"));
+    assert.ok(result.recommendation.matchingSources.includes("SEC Shares × Price"));
+    assert.ok(Math.abs((result.recommendation.recommendedMarketCap ?? 0) - (100e9 + 101e9) / 2) < 1);
+    assert.ok(result.recommendation.solutionHeadline.includes("outlier"));
+    assert.ok(result.recommendation.guidance.includes("FMP"));
   });
 
   it("still flags the AVEX capital-structure gap when FMP is unavailable and never invents FMP figures", () => {
@@ -324,6 +418,8 @@ describe("valuation cross-check", () => {
     const row = readValuationCheck(db, "AVEX");
     assert.ok(row);
     assert.equal(row?.payload.hasWarning, true);
+    assert.equal(row?.payload.recommendation.confidence, "reconciled");
+    assert.equal(row?.parserVersion, 2);
     assert.equal(valuationCheckCacheFreshness(row!, Date.parse("2026-12-22T12:00:00.000Z")), "fresh");
     assert.equal(valuationCheckCacheFreshness(row!, Date.parse("2026-12-23T00:00:01.000Z")), "expired");
   });

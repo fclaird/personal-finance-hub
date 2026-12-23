@@ -1,6 +1,9 @@
 "use client";
 
+import Link from "next/link";
+
 import { formatMaybeInt, formatMaybeUsdCompact } from "@/lib/companyOverview/format";
+import { companyPageHref } from "@/lib/companyOverview/symbolRail";
 import type { ValuationCheckPayload, ValuationSourceSnapshot } from "@/lib/companyOverview/valuationCheck";
 
 function sourceName(id: ValuationSourceSnapshot["id"]): string {
@@ -28,6 +31,13 @@ function signedUsd(value: number | null): string {
   return compact;
 }
 
+function confidenceLabel(confidence: ValuationCheckPayload["recommendation"]["confidence"]): string {
+  if (confidence === "high") return "High confidence";
+  if (confidence === "reconciled") return "Reconciled";
+  if (confidence === "medium") return "2-source match";
+  return "Unconfirmed";
+}
+
 export function ValuationCheckBanner({
   check,
   symbol,
@@ -40,6 +50,9 @@ export function ValuationCheckBanner({
   const fmp = check.sourcesChecked.find((row) => row.id === "fmp");
   const sec = check.sourcesChecked.find((row) => row.id === "sec");
   const netDebtSource = check.capitalStructure.netDebtSource;
+  const recommendation = check.recommendation;
+  const liveEv = check.liveEnterpriseValue;
+  const filingsHref = symbol ? companyPageHref(symbol, "filings") : null;
 
   return (
     <div
@@ -65,6 +78,42 @@ export function ValuationCheckBanner({
         </div>
       </div>
 
+      {recommendation ? (
+        <div className="mt-4 rounded-xl border-2 border-emerald-300 bg-zinc-950 p-4 text-zinc-50">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold uppercase tracking-wide text-emerald-200">Recommended Valuation Basis</div>
+            <span className="rounded-full border border-emerald-300 bg-emerald-950 px-2 py-0.5 text-[11px] font-semibold text-emerald-100">
+              {confidenceLabel(recommendation.confidence)}
+            </span>
+          </div>
+          <p className="mt-2 text-lg font-bold leading-7 text-zinc-50">{recommendation.solutionHeadline}</p>
+          <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+            <div className="rounded-lg border border-zinc-400 bg-zinc-900 px-3 py-2">
+              <dt className="text-xs font-semibold uppercase tracking-wide text-zinc-300">Most Likely Market Cap</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums text-zinc-50">
+                {formatMaybeUsdCompact(recommendation.recommendedMarketCap)}
+              </dd>
+              <p className="mt-1 text-xs leading-5 text-zinc-300">{recommendation.marketCapBasis}</p>
+            </div>
+            <div className="rounded-lg border border-zinc-400 bg-zinc-900 px-3 py-2">
+              <dt className="text-xs font-semibold uppercase tracking-wide text-zinc-300">Most Likely Enterprise Value</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums text-zinc-50">
+                {formatMaybeUsdCompact(recommendation.recommendedEnterpriseValue)}
+              </dd>
+              <p className="mt-1 text-xs leading-5 text-zinc-300">{recommendation.enterpriseValueBasis}</p>
+            </div>
+          </dl>
+          <p className="mt-3 text-sm leading-6 text-zinc-100">{recommendation.guidance}</p>
+          {recommendation.confidence === "low" && filingsHref ? (
+            <p className="mt-2 text-sm">
+              <Link href={filingsHref} className="font-semibold text-emerald-200 underline decoration-emerald-300 underline-offset-2">
+                Open Filings
+              </Link>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
       <dl className="mt-4 grid gap-2 sm:grid-cols-2">
         <div className="rounded-lg border border-amber-300/70 bg-zinc-950/70 px-3 py-2">
           <dt className="text-xs font-semibold uppercase tracking-wide text-amber-200">Yahoo Market Cap</dt>
@@ -81,9 +130,15 @@ export function ValuationCheckBanner({
           </dd>
         </div>
         <div className="rounded-lg border border-amber-300/70 bg-zinc-950/70 px-3 py-2">
-          <dt className="text-xs font-semibold uppercase tracking-wide text-amber-200">FMP Enterprise Value</dt>
+          <dt className="text-xs font-semibold uppercase tracking-wide text-amber-200">Live FMP Market Cap + SEC net debt</dt>
           <dd className="mt-1 text-lg font-semibold tabular-nums text-amber-50">
-            {formatMaybeUsdCompact(fmp?.enterpriseValue)}
+            {formatMaybeUsdCompact(liveEv?.fmpSecLiveEv)}
+          </dd>
+        </div>
+        <div className="rounded-lg border border-amber-300/70 bg-zinc-950/70 px-3 py-2">
+          <dt className="text-xs font-semibold uppercase tracking-wide text-amber-200">FMP annual Enterprise Value</dt>
+          <dd className="mt-1 text-lg font-semibold tabular-nums text-amber-50">
+            {formatMaybeUsdCompact(liveEv?.fmpAnnualEv ?? fmp?.enterpriseValue)}
           </dd>
         </div>
         <div className="rounded-lg border border-amber-300/70 bg-zinc-950/70 px-3 py-2">
@@ -108,7 +163,7 @@ export function ValuationCheckBanner({
           {check.marketCap.flagged ? " — flagged" : check.marketCap.comparable ? " — within 10%" : " — not comparable"}
         </li>
         <li>
-          Yahoo vs FMP Enterprise Value divergence:{" "}
+          Yahoo EV vs live FMP/SEC EV divergence:{" "}
           <span className="font-semibold tabular-nums">{pctLabel(check.enterpriseValue.divergencePct)}</span>
           {check.enterpriseValue.flagged ? " — flagged" : check.enterpriseValue.comparable ? " — within 10%" : " — not comparable"}
         </li>
@@ -126,6 +181,12 @@ export function ValuationCheckBanner({
           <li>SEC noncontrolling / redeemable interest: {formatMaybeUsdCompact(sec.noncontrollingInterest)}</li>
         ) : null}
         {sec?.sharesOutstanding != null ? <li>SEC shares outstanding: {formatMaybeInt(sec.sharesOutstanding)}</li> : null}
+        {liveEv?.fmpAnnualEv != null && yahoo?.enterpriseValue != null ? (
+          <li>
+            FMP annual EV vs Yahoo live EV (context only): {formatMaybeUsdCompact(liveEv.fmpAnnualEv)} vs{" "}
+            {formatMaybeUsdCompact(yahoo.enterpriseValue)}
+          </li>
+        ) : null}
       </ul>
 
       <p className="mt-3 text-xs leading-5 text-amber-100">
@@ -170,7 +231,7 @@ export function CompareValuationWarning({
     <div className="grid gap-3">
       <p className="text-sm font-semibold text-amber-100">
         {names} {flagged.length === 1 ? "has" : "have"} Market Cap, Enterprise Value, or share-count figures that do
-        not agree across sources. Do not compare those multiples until the capital structure is confirmed.
+        not agree across sources. Use the recommended valuation basis on each banner before comparing multiples.
       </p>
       {flagged.map((row) => (
         <ValuationCheckBanner key={row.symbol} check={row.check} symbol={row.symbol} />
