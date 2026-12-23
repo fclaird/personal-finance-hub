@@ -9,7 +9,7 @@ import type { ValuationCheckPayload, ValuationSourceSnapshot } from "@/lib/compa
 
 const BAR_SHELL = "w-full overflow-hidden rounded-lg border border-amber-500/25 bg-zinc-900/70";
 const TOGGLE_BTN =
-  "flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left hover:bg-zinc-800/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-400/70";
+  "flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 text-left hover:bg-zinc-800/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-amber-400/70 sm:flex-nowrap";
 const RECEIPT_CARD = "rounded-md border border-zinc-400 bg-zinc-950 px-2.5 py-1.5";
 const RECEIPT_LABEL = "text-[11px] font-medium uppercase tracking-wide text-zinc-300";
 const RECEIPT_VALUE = "mt-0.5 text-sm font-semibold tabular-nums text-zinc-50";
@@ -201,8 +201,10 @@ function CollapsibleMismatchBar({
       >
         <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400/80" />
         <span className="shrink-0 text-xs font-medium text-amber-200/90">Valuation mismatch</span>
-        <span className="min-w-0 flex-1 truncate text-sm text-zinc-200">{summary}</span>
-        <span className="shrink-0 rounded-md border border-zinc-400 bg-zinc-900 px-2 py-0.5 text-xs font-medium text-zinc-200">
+        <span className="order-3 min-w-0 w-full text-sm leading-5 text-zinc-200 sm:order-none sm:w-auto sm:flex-1 sm:truncate">
+          {summary}
+        </span>
+        <span className="ml-auto shrink-0 rounded-md border border-zinc-400 bg-zinc-900 px-2 py-0.5 text-xs font-medium text-zinc-200">
           {open ? "Hide ▴" : "Details ▾"}
         </span>
       </button>
