@@ -377,12 +377,6 @@ export function CompanyOverviewClient() {
 
         {overviewError ? <p className="mt-3 text-sm text-amber-200">{overviewError}</p> : null}
 
-        {tab === "overview" ? (
-          <div className="mt-4">
-            <ValuationCheckBanner check={overview?.valuationCheck} symbol={sym} />
-          </div>
-        ) : null}
-
         <div className="mt-4 flex flex-wrap gap-1 border-b border-zinc-600 pb-2">
           {TABS.map((item) => (
             <button
@@ -402,6 +396,7 @@ export function CompanyOverviewClient() {
 
         {tab === "overview" ? (
           <div className="mt-4 grid gap-4">
+            <ValuationCheckBanner check={overview?.valuationCheck} symbol={sym} />
             <div className="grid gap-4 lg:grid-cols-2">
               <div className={COMPANY_CARD}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
