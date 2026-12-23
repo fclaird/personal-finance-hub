@@ -7,6 +7,7 @@ import { seedRealEstate } from "@/lib/realEstate/seed";
 import { seedScreener } from "@/lib/screener/seed";
 import { ensureForwardConsensusSchema } from "@/lib/companyOverview/forwardConsensusStore";
 import { ensureSecXbrlSchema } from "@/lib/companyOverview/secXbrlStore";
+import { ensureValuationCheckSchema } from "@/lib/companyOverview/valuationCheckStore";
 import { ensureScreenerSchema } from "@/lib/screener/store";
 
 import { ensureDirSync } from "@/lib/fs";
@@ -255,6 +256,7 @@ function migrate(db: Database.Database) {
   ensureScreenerSchema(db);
   ensureSecXbrlSchema(db);
   ensureForwardConsensusSchema(db);
+  ensureValuationCheckSchema(db);
   seedScreener(db);
   const latest = db
     .prepare(`SELECT name, applied_at FROM schema_migrations ORDER BY applied_at DESC LIMIT 1`)

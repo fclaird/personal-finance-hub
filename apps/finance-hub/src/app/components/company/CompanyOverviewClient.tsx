@@ -9,6 +9,7 @@ import { CompanyFinancialsCharts } from "@/app/components/company/CompanyFinanci
 import { CompanyNewsGrid } from "@/app/components/company/CompanyNewsGrid";
 import { CompanyRangeChart } from "@/app/components/company/CompanyRangeChart";
 import { CompanyRightRail } from "@/app/components/company/CompanyRightRail";
+import { ValuationCheckBanner, ValuationVerifiedBadge } from "@/app/components/company/ValuationCheckBanner";
 import { COMPANY_CARD, COMPANY_LABEL, COMPANY_TAB, COMPANY_TAB_ACTIVE } from "@/app/components/company/companyUi";
 import { XSymbolDigestCard } from "@/app/components/company/XSymbolDigestCard";
 import { usePrivacy } from "@/app/components/PrivacyProvider";
@@ -376,6 +377,12 @@ export function CompanyOverviewClient() {
 
         {overviewError ? <p className="mt-3 text-sm text-amber-200">{overviewError}</p> : null}
 
+        {tab === "overview" ? (
+          <div className="mt-4">
+            <ValuationCheckBanner check={overview?.valuationCheck} symbol={sym} />
+          </div>
+        ) : null}
+
         <div className="mt-4 flex flex-wrap gap-1 border-b border-zinc-600 pb-2">
           {TABS.map((item) => (
             <button
@@ -397,7 +404,10 @@ export function CompanyOverviewClient() {
           <div className="mt-4 grid gap-4">
             <div className="grid gap-4 lg:grid-cols-2">
               <div className={COMPANY_CARD}>
-                <div className="text-sm font-semibold text-zinc-50">Key Stats</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-zinc-50">Key Stats</div>
+                  <ValuationVerifiedBadge check={overview?.valuationCheck} />
+                </div>
                 <dl className="mt-2">
                   <Stat label="Market Cap" value={formatMaybeUsdCompact(stats?.marketCap)} />
                   <Stat label="Enterprise Value" value={formatMaybeUsdCompact(stats?.enterpriseValue)} />

@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { CompareMetricsGrid } from "@/app/components/company/CompareMetricsGrid";
+import { CompareValuationWarning } from "@/app/components/company/ValuationCheckBanner";
 import { CompanyRangeChart } from "@/app/components/company/CompanyRangeChart";
 import { CompanyRightRail } from "@/app/components/company/CompanyRightRail";
 import { COMPANY_CARD, COMPANY_INPUT } from "@/app/components/company/companyUi";
@@ -256,7 +257,10 @@ export function ComparePageClient() {
         ) : null}
 
         {symbols.length > 0 ? (
-          <div className="mt-4">
+          <div className="mt-4 grid gap-4">
+            <CompareValuationWarning
+              rows={rows.map((row) => ({ symbol: row.symbol, check: row.overview?.valuationCheck }))}
+            />
             <CompareMetricsGrid columns={columns} />
           </div>
         ) : null}

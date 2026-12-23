@@ -14,6 +14,8 @@ import { secTtmFromCompanyFacts } from "@/lib/companyOverview/secFacts";
 import type { CompanyEarningsView, CompanyOverviewPayload, CompanyProfileView } from "@/lib/companyOverview/types";
 import { loadForwardConsensus } from "@/lib/companyOverview/forwardConsensus";
 import { upcomingConsensusEstimates } from "@/lib/companyOverview/forwardConsensusParse";
+import { loadValuationCheck } from "@/lib/companyOverview/loadValuationCheck";
+import { emptyValuationCheck, type YahooValuationSlice } from "@/lib/companyOverview/valuationCheck";
 import { parseYahooCompanyOverview, type YahooCompanyOverview } from "@/lib/companyOverview/yahooParse";
 import { getDb } from "@/lib/db";
 import {
@@ -228,6 +230,18 @@ export async function loadCompanyOverview(symbol: string): Promise<CompanyOvervi
 
   const schwabSlice = schwab ? schwabSliceFromProfile(schwab) : null;
   const stats: CompanyStats = mergeCompanyStats(schwabSlice, yahoo, sec?.slice ?? null);
+  const yahooValuation: YahooValuationSlice | null = yahoo
+    ? {
+        marketCap: yahoo.marketCap,
+        enterpriseValue: yahoo.enterpriseValue,
+        sharesOutstanding: yahoo.sharesOutstanding,
+        totalDebt: yahoo.totalDebt,
+        totalCash: yahoo.totalCash,
+      }
+    : null;
+  const valuationCheck =
+    (await settledValue(withDeadline(12_000, () => loadValuationCheck(symbol, yahooValuation)))) ??
+    emptyValuationCheck("Valuation cross-check unavailable");
 
   const profile: CompanyProfileView = {
     companyName: pickString(identity?.displayName, schwab?.companyName, yahoo?.companyName, sec?.name),
@@ -271,6 +285,8 @@ export async function loadCompanyOverview(symbol: string): Promise<CompanyOvervi
       sec: sec != null,
       finnhub: finnhub != null,
       localEarnings: localOk,
+      fmp: valuationCheck.sourcesChecked.some((row) => row.id === "fmp" && row.status === "ok"),
     },
+    valuationCheck,
   };
 }
