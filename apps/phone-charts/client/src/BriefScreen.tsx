@@ -1,0 +1,321 @@
+import { useEffect, useMemo, useState } from "react";
+
+import { formatPx } from "@/lib/charts/format";
+import { CHANGE_TONE_COLOR, changeTone, formatListChange } from "@/lib/charts/symbolList";
+import type { PhoneBookRow, PhonePerformance, PhonePerfPeriod, PhoneSnapshot } from "@/lib/phoneCharts/protocol";
+import { phoneReadout } from "@/lib/phoneCharts/readout";
+
+import {
+  clipBlurb,
+  formatAlpha,
+  formatForwardPe,
+  formatMarketCap,
+  formatPerfPct,
+  perfAlpha,
+  perfSvgPaths,
+  PHONE_PERF_PERIODS,
+  relativeNewsTime,
+  sortBookMovers,
+  vsAvgCostPct,
+  week52Position,
+} from "./briefView";
+
+export type PhoneBriefPayload = {
+  ok: true;
+  symbol: string;
+  asOf: string;
+  name: string | null;
+  sector: string | null;
+  industry: string | null;
+  summary: string | null;
+  fiftyTwoWeekLow: number | null;
+  fiftyTwoWeekHigh: number | null;
+  marketCap: number | null;
+  forwardPe: number | null;
+  nextEarningsDate: string | null;
+  news: Array<{ title: string; publisher: string | null; link: string; publishedAt: string | null }>;
+};
+
+type DrawerView = "blurb" | "snapshot";
+
+export function BriefScreen({
+  snapshot,
+  performance,
+  symbol,
+  bookRow,
+  now,
+  drawerOpen,
+  onDrawerOpen,
+  onPickSymbol,
+  onOpenChart,
+}: {
+  snapshot: PhoneSnapshot | null;
+  performance: PhonePerformance | null;
+  symbol: string | null;
+  bookRow: PhoneBookRow | null;
+  now: Date;
+  drawerOpen: boolean;
+  onDrawerOpen: (open: boolean) => void;
+  onPickSymbol: (symbol: string) => void;
+  onOpenChart: () => void;
+}) {
+  const [period, setPeriod] = useState<PhonePerfPeriod>("1D");
+  const [brief, setBrief] = useState<PhoneBriefPayload | null>(null);
+  const [briefState, setBriefState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [drawerView, setDrawerView] = useState<DrawerView>("blurb");
+  const [blurbOpen, setBlurbOpen] = useState(false);
+
+  useEffect(() => {
+    setDrawerView("blurb");
+    setBlurbOpen(false);
+  }, [symbol]);
+
+  useEffect(() => {
+    if (!symbol) {
+      setBrief(null);
+      setBriefState("idle");
+      return;
+    }
+    let dead = false;
+    setBriefState("loading");
+    fetch(`/api/brief?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        return response.json() as Promise<PhoneBriefPayload>;
+      })
+      .then((body) => {
+        if (dead) return;
+        setBrief(body);
+        setBriefState("ready");
+      })
+      .catch(() => {
+        if (dead) return;
+        setBrief(null);
+        setBriefState("error");
+      });
+    return () => {
+      dead = true;
+    };
+  }, [symbol]);
+
+  const slice = performance?.periods[period] ?? null;
+  const geom = useMemo(() => (slice ? perfSvgPaths(slice.points) : null), [slice]);
+  const movers = useMemo(() => sortBookMovers(snapshot?.book ?? [], snapshot?.quotes), [snapshot]);
+  const readout = phoneReadout({ quote: symbol ? snapshot?.quotes?.[symbol] : null, now });
+  const tone = changeTone(readout.change.percent);
+  const blurb = clipBlurb(brief?.summary);
+  const weekLow = brief?.fiftyTwoWeekLow ?? null;
+  const weekHigh = brief?.fiftyTwoWeekHigh ?? null;
+  const rangeLow = weekLow != null && readout.price != null ? Math.min(weekLow, readout.price) : weekLow;
+  const rangeHigh = weekHigh != null && readout.price != null ? Math.max(weekHigh, readout.price) : weekHigh;
+  const rangePos = week52Position(readout.price, rangeLow, rangeHigh);
+  const vsCost = vsAvgCostPct(readout.price, bookRow?.cost?.price);
+
+  return (
+    <div className="brief">
+      <div className="brief-scroll">
+        <div className="period-strip" role="tablist" aria-label="Portfolio period">
+          {PHONE_PERF_PERIODS.map((item) => {
+            const row = performance?.periods[item];
+            const itemTone = changeTone(row?.returnPct ?? null);
+            const alpha = perfAlpha(row?.returnPct, row?.spyReturnPct);
+            return (
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                aria-selected={period === item}
+                className={period === item ? "period-chip on" : "period-chip"}
+                data-testid={`period-${item}`}
+                onClick={() => setPeriod(item)}
+              >
+                <span className="period-id">{item}</span>
+                <span className="period-ret" style={{ color: CHANGE_TONE_COLOR[itemTone] }}>
+                  {formatPerfPct(row?.returnPct ?? null)}
+                </span>
+                {alpha != null ? <span className="period-alpha">{formatAlpha(alpha)}</span> : null}
+              </button>
+            );
+          })}
+        </div>
+
+        <section className="perf-card" data-testid="perf-chart">
+          {!performance ? (
+            <p className="brief-empty">Waiting for next Mac sync for portfolio performance</p>
+          ) : !geom ? (
+            <p className="brief-empty">No indexed curve for {period} yet.</p>
+          ) : (
+            <>
+              <svg className="perf-svg" viewBox={`0 0 ${geom.width} ${geom.height}`} role="img" aria-label={`${period} portfolio percent return`}>
+                <line x1="8" x2={geom.width - 8} y1={geom.zeroY} y2={geom.zeroY} className="perf-zero" />
+                <path d={geom.area} className="perf-area" />
+                {geom.spy ? <path d={geom.spy} className="perf-spy" /> : null}
+                <path d={geom.line} className="perf-line" />
+                <circle cx={geom.endX} cy={geom.endY} r="3.2" className="perf-end" />
+                <text x="8" y="12" className="perf-label">
+                  {geom.maxLabel}
+                </text>
+                <text x="8" y={geom.height - 4} className="perf-label">
+                  {geom.minLabel}
+                </text>
+                <text x={geom.width - 8} y={Math.max(12, geom.zeroY - 4)} textAnchor="end" className="perf-label">
+                  0%
+                </text>
+                <text x={geom.width - 8} y="12" textAnchor="end" className="perf-label">
+                  {geom.endLabel}
+                </text>
+              </svg>
+              <div className="perf-legend">
+                <span className="port">Portfolio</span>
+                {geom.spy ? <span className="spy">SPY</span> : null}
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="tape" data-testid="book-tape">
+          <h2>Book movers</h2>
+          {movers.length === 0 ? (
+            <p className="brief-empty">No book names yet.</p>
+          ) : (
+            <div className="tape-list">
+              {movers.map((mover) => (
+                <button
+                  key={mover.symbol}
+                  type="button"
+                  className={mover.symbol === symbol ? "tape-row on" : "tape-row"}
+                  data-testid={`mover-${mover.symbol}`}
+                  onClick={() => {
+                    onPickSymbol(mover.symbol);
+                    onDrawerOpen(true);
+                  }}
+                >
+                  <span className="tape-sym">{mover.symbol}</span>
+                  <span className="tape-bucket">{mover.bucket}</span>
+                  <span className="tape-chg" style={{ color: CHANGE_TONE_COLOR[mover.tone] }}>
+                    {formatPerfPct(mover.changePct)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {drawerOpen && symbol ? (
+        <div className="drawer" data-testid="brief-drawer">
+          <div className="drawer-handle-row">
+            <button type="button" className="drawer-handle" data-testid="drawer-collapse" onClick={() => onDrawerOpen(false)} aria-label="Collapse ticker drawer" />
+          </div>
+          <div className="drawer-head">
+            <div>
+              <strong>{symbol}</strong>
+              <span className="drawer-name">{brief?.name ?? ""}</span>
+            </div>
+            <div className="drawer-actions">
+              <button
+                type="button"
+                className={drawerView === "snapshot" ? "bubble on" : "bubble"}
+                data-testid="drawer-snapshot-toggle"
+                aria-pressed={drawerView === "snapshot"}
+                onClick={() => setDrawerView((current) => (current === "snapshot" ? "blurb" : "snapshot"))}
+              >
+                Snapshot
+              </button>
+              <button type="button" className="bubble" data-testid="open-chart" onClick={onOpenChart}>
+                Open chart
+              </button>
+            </div>
+          </div>
+          <div className="drawer-quote">
+            {readout.price != null ? <span className="px">{formatPx(readout.price)}</span> : null}
+            {readout.change.percent != null ? (
+              <span className="chg" style={{ color: CHANGE_TONE_COLOR[tone] }}>
+                {formatListChange(readout.change, "percent")}
+              </span>
+            ) : null}
+          </div>
+          {drawerView === "blurb" ? (
+            <div className="drawer-body">
+              <section className="blurb-card">
+                {briefState === "loading" ? <p className="brief-empty">Loading company brief…</p> : null}
+                {briefState === "error" ? <p className="brief-empty">Brief unavailable right now.</p> : null}
+                {blurb.short ? (
+                  <>
+                    <p>{blurbOpen || !blurb.long ? (brief?.summary ?? blurb.short) : blurb.short}</p>
+                    {blurb.long ? (
+                      <button type="button" className="text-btn" onClick={() => setBlurbOpen((open) => !open)}>
+                        {blurbOpen ? "Show less" : "More"}
+                      </button>
+                    ) : null}
+                  </>
+                ) : briefState === "ready" ? (
+                  <p className="brief-empty">No company summary available.</p>
+                ) : null}
+              </section>
+              <section className="news-list" data-testid="brief-news">
+                <h2>News</h2>
+                {(brief?.news ?? []).length === 0 ? (
+                  <p className="brief-empty">{briefState === "loading" ? "" : "No recent headlines."}</p>
+                ) : (
+                  (brief?.news ?? []).slice(0, 6).map((item) => (
+                    <a key={item.link} className="news-row" href={item.link} target="_blank" rel="noopener noreferrer">
+                      <span className="news-title">{item.title}</span>
+                      <span className="news-meta">
+                        {item.publisher ?? "News"}
+                        {item.publishedAt ? ` · ${relativeNewsTime(item.publishedAt, now.getTime())}` : ""}
+                      </span>
+                    </a>
+                  ))
+                )}
+              </section>
+            </div>
+          ) : (
+            <div className="drawer-body" data-testid="company-snapshot">
+              <div className="tag-row">
+                {brief?.sector ? <span className="tag">{brief.sector}</span> : null}
+                {brief?.industry ? <span className="tag">{brief.industry}</span> : null}
+              </div>
+              {rangePos != null ? (
+                <div className="range">
+                  <div className="range-labels">
+                    <span>{formatPx(brief?.fiftyTwoWeekLow)}</span>
+                    <span>52-week</span>
+                    <span>{formatPx(brief?.fiftyTwoWeekHigh)}</span>
+                  </div>
+                  <div className="range-bar">
+                    <span className="range-mark" style={{ left: `${rangePos * 100}%` }} />
+                  </div>
+                </div>
+              ) : null}
+              <dl className="stat-grid">
+                <div>
+                  <dt>Mkt cap</dt>
+                  <dd>{formatMarketCap(brief?.marketCap)}</dd>
+                </div>
+                <div>
+                  <dt>Fwd P/E</dt>
+                  <dd>{formatForwardPe(brief?.forwardPe)}</dd>
+                </div>
+                <div>
+                  <dt>Earnings</dt>
+                  <dd>{brief?.nextEarningsDate ?? "—"}</dd>
+                </div>
+                <div>
+                  <dt>Book</dt>
+                  <dd>
+                    {bookRow ? `${bookRow.bucket}${vsCost != null ? ` · ${formatPerfPct(vsCost)} vs cost` : ""}` : "Not held"}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          )}
+        </div>
+      ) : symbol ? (
+        <button type="button" className="drawer-peek" data-testid="drawer-open" onClick={() => onDrawerOpen(true)}>
+          {symbol} brief
+        </button>
+      ) : null}
+    </div>
+  );
+}

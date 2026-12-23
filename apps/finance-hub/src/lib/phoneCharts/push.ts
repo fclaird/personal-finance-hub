@@ -14,9 +14,10 @@ import { listPhoneDrawings } from "@/lib/charts/drawingStore";
 import { loadPhoneCandles } from "@/lib/phoneCharts/candles";
 import { toPhoneIchimoku } from "@/lib/phoneCharts/ichimoku";
 import { toPhoneMaRibbon } from "@/lib/phoneCharts/ma";
+import { loadPhonePerformance } from "@/lib/phoneCharts/performance";
 import { fetchPhoneQuotes } from "@/lib/phoneCharts/quotes";
 import { phoneCandleSymbols, loadPhoneSnapshot } from "@/lib/phoneCharts/snapshot";
-import type { PhonePush, PhoneQuote, PhoneSnapshot } from "@/lib/phoneCharts/protocol";
+import type { PhonePerformance, PhonePush, PhoneQuote, PhoneSnapshot } from "@/lib/phoneCharts/protocol";
 
 export type PhonePushEnv = {
   PHONE_CHARTS_URL?: string;
@@ -46,6 +47,10 @@ export type PhoneBuildDeps = {
   ) => PhoneSnapshot;
   fetchQuotes?: (symbols: string[]) => Promise<Record<string, PhoneQuote>>;
   source?: ChartCandleSource;
+  loadPerformance?: (
+    db: Database.Database,
+    opts: { flavor: FlavorId; dataMode: DataMode; asOf: string; snapshot: PhoneSnapshot; quotes: Record<string, PhoneQuote> },
+  ) => PhonePerformance | undefined;
 };
 
 export async function buildPhonePush(
@@ -56,23 +61,42 @@ export async function buildPhonePush(
   const now = deps.now ?? (Number.isFinite(Date.parse(opts.asOf)) ? Date.parse(opts.asOf) : Date.now());
   const snapshot = (deps.loadSnapshot ?? loadPhoneSnapshot)(db, opts);
   const symbols = phoneCandleSymbols(snapshot);
-  let quotes: Record<string, PhoneQuote> = {};
+  const quoteSymbols = symbols.includes("SPY") ? symbols : [...symbols, "SPY"];
+  let fetchedQuotes: Record<string, PhoneQuote> = {};
   try {
-    quotes = await (deps.fetchQuotes ?? fetchPhoneQuotes)(symbols);
+    fetchedQuotes = await (deps.fetchQuotes ?? fetchPhoneQuotes)(quoteSymbols);
   } catch (error) {
     logError("phone_charts_quotes", error);
+  }
+  const quotes: Record<string, PhoneQuote> = {};
+  for (const symbol of symbols) {
+    const quote = fetchedQuotes[symbol];
+    if (quote) quotes[symbol] = quote;
   }
   const candles = await loadPhoneCandles(db, symbols, { now, quotes, source: deps.source });
   const drawings = listPhoneDrawings(db, symbols);
   const stored = readStoredChartPrefs(db);
   const ma = stored ? toPhoneMaRibbon(stored.indicators) : undefined;
   const ichimoku = stored ? toPhoneIchimoku(stored.indicators) : undefined;
+  let performance: PhonePerformance | undefined;
+  try {
+    performance = (deps.loadPerformance ?? loadPhonePerformance)(db, {
+      flavor: opts.flavor,
+      dataMode: opts.dataMode,
+      asOf: opts.asOf,
+      snapshot,
+      quotes: fetchedQuotes,
+    });
+  } catch (error) {
+    logError("phone_charts_performance", error);
+  }
   return {
     snapshot: { ...snapshot, quotes },
     candles,
     drawings,
     ...(ma ? { ma } : {}),
     ...(ichimoku ? { ichimoku } : {}),
+    ...(performance ? { performance } : {}),
   };
 }
 

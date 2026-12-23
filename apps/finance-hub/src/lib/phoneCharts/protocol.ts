@@ -114,13 +114,49 @@ export type PhoneIchimoku = {
   laggingWidth: PhoneLineWidth;
 };
 
+/** Indexed portfolio periods the phone Brief screen offers. */
+export const PHONE_PERF_PERIODS = ["1D", "1W", "1M", "1Y"] as const;
+export type PhonePerfPeriod = (typeof PHONE_PERF_PERIODS)[number];
+
+/** Compact indexed point. `pct` / `spyPct` are percent return from the period start. */
+export type PhonePerfPoint = {
+  t: string;
+  pct: number;
+  spyPct?: number;
+};
+
+export type PhonePerfSlice = {
+  returnPct: number | null;
+  spyReturnPct: number | null;
+  points: PhonePerfPoint[];
+};
+
+/**
+ * Net portfolio performance as percentages and indexed curves only.
+ * No dollar totals, share counts, or account ids. Omitted on older bundles.
+ */
+export type PhonePerformance = {
+  asOf: string;
+  periods: Partial<Record<PhonePerfPeriod, PhonePerfSlice>>;
+};
+
 export type PhonePush = {
   snapshot: PhoneSnapshot;
   candles: PhoneCandleBook;
   drawings?: PhoneDrawingBook;
   ma?: PhoneMaRibbon;
   ichimoku?: PhoneIchimoku;
+  performance?: PhonePerformance;
 };
+
+const PERF_PERIOD_SET = new Set<string>(PHONE_PERF_PERIODS);
+
+export function isPhonePerfPeriod(value: string): value is PhonePerfPeriod {
+  return PERF_PERIOD_SET.has(value);
+}
+
+/** Keep each period series short enough for one KV bundle. */
+export const PHONE_PERF_POINT_CAP = 80;
 
 /** Recent bars only. Long enough for a 200-period average, short enough for one KV value. */
 export const PHONE_BAR_CAP: Record<PhoneInterval, number> = {
@@ -162,6 +198,12 @@ export const YAHOO_CACHE_MS = 90 * 1000;
 
 /** Do not rewrite a Yahoo KV value until it is this old. */
 export const YAHOO_KV_WRITE_MS = 6 * 60 * 60 * 1000;
+
+/** Isolate cache for a live `/api/brief` read. */
+export const BRIEF_CACHE_MS = 5 * 60 * 1000;
+
+/** Do not rewrite a brief KV value until it is this old. */
+export const BRIEF_KV_WRITE_MS = YAHOO_KV_WRITE_MS;
 
 const SYMBOL_RE = /^[A-Z][A-Z0-9.\-]{0,14}$/;
 

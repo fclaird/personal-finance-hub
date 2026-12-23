@@ -11,6 +11,7 @@ export const PHONE_SYMBOL_KEY = "fh.phone.symbol.v1";
 export const PHONE_DRAW_KEY = "fh.phone.drawings.v1";
 export const PHONE_DESKTOP_LINES_KEY = "fh.phone.desktopLines.v1";
 export const PHONE_ICHIMOKU_KEY = "fh.phone.ichimoku.v1";
+export const PHONE_SCREEN_KEY = "fh.phone.screen.v1";
 
 type Storage = {
   getItem(key: string): string | null;
@@ -95,6 +96,14 @@ export function readPhoneSymbol(storage: Storage): string | null {
 
 export function writePhoneSymbol(storage: Storage, symbol: string): void {
   storage.setItem(PHONE_SYMBOL_KEY, symbol);
+}
+
+export function readPhoneScreen(storage: Storage): "chart" | "brief" {
+  return storage.getItem(PHONE_SCREEN_KEY) === "brief" ? "brief" : "chart";
+}
+
+export function writePhoneScreen(storage: Storage, screen: "chart" | "brief"): void {
+  storage.setItem(PHONE_SCREEN_KEY, screen);
 }
 
 function readDrawMap(storage: Storage): Record<string, DrawingDocument> {

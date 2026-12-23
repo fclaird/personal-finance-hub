@@ -15,6 +15,7 @@ import {
   readPhoneIchimoku,
   readPhoneInterval,
   readPhoneList,
+  readPhoneScreen,
   readPhoneSma,
   readPhoneSymbol,
   writePhoneDesktopLines,
@@ -23,6 +24,7 @@ import {
   writePhoneIchimoku,
   writePhoneInterval,
   writePhoneList,
+  writePhoneScreen,
   writePhoneSma,
   writePhoneSymbol,
 } from "@/lib/phoneCharts/prefs";
@@ -31,11 +33,13 @@ import {
   type PhoneIchimoku,
   type PhoneInterval,
   type PhoneMaRibbon,
+  type PhonePerformance,
   type PhoneSnapshot,
 } from "@/lib/phoneCharts/protocol";
 import { phoneReadout } from "@/lib/phoneCharts/readout";
 import { snapshotNeedsSync } from "@/lib/phoneCharts/syncRequest";
 
+import { BriefScreen } from "./BriefScreen";
 import { ChartPane } from "./ChartPane";
 import {
   PHONE_PICKER_INTERVALS,
@@ -55,7 +59,9 @@ type SnapshotBody = {
   drawings?: PhoneDrawingBook;
   ma?: PhoneMaRibbon | null;
   ichimoku?: PhoneIchimoku | null;
+  performance?: PhonePerformance | null;
 };
+type PhoneScreen = "chart" | "brief";
 
 const INTERVALS = PHONE_PICKER_INTERVALS;
 const EXTEND: Array<{ id: TrendExtend; label: string }> = [
@@ -105,6 +111,9 @@ export function App() {
   const [desktopBook, setDesktopBook] = useState<PhoneDrawingBook>({});
   const [ma, setMa] = useState<PhoneMaRibbon | null>(null);
   const [ichimoku, setIchimoku] = useState<PhoneIchimoku | null>(null);
+  const [performance, setPerformance] = useState<PhonePerformance | null>(null);
+  const [screen, setScreen] = useState<PhoneScreen>(() => readPhoneScreen(storage));
+  const [drawerOpen, setDrawerOpen] = useState(() => readPhoneScreen(storage) === "brief");
   const [cloudOn, setCloudOn] = useState(() => readPhoneIchimoku(storage, DEFAULT_INDICATORS.ichimoku.visible));
   const [picker, setPicker] = useState<PhonePickerId>(null);
   const [showDesktop, setShowDesktop] = useState(() => readPhoneDesktopLines(storage));
@@ -128,6 +137,7 @@ export function App() {
         setDesktopBook(body.drawings ?? {});
         setMa(body.ma ?? null);
         setIchimoku(body.ichimoku ?? null);
+        setPerformance(body.performance ?? null);
       })
       .catch(() => {
         if (!dead) setSnapshot(null);
@@ -235,6 +245,7 @@ export function App() {
           setDesktopBook(body.drawings ?? {});
           setMa(body.ma ?? null);
           setIchimoku(body.ichimoku ?? null);
+          setPerformance(body.performance ?? null);
           setRefreshing(false);
           return;
         }
@@ -298,6 +309,14 @@ export function App() {
     writePhoneSymbol(storage, next);
     if (list) pickTab(list);
     setPicker(null);
+    if (screen === "brief") setDrawerOpen(true);
+  }
+
+  function pickScreen(next: PhoneScreen) {
+    setScreen(next);
+    writePhoneScreen(storage, next);
+    setPicker(null);
+    if (next === "brief") setDrawerOpen(true);
   }
 
   function pickInterval(next: PhoneInterval) {
@@ -383,16 +402,46 @@ export function App() {
           >
             {pickerBubbleLabel(symbol ?? "Ticker")}
           </button>
-          <button
-            type="button"
-            className="bubble"
-            data-testid="timeframe-bubble"
-            aria-haspopup="dialog"
-            aria-expanded={picker === "timeframe"}
-            onClick={() => setPicker((current) => nextPhonePicker(current, "timeframe"))}
-          >
-            {pickerBubbleLabel(phoneIntervalLabel(interval))}
-          </button>
+          {screen === "chart" ? (
+            <button
+              type="button"
+              className="bubble"
+              data-testid="timeframe-bubble"
+              aria-haspopup="dialog"
+              aria-expanded={picker === "timeframe"}
+              onClick={() => setPicker((current) => nextPhonePicker(current, "timeframe"))}
+            >
+              {pickerBubbleLabel(phoneIntervalLabel(interval))}
+            </button>
+          ) : (
+            <button type="button" className="bubble" data-testid="back-chart" onClick={() => pickScreen("chart")}>
+              ← Chart
+            </button>
+          )}
+          <div className="screen-pills" role="tablist" aria-label="Phone screen">
+            {screen === "chart" ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={screen === "chart"}
+                className="bubble on"
+                data-testid="screen-chart"
+                onClick={() => pickScreen("chart")}
+              >
+                Chart
+              </button>
+            ) : null}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={screen === "brief"}
+              className={screen === "brief" ? "bubble on" : "bubble"}
+              data-testid="screen-brief"
+              onClick={() => pickScreen("brief")}
+            >
+              Brief
+            </button>
+          </div>
           {readout.price != null ? (
             <span className="px" data-testid="header-price">
               {formatPx(readout.price)}
@@ -409,26 +458,43 @@ export function App() {
               {formatListChange({ dollars: null, percent: readout.extended.percent }, "percent")}
             </span>
           ) : null}
-          <span
-            className={readout.stale ? "meta stale" : "meta"}
-            data-testid="source"
-            title={readout.stale ? "Chart data is more than 15 minutes old" : undefined}
-          >
-            {refreshing
-              ? "refreshing…"
-              : !ready
-                ? ""
-                : chart == null
-                  ? "loading"
-                  : chart.source === "none"
-                    ? "no data"
-                    : `${chart.source} · ${formatAsOf(chart.asOf)}`}
-          </span>
+          {screen === "chart" ? (
+            <span
+              className={readout.stale ? "meta stale" : "meta"}
+              data-testid="source"
+              title={readout.stale ? "Chart data is more than 15 minutes old" : undefined}
+            >
+              {refreshing
+                ? "refreshing…"
+                : !ready
+                  ? ""
+                  : chart == null
+                    ? "loading"
+                    : chart.source === "none"
+                      ? "no data"
+                      : `${chart.source} · ${formatAsOf(chart.asOf)}`}
+            </span>
+          ) : (
+            <span className="meta">{refreshing ? "refreshing…" : performance?.asOf ? formatAsOf(performance.asOf) : ""}</span>
+          )}
           {names.length === 0 ? (
             <span className="meta">{ready ? (tab === "book" ? "No book yet" : "Watchlist is empty") : ""}</span>
           ) : null}
         </div>
       </header>
+      {screen === "brief" ? (
+        <BriefScreen
+          snapshot={snapshot}
+          performance={performance}
+          symbol={symbol}
+          bookRow={row}
+          now={now}
+          drawerOpen={drawerOpen}
+          onDrawerOpen={setDrawerOpen}
+          onPickSymbol={(next) => pickSymbol(next)}
+          onOpenChart={() => pickScreen("chart")}
+        />
+      ) : (
       <main className="chart-wrap">
         {desktopDrawings.length > 0 ? (
           <div className="desk-eye">
@@ -464,6 +530,8 @@ export function App() {
           <div className="empty">{ready && chart && chart.source === "none" ? "No candles for this symbol." : ""}</div>
         )}
       </main>
+      )}
+      {screen === "chart" ? (
       <footer className="tools">
         <div className="tray">
           <Tap pressed={cloudOn} testId="ichimoku-cloud" onClick={toggleCloud}>
@@ -497,6 +565,7 @@ export function App() {
           ))}
         </div>
       </footer>
+      ) : null}
       {picker === "ticker" ? (
         <TickerSheet
           book={book.map((row) => row.symbol)}
