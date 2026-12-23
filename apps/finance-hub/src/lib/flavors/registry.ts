@@ -44,6 +44,8 @@ export type FlavorConfig = {
 const MAIN_NAV: SidebarNavItem[] = [
   { href: "/terminal", label: "Terminal" },
   { href: "/charts", label: "Charts" },
+  { href: "/terminal/symbol", label: "Company", prefix: "/terminal/symbol" },
+  { href: "/compare", label: "Compare" },
   { href: "/positions", label: "Positions" },
   { href: "/strategies/situations", label: "Option Strategies", prefix: "/strategies" },
   { href: "/strategy-lab", label: "Strategy Lab" },
@@ -64,6 +66,8 @@ const MAIN_NAV: SidebarNavItem[] = [
 const DEDICATED_NAV: SidebarNavItem[] = [
   { href: "/terminal", label: "Terminal" },
   { href: "/charts", label: "Charts" },
+  { href: "/terminal/symbol", label: "Company", prefix: "/terminal/symbol" },
+  { href: "/compare", label: "Compare" },
   { href: "/positions", label: "Positions" },
   { href: "/allocation", label: "Allocation" },
   { href: "/diversification", label: "Diversification" },

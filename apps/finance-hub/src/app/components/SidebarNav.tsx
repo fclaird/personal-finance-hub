@@ -15,6 +15,12 @@ import type { FlavorId } from "@/lib/flavor";
 import { readFlavorCookieClient } from "@/lib/flavorClient";
 import { getFlavorConfig } from "@/lib/flavors/registry";
 import { usePersistedOrder } from "@/lib/usePersistedOrder";
+import {
+  COMPANY_NAV_HREF,
+  readLastCompanySymbol,
+  resolveCompanyNavHref,
+  topBookHoldingFromExposure,
+} from "@/lib/companyOverview/symbolRail";
 
 type DataMode = "auto" | "schwab";
 
@@ -38,6 +44,11 @@ export function SidebarNav({
     () => getFlavorConfig(readFlavorCookieClient() ?? "main").accent.badgeClass,
   );
   const [schwabLive, setSchwabLive] = useState<boolean | null>(null);
+  const [companyHref, setCompanyHref] = useState(() =>
+    resolveCompanyNavHref({
+      lastViewed: typeof window === "undefined" ? null : readLastCompanySymbol(window.localStorage),
+    }),
+  );
   const privacy = usePrivacy();
   const defaultOrder = useMemo(() => defaultSidebarNavOrder(flavor), [flavor]);
   const storageKey = useMemo(() => sidebarNavOrderStorageKeyForFlavor(flavor), [flavor]);
@@ -106,6 +117,28 @@ export function SidebarNav({
       }
     })();
   }, []);
+
+  useEffect(() => {
+    const lastViewed = readLastCompanySymbol(window.localStorage);
+    if (lastViewed) {
+      setCompanyHref(resolveCompanyNavHref({ lastViewed }));
+      return;
+    }
+    let cancel = false;
+    void fetch("/api/exposure", { cache: "no-store" })
+      .then((response) => response.json() as Promise<{ ok?: boolean; exposure?: Array<{ underlyingSymbol: string; spotMarketValue: number; syntheticMarketValue: number }> }>)
+      .then((body) => {
+        if (cancel) return;
+        const top = body.ok ? topBookHoldingFromExposure(body.exposure ?? []) : null;
+        setCompanyHref(resolveCompanyNavHref({ lastViewed: null, topBookHolding: top }));
+      })
+      .catch(() => {
+        if (!cancel) setCompanyHref(resolveCompanyNavHref({}));
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [pathname]);
 
   async function setDataMode(next: DataMode) {
     setMode(next);
@@ -207,6 +240,7 @@ export function SidebarNav({
       <nav className="mt-5 flex flex-col gap-1.5" aria-label="Main navigation">
         {orderedItems.map((item) => {
           const active = item.prefix ? pathname.startsWith(item.prefix) : pathname === item.href;
+          const href = item.href === COMPANY_NAV_HREF ? companyHref : item.href;
           return (
             <div
               key={item.href}
@@ -224,7 +258,7 @@ export function SidebarNav({
                 ⠿
               </div>
               <Link
-                href={item.href}
+                href={href}
                 title={item.label}
                 className={
                   "min-w-0 flex-1 truncate whitespace-nowrap rounded-lg px-2 py-2.5 text-[15px] font-medium transition-colors " +

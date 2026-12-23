@@ -68,6 +68,7 @@
 }
 
 .screener-frame {
+  flex-shrink: 0;
   background: var(--screener-surface);
   border-color: var(--screener-line);
 }

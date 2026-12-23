@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { DraggableColumnHeader, DRAGGABLE_COLUMN_HEADER_GRAB_CLASS } from "@/app/components/DraggableColumnHeader";
 import { ColumnLabel } from "@/app/components/ColumnLabel";
 import { SymbolLink } from "@/app/components/SymbolLink";
+import { comparePageHref } from "@/lib/companyOverview/compareSymbols";
 import { formatInt, formatNum, formatOptionIntExtPerShare, formatUsd2 } from "@/lib/format";
 import { formatOptionSymbolDisplay } from "@/lib/formatOptionDisplay";
 import { chartPageHref, symbolPageTargetFromInstrument } from "@/lib/symbolPage";
@@ -266,6 +267,12 @@ export function GroupedTable({
               <SymbolLink to="chart" symbol={g.underlying} className="font-semibold text-zinc-900 dark:text-zinc-100">
                 {g.underlying}
               </SymbolLink>
+              <a
+                href={comparePageHref([g.underlying])}
+                className="text-[11px] font-semibold text-cyan-700 hover:underline dark:text-cyan-300"
+              >
+                Compare
+              </a>
             </span>
           </td>
         );

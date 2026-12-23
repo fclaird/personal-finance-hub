@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { PERFORMANCE_BENCHMARKS, closesFromYahooChartResult } from "@/lib/market/performanceBenchmarks";
+import {
+  PERFORMANCE_BENCHMARKS,
+  closesFromYahooChartResult,
+  parseCustomBenchmarkList,
+  parseCustomBenchmarkSymbol,
+} from "@/lib/market/performanceBenchmarks";
 import { benchmarkIndexedPctByDate } from "@/lib/portfolio/snapshots";
 
 test("performance benchmarks reuse glance symbols and keep distinct colors", () => {
@@ -10,12 +15,28 @@ test("performance benchmarks reuse glance symbols and keep distinct colors", () 
   assert.equal(byId.get("qqq")?.symbol, "QQQ");
   assert.equal(byId.get("iwm")?.symbol, "IWM");
   assert.equal(byId.get("iwm")?.provider, "schwab");
+  assert.equal(byId.get("dia")?.symbol, "DIA");
+  assert.equal(byId.get("vt")?.symbol, "VT");
+  assert.equal(byId.get("agg")?.symbol, "AGG");
   assert.equal(byId.get("wti")?.symbol, "CL=F");
   assert.equal(byId.get("wti")?.provider, "yahoo");
   assert.equal(byId.get("btc")?.symbol, "BTC-USD");
   assert.equal(byId.get("eth")?.symbol, "ETH-USD");
   const colors = PERFORMANCE_BENCHMARKS.map((b) => b.color);
   assert.equal(new Set(colors).size, colors.length);
+});
+
+test("custom benchmark symbols normalize and cap the overlay list", () => {
+  assert.equal(parseCustomBenchmarkSymbol(" brk.b "), "BRK-B");
+  assert.equal(parseCustomBenchmarkSymbol("btc-usd"), "BTC-USD");
+  assert.equal(parseCustomBenchmarkSymbol(""), null);
+  assert.equal(parseCustomBenchmarkSymbol("???"), null);
+  assert.deepEqual(parseCustomBenchmarkList("NVDA, pltr, NVDA, BRK.B, too-many-extra, AAPL, MSFT"), [
+    "NVDA",
+    "PLTR",
+    "BRK-B",
+    "TOO-MANY-EXTRA",
+  ]);
 });
 
 test("closesFromYahooChartResult keeps positive daily closes", () => {

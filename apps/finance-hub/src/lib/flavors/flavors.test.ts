@@ -53,6 +53,8 @@ describe("nav and route guards", () => {
     assert.deepEqual(hrefs, [
       "/terminal",
       "/charts",
+      "/terminal/symbol",
+      "/compare",
       "/positions",
       "/allocation",
       "/diversification",

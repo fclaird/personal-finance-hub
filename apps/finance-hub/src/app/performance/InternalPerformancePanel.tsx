@@ -82,15 +82,15 @@ export function InternalPerformancePanel({
     return labels;
   }, [chartData]);
 
-  if (loading) return <div className="text-sm text-zinc-600 dark:text-zinc-400">Loading chart…</div>;
+  if (loading) return <div className="text-sm text-zinc-300">Loading chart…</div>;
   if (error) {
     return (
-      <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">{error}</div>
+      <div className="rounded-xl border border-amber-400/60 bg-zinc-900 p-3 text-sm text-amber-200">{error}</div>
     );
   }
   if (chartData.length < 2) {
     return (
-      <div className="text-sm text-zinc-600 dark:text-zinc-400">
+      <div className="text-sm text-zinc-300">
         Not enough aligned data yet. Connect Schwab and run syncs — the chart uses the same trading days as portfolio
         history.
       </div>
@@ -100,7 +100,7 @@ export function InternalPerformancePanel({
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="Positions">
-        <div className="inline-flex items-center gap-2 px-1 text-zinc-700 dark:text-zinc-200">
+        <div className="inline-flex items-center gap-2 px-1 text-zinc-200">
           <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: PORTFOLIO_LINE_COLOR }} />
           <span style={{ color: PORTFOLIO_LINE_COLOR }}>Portfolio</span>
         </div>
@@ -114,7 +114,7 @@ export function InternalPerformancePanel({
                 aria-pressed={on}
                 onClick={() => toggleSymbol(symbol.symbol)}
                 className={
-                  "inline-flex items-center gap-2 rounded-full border bg-white/80 px-2.5 py-1 text-sm font-medium dark:bg-zinc-950/40 " +
+                  "inline-flex items-center gap-2 rounded-full border bg-zinc-900 px-2.5 py-1 text-sm font-medium " +
                   (on ? "" : "opacity-45")
                 }
                 style={{ color: symbol.color, borderColor: symbol.color }}
@@ -134,7 +134,7 @@ export function InternalPerformancePanel({
                 aria-pressed={stockOn}
                 onClick={() => toggleStock(symbol.symbol)}
                 className={
-                  "inline-flex items-center gap-2 rounded-full border border-dashed bg-white/80 px-2.5 py-1 text-sm font-medium dark:bg-zinc-950/40 " +
+                  "inline-flex items-center gap-2 rounded-full border border-dashed bg-zinc-900 px-2.5 py-1 text-sm font-medium " +
                   (stockOn ? "" : "opacity-45")
                 }
                 style={{ color: symbol.color, borderColor: symbol.color }}
@@ -145,28 +145,24 @@ export function InternalPerformancePanel({
           );
         })}
         {symbols.length === 0 ? (
-          <span className="text-xs text-zinc-600 dark:text-zinc-400">No qualifying stock or synthetic positions in this bucket.</span>
+          <span className="text-xs text-zinc-300">No qualifying stock or synthetic positions in this bucket.</span>
         ) : null}
       </div>
-      <div className="h-80 w-full min-w-0 text-[var(--foreground)]">
+      <div className="h-80 w-full min-w-0 text-zinc-100">
         <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={320} initialDimension={{ width: 400, height: 320 }}>
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="currentColor" strokeOpacity={0.2} />
+            <CartesianGrid stroke="rgba(212,212,216,0.18)" strokeDasharray="3 3" />
             <XAxis
               type="number"
               dataKey="seqIndex"
               domain={["dataMin", "dataMax"]}
               tickFormatter={(i) => seqLabelByIndex.get(Number(i)) ?? ""}
-              tick={{ fontSize: 12, fill: "currentColor" }}
-              stroke="currentColor"
-              strokeOpacity={0.35}
+              tick={{ fontSize: 12, fill: "#e4e4e7" }}
               interval="preserveStartEnd"
             />
             <YAxis
               tickFormatter={(v) => formatPct(Number(v))}
-              tick={{ fontSize: 12, fill: "currentColor" }}
-              stroke="currentColor"
-              strokeOpacity={0.35}
+              tick={{ fontSize: 12, fill: "#e4e4e7" }}
               width={58}
             />
             <Tooltip
@@ -174,8 +170,8 @@ export function InternalPerformancePanel({
                 if (!active || !payload?.length) return null;
                 const row = payload[0]?.payload as Record<string, string | number | null>;
                 return (
-                  <div className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs shadow-md dark:border-white/20 dark:bg-zinc-950">
-                    <div className="font-medium text-zinc-900 dark:text-zinc-100">{row.asOfLabel}</div>
+                      <div className="rounded-lg border border-zinc-400 bg-zinc-950 px-3 py-2 text-xs shadow-md">
+                    <div className="font-medium text-zinc-50">{row.asOfLabel}</div>
                     <div className="mt-1 space-y-0.5">
                       {row.Portfolio != null ? (
                         <div style={{ color: PORTFOLIO_LINE_COLOR }}>Portfolio: {formatPct(Number(row.Portfolio))}</div>

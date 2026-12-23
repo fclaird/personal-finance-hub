@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { logError } from "@/lib/log";
 import { yahooChartSymbol } from "@/lib/market/yahooChartFetch";
 import { curlDeadlineArgs, execFileWithTimeout } from "@/lib/net/upstream";
-const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+const UA = "Mozilla/5.0";
 
 type QuoteSummaryResult = {
   assetProfile?: {
@@ -37,9 +37,10 @@ async function getYahooCrumbSession(): Promise<{ crumb: string; jarPath: string 
   }
 
   const jarPath = join(tmpdir(), `yahoo-crumb-${randomUUID()}.txt`);
-  await curl(["-sS", "-c", jarPath, "-b", jarPath, "-A", UA, "-o", "/dev/null", "https://finance.yahoo.com/quote/SPY"]);
-  const crumb = await curl(["-sS", "-b", jarPath, "-A", UA, "https://query1.finance.yahoo.com/v1/test/getcrumb"]);
-  if (!crumb || crumb.includes("<")) return null;
+  // fc.yahoo.com is the cookie host the screener already uses; the quote page often 301s without a usable crumb cookie.
+  await curl(["-sS", "-L", "-c", jarPath, "-b", jarPath, "-A", UA, "-o", "/dev/null", "https://fc.yahoo.com"]);
+  const crumb = await curl(["-sS", "-L", "-b", jarPath, "-c", jarPath, "-A", UA, "https://query1.finance.yahoo.com/v1/test/getcrumb"]);
+  if (!crumb || crumb.includes("<") || crumb.includes(" ") || crumb.length > 40) return null;
 
   crumbSession = { crumb, jarPath, loadedAt: Date.now() };
   return { crumb, jarPath };
@@ -48,6 +49,26 @@ async function getYahooCrumbSession(): Promise<{ crumb: string; jarPath: string 
 function parseAssetProfile(json: Record<string, unknown>): QuoteSummaryResult["assetProfile"] | null {
   const qs = json.quoteSummary as { result?: QuoteSummaryResult[] } | undefined;
   return qs?.result?.[0]?.assetProfile ?? null;
+}
+
+/** Shared Yahoo quoteSummary fetch (crumb + cookies). Returns parsed JSON or null. */
+export async function fetchYahooQuoteSummaryJson(
+  symbol: string,
+  modules: string,
+): Promise<Record<string, unknown> | null> {
+  const sym = yahooChartSymbol(symbol);
+  if (!sym) return null;
+  try {
+    const session = await getYahooCrumbSession();
+    if (!session) return null;
+    const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(sym)}?modules=${encodeURIComponent(modules)}&crumb=${encodeURIComponent(session.crumb)}`;
+    const text = await curl(["-sS", "-L", "-b", session.jarPath, "-A", UA, "-H", "Accept: application/json", url]);
+    if (!text) return null;
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch (e) {
+    logError("yahoo_quote_summary", e);
+    return null;
+  }
 }
 
 /**
@@ -65,14 +86,8 @@ export async function fetchYahooLongBusinessSummary(symbol: string): Promise<{
   const profileUrl = `https://finance.yahoo.com/quote/${encodeURIComponent(sym)}/profile/`;
 
   try {
-    const session = await getYahooCrumbSession();
-    if (!session) return null;
-
-    const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(sym)}?modules=assetProfile&crumb=${encodeURIComponent(session.crumb)}`;
-    const text = await curl(["-sS", "-b", session.jarPath, "-A", UA, url]);
-    if (!text) return null;
-
-    const json = JSON.parse(text) as Record<string, unknown>;
+    const json = await fetchYahooQuoteSummaryJson(sym, "assetProfile");
+    if (!json) return null;
     const profile = parseAssetProfile(json);
     const summary = (profile?.longBusinessSummary ?? "").replace(/\s+/g, " ").trim();
     if (summary.length < 40) return null;
