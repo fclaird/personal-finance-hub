@@ -9,6 +9,7 @@ import { hiddenChartBookSymbols } from "@/lib/charts/chartBookFilter";
 import { dayChange } from "@/lib/charts/symbolList";
 import { combineBookAndWatchlist } from "@/lib/charts/symbolList";
 import { CHANGE_TONE_COLOR, changeTone } from "@/lib/charts/symbolList";
+import { comparePageHref } from "@/lib/companyOverview/compareSymbols";
 import {
   companyPageHref,
   filterRailRows,
@@ -53,6 +54,9 @@ export function CompanyRightRail({
   onToggle,
   selectMode = "navigate",
   onSelectSymbol,
+  compareMode = false,
+  compareSymbols = [],
+  onAddCompare,
 }: {
   symbol: string;
   tab?: CompanyTab;
@@ -63,6 +67,9 @@ export function CompanyRightRail({
   onToggle: () => void;
   selectMode?: "navigate" | "preview";
   onSelectSymbol?: (symbol: string) => void;
+  compareMode?: boolean;
+  compareSymbols?: string[];
+  onAddCompare?: (symbol: string) => void;
 }) {
   const railTab = tab ?? "overview";
   const [query, setQuery] = useState("");
@@ -225,28 +232,51 @@ export function CompanyRightRail({
                   const active = row.symbol === symbol;
                   return (
                     <li key={row.symbol} className="border-b border-zinc-800">
-                      <Link
-                        href={companyPageHref(row.symbol, railTab)}
-                        onClick={(event) => {
-                          if (selectMode === "preview" && onSelectSymbol) {
-                            event.preventDefault();
-                            onSelectSymbol(row.symbol);
-                          }
-                        }}
+                      <div
                         className={
                           "grid grid-cols-[1fr_auto] gap-x-2 px-3 py-2 text-sm " +
                           (active ? "bg-zinc-800" : "hover:bg-zinc-900")
                         }
                       >
-                        <span className="font-mono font-semibold text-zinc-50">{row.symbol}</span>
-                        <span className="tabular-nums text-zinc-100">{formatMaybeNumber(row.last, 2)}</span>
-                        <span className="tabular-nums" style={{ color: CHANGE_TONE_COLOR[tone] }}>
-                          {row.change == null ? "—" : `${row.change > 0 ? "+" : ""}${row.change.toFixed(2)}`}
-                        </span>
-                        <span className="tabular-nums" style={{ color: CHANGE_TONE_COLOR[tone] }}>
-                          {formatMaybePct(row.changePercent, 2, true)}
-                        </span>
-                      </Link>
+                        <Link
+                          href={companyPageHref(row.symbol, railTab)}
+                          onClick={(event) => {
+                            if (selectMode === "preview" && onSelectSymbol) {
+                              event.preventDefault();
+                              onSelectSymbol(row.symbol);
+                            }
+                          }}
+                          className="contents"
+                        >
+                          <span className="font-mono font-semibold text-zinc-50">{row.symbol}</span>
+                          <span className="tabular-nums text-zinc-100">{formatMaybeNumber(row.last, 2)}</span>
+                          <span className="tabular-nums" style={{ color: CHANGE_TONE_COLOR[tone] }}>
+                            {row.change == null ? "—" : `${row.change > 0 ? "+" : ""}${row.change.toFixed(2)}`}
+                          </span>
+                          <span className="tabular-nums" style={{ color: CHANGE_TONE_COLOR[tone] }}>
+                            {formatMaybePct(row.changePercent, 2, true)}
+                          </span>
+                        </Link>
+                        <div className="col-span-2 mt-1 flex flex-wrap gap-2">
+                          {compareMode && onAddCompare ? (
+                            <button
+                              type="button"
+                              className="rounded border border-zinc-400 bg-zinc-900 px-1.5 py-0.5 text-[11px] font-semibold text-zinc-100 disabled:opacity-40"
+                              disabled={(compareSymbols ?? []).includes(row.symbol) || (compareSymbols ?? []).length >= 4}
+                              onClick={() => onAddCompare(row.symbol)}
+                            >
+                              {(compareSymbols ?? []).includes(row.symbol) ? "In compare" : "+ Compare"}
+                            </button>
+                          ) : (
+                            <Link
+                              href={comparePageHref([row.symbol])}
+                              className="rounded border border-zinc-400 bg-zinc-900 px-1.5 py-0.5 text-[11px] font-semibold text-zinc-100"
+                            >
+                              Compare
+                            </Link>
+                          )}
+                        </div>
+                      </div>
                     </li>
                   );
                 })}
@@ -259,6 +289,9 @@ export function CompanyRightRail({
             <div className="mt-2 flex flex-wrap gap-2 text-xs">
               <Link href={companyPageHref(symbol)} className="font-semibold text-cyan-300 hover:underline">
                 Open overview
+              </Link>
+              <Link href={comparePageHref([symbol])} className="font-semibold text-cyan-300 hover:underline">
+                Compare
               </Link>
               <Link href={chartPageHref(symbol) ?? `/charts/${encodeURIComponent(symbol)}`} className="font-semibold text-cyan-300 hover:underline">
                 Open chart

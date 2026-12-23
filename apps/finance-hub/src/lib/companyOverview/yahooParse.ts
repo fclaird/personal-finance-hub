@@ -29,6 +29,12 @@ export type YahooCompanyOverview = {
   beta: number | null;
   divYield: number | null;
   netIncomeTtm: number | null;
+  ebitda: number | null;
+  totalCash: number | null;
+  totalDebt: number | null;
+  revenueGrowth: number | null;
+  grossMargin: number | null;
+  operatingMargin: number | null;
 };
 
 function num(value: unknown): number | null {
@@ -134,5 +140,11 @@ export function parseYahooCompanyOverview(payload: unknown): YahooCompanyOvervie
     beta: rawOf(summary.beta) ?? rawOf(stats.beta),
     divYield: normalizeYield(rawOf(summary.dividendYield) ?? rawOf(summary.yield)),
     netIncomeTtm: rawOf(financial.netIncomeToCommon) ?? rawOf(stats.netIncomeToCommon),
+    ebitda: rawOf(financial.ebitda),
+    totalCash: rawOf(financial.totalCash),
+    totalDebt: rawOf(financial.totalDebt),
+    revenueGrowth: rawOf(financial.revenueGrowth),
+    grossMargin: rawOf(financial.grossMargins),
+    operatingMargin: rawOf(financial.operatingMargins),
   };
 }

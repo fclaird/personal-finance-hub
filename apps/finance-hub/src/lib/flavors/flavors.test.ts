@@ -54,6 +54,7 @@ describe("nav and route guards", () => {
       "/terminal",
       "/charts",
       "/terminal/symbol",
+      "/compare",
       "/positions",
       "/allocation",
       "/diversification",

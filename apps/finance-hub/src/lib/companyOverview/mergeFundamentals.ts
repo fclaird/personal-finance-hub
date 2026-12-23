@@ -20,6 +20,12 @@ export type CompanyStats = {
   beta: number | null;
   divYield: number | null;
   netIncomeTtm: number | null;
+  ebitda: number | null;
+  totalCash: number | null;
+  totalDebt: number | null;
+  revenueGrowth: number | null;
+  grossMargin: number | null;
+  operatingMargin: number | null;
 };
 
 export type SchwabOverviewSlice = {
@@ -142,5 +148,11 @@ export function mergeCompanyStats(
     beta: pickNumber(schwab?.beta, yahoo?.beta),
     divYield: pickNumber(schwab?.divYield, yahoo?.divYield),
     netIncomeTtm,
+    ebitda: pickNumber(yahoo?.ebitda),
+    totalCash: pickNumber(yahoo?.totalCash),
+    totalDebt: pickNumber(yahoo?.totalDebt),
+    revenueGrowth: pickNumber(yahoo?.revenueGrowth),
+    grossMargin: pickNumber(yahoo?.grossMargin),
+    operatingMargin: pickNumber(yahoo?.operatingMargin),
   };
 }

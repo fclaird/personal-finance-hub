@@ -35,6 +35,7 @@ import {
 import type { CompanyOverviewPayload } from "@/lib/companyOverview/types";
 import { formatUsd2 } from "@/lib/format";
 import { formatDisplayDate } from "@/lib/formatDate";
+import { comparePageHref } from "@/lib/companyOverview/compareSymbols";
 import { chartPageHref } from "@/lib/symbolPage";
 import { posNegClass } from "@/lib/terminal/colors";
 
@@ -357,12 +358,20 @@ export function CompanyOverviewClient() {
               </div>
             ) : null}
           </div>
-          <Link
-            href={chartHref}
-            className="rounded-lg border border-zinc-300 bg-zinc-100 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-white"
-          >
-            Full chart →
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href={comparePageHref([sym])}
+              className="rounded-lg border border-zinc-400 bg-zinc-900 px-4 py-2 text-sm font-semibold text-zinc-50 hover:bg-zinc-800"
+            >
+              Compare
+            </Link>
+            <Link
+              href={chartHref}
+              className="rounded-lg border border-zinc-300 bg-zinc-100 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-white"
+            >
+              Full chart →
+            </Link>
+          </div>
         </div>
 
         {overviewError ? <p className="mt-3 text-sm text-amber-200">{overviewError}</p> : null}
@@ -381,7 +390,7 @@ export function CompanyOverviewClient() {
         </div>
 
         <div className="mt-4">
-          <CompanyRangeChart bars={bars} range={range} onRangeChange={setRange} />
+          <CompanyRangeChart bars={bars} range={range} onRangeChange={setRange} symbol={sym} />
         </div>
 
         {tab === "overview" ? (

@@ -2,7 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
+import Link from "next/link";
+
 import { CompanyRightRail } from "@/app/components/company/CompanyRightRail";
+import { comparePageHref } from "@/lib/companyOverview/compareSymbols";
 import { PAGE_FRAME } from "@/app/components/pageFrame";
 import type { PriceBar } from "@/lib/companyOverview/rangeReturns";
 import type { CompanyOverviewPayload } from "@/lib/companyOverview/types";
@@ -377,6 +380,13 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
         <div className="screener-no-print flex flex-wrap gap-2">
           <button type="button" className={button} onClick={downloadCsv}>Export CSV</button>
           <button type="button" className={button} onClick={() => window.print()}>Print</button>
+          <Link
+            href={comparePageHref(selected.slice(0, 4))}
+            className={button + (selected.length === 0 ? " pointer-events-none opacity-40" : "")}
+            aria-disabled={selected.length === 0}
+          >
+            Compare ({Math.min(selected.length, 4)})
+          </Link>
         </div>
       </header>
 
@@ -642,6 +652,9 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
                   <button type="button" className="font-mono text-cyan-300 hover:underline" onClick={() => setPreview(row.ticker)}>
                     {row.ticker}
                   </button>
+                  <Link href={comparePageHref([row.ticker])} className="ml-2 text-[11px] font-semibold text-zinc-300 hover:text-zinc-50">
+                    Compare
+                  </Link>
                 </td>
                 <td className="p-2">{row.name ?? "—"}</td>
                 <td className="p-2"><Cite id={`${row.ticker}:sector`} open={openCite} setOpen={setOpenCite} cited={row.sector} text={row.sector.valueText ?? "—"} /></td>
