@@ -195,6 +195,10 @@ h1 {
   -webkit-touch-callout: none;
 }
 
+#tv-attr-logo {
+  display: none !important;
+}
+
 .overlay {
   position: absolute;
   inset: 0;

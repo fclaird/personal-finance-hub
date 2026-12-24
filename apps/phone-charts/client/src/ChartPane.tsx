@@ -138,7 +138,12 @@ export function ChartPane({
       const intraday = typeof barsRef.current[0]?.time === "number";
       const chart = lwc.createChart(hostRef.current, {
         autoSize: true,
-        layout: { background: { type: lwc.ColorType.Solid, color: "rgba(0,0,0,0)" }, textColor: CHART_TEXT, fontSize: 11 },
+        layout: {
+          background: { type: lwc.ColorType.Solid, color: "rgba(0,0,0,0)" },
+          textColor: CHART_TEXT,
+          fontSize: 11,
+          attributionLogo: false,
+        },
         grid: { vertLines: { color: CHART_GRID }, horzLines: { color: CHART_GRID } },
         crosshair: { mode: lwc.CrosshairMode.Normal },
         localization: {
