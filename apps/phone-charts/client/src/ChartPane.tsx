@@ -91,6 +91,7 @@ export function ChartPane({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bagRef = useRef<Bag | null>(null);
   const barsRef = useRef(bars);
+  const linesRef = useRef(lines);
   const costRef = useRef(cost);
   const quoteRef = useRef(quote);
   const intervalRef = useRef(interval);
@@ -114,6 +115,7 @@ export function ChartPane({
   const [ready, setReady] = useState(0);
   profileRef.current = profile;
   barsRef.current = bars;
+  linesRef.current = lines;
   costRef.current = cost;
   quoteRef.current = quote;
   intervalRef.current = interval;
@@ -217,7 +219,9 @@ export function ChartPane({
       chart.timeScale().subscribeVisibleLogicalRangeChange(report);
       chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
         paintRef.current();
-        syncPhoneGuides(bag, costRef.current, quoteRef.current, intervalRef.current, hostRef.current?.clientHeight ?? 0);
+        const height = hostRef.current?.clientHeight ?? 0;
+        placePhoneLines(bag, linesRef.current, height);
+        syncPhoneGuides(bag, costRef.current, quoteRef.current, intervalRef.current, height);
       });
       setReady((n) => n + 1);
       detach = () => {
@@ -308,7 +312,7 @@ export function ChartPane({
       });
     }
     applyIchimokuLines(bag, ichi, cloudOn);
-    placePhoneLines(bag, lines);
+    placePhoneLines(bag, lines, hostRef.current?.clientHeight ?? 0);
     syncPhoneGuides(bag, cost, quote, interval, hostRef.current?.clientHeight ?? 0);
     const count = bars.length;
     const key = `${count}:${String(bars[0]?.time)}:${String(bars[count - 1]?.time)}:${cloudOn ? ichi.settings.displacement : 0}`;
@@ -415,6 +419,7 @@ export function ChartPane({
         const node = hostRef.current;
         if (!bag || !node) return;
         bag.chart.priceScale("right").setVisibleRange(internal);
+        placePhoneLines(bag, linesRef.current, node.clientHeight);
         syncPhoneGuides(bag, costRef.current, quoteRef.current, intervalRef.current, node.clientHeight);
         paintRef.current();
       },
@@ -423,6 +428,7 @@ export function ChartPane({
         const node = hostRef.current;
         if (!bag || !node) return;
         bag.chart.priceScale("right").setAutoScale(true);
+        placePhoneLines(bag, linesRef.current, node.clientHeight);
         syncPhoneGuides(bag, costRef.current, quoteRef.current, intervalRef.current, node.clientHeight);
         paintRef.current();
       },
@@ -589,10 +595,14 @@ function phoneGuideSpecs(cost: PhoneCost | null, quote: PhoneQuote | null, inter
   return specs;
 }
 
-function placePhoneLines(bag: Bag, lines: readonly PhoneLine[]) {
+function placePhoneLines(bag: Bag, lines: readonly PhoneLine[], plotHeight: number) {
   for (const priceLine of bag.priceLines) bag.series.removePriceLine(priceLine);
   bag.priceLines = [];
   for (const line of lines) {
+    if (plotHeight > 0) {
+      const y = bag.series.priceToCoordinate(line.price);
+      if (y == null || y < 0 || y > plotHeight) continue;
+    }
     const mark = strikeMark(line.right, line.side === "short" ? -1 : 1);
     bag.priceLines.push(
       bag.series.createPriceLine({

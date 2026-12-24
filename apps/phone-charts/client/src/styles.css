@@ -53,6 +53,9 @@ button[aria-selected="true"] {
 }
 
 .tools {
+  position: relative;
+  z-index: 6;
+  flex: 0 0 auto;
   background: #0a0a0a;
   border-top: 1px solid #3f3f46;
   padding: 6px 0 calc(6px + env(safe-area-inset-bottom));
@@ -184,10 +187,32 @@ h1 {
 .stage {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   touch-action: none;
   -webkit-touch-callout: none;
   container-type: inline-size;
   background: #131722;
+}
+
+/* phone-charts has no Tailwind. Keep the watermark out of flow so Lightweight Charts
+   stays inside the stage and does not cover the Cloud / indicator pills. */
+[data-chart-watermark] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 72px;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.stage .tv-lightweight-charts {
+  position: absolute;
+  inset: 0;
 }
 
 .stage canvas {
@@ -204,10 +229,6 @@ h1 {
   inset: 0;
   z-index: 2;
   pointer-events: none;
-}
-
-[data-chart-watermark] {
-  z-index: 0;
 }
 
 .empty {
