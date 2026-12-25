@@ -61,7 +61,7 @@ describe("chart mode preference persistence", () => {
 });
 
 describe("chart mode indicator switching", () => {
-  it("turns the Homily suite on without enabling Squeeze by default", () => {
+  it("turns the Homily suite on with Volatility Hole as the primary signal", () => {
     const next = applyChartMode(DEFAULT_INDICATORS, "homily");
     assert.equal(next.homily.visible, true);
     assert.equal(next.homily.macd, true);
@@ -71,7 +71,7 @@ describe("chart mode indicator switching", () => {
     assert.equal(next.homily.bbe, true);
     assert.equal(next.homily.gcand, true);
     assert.equal(next.homily.cyq, true);
-    assert.equal(next.homily.squeeze, false);
+    assert.equal(next.homily.squeeze, true);
   });
 
   it("hides Homily when leaving that mode and restores a saved subset later", () => {
@@ -87,9 +87,9 @@ describe("chart mode indicator switching", () => {
     assert.equal(back.homily.rsi, false);
   });
 
-  it("keeps Squeeze off when enabling the Homily mode suite from defaults", () => {
+  it("turns Volatility Hole on when enabling the Homily mode suite from defaults", () => {
     const suite = enableHomilyModeSuite(DEFAULT_HOMILY);
-    assert.equal(suite.squeeze, false);
+    assert.equal(suite.squeeze, true);
     assert.equal(suite.visible, true);
   });
 

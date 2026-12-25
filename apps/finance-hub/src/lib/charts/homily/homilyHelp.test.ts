@@ -34,11 +34,63 @@ describe("Homily help copy", () => {
       assert.equal(HOMILY_HELP[id], entry);
     }
     const squeeze = homilyHelpEntry("squeeze");
-    assert.equal(squeeze.title, "Squeeze / Exhaustion Zone");
-    assert.equal(squeeze.subtitle, "Custom Squeeze Proxy (Not Homily Volatility Hole)");
-    assert.match(squeeze.summary, /BB upper < KC upper/);
-    assert.match(squeeze.summary, /20th percentile/);
-    assert.match(squeeze.note, /Custom Squeeze Proxy \(Not Homily Volatility Hole\)/);
+    assert.equal(squeeze.title, "Volatility Hole");
+    assert.equal(squeeze.subtitle, "#1 Primary Signal");
+    assert.match(squeeze.summary, /#1 primary buy\/sell signal/);
+    assert.match(squeeze.note, /proprietary Volatility Hole/);
+  });
+
+  it("folds the Dec 2 Homily guide into every panel pop-up", () => {
+    const suite = homilyHelpEntry("suite");
+    assert.match(suite.subtitle ?? "", /#1 Primary Signal/);
+    assert.match(suite.summary, /Volatility Hole is the #1 primary buy\/sell signal/);
+
+    const hole = homilyHelpEntry("squeeze");
+    assert.match(hole.signals.join(" "), /most reliable buy and sell signals/);
+
+    const bars = homilyHelpEntry("hvn");
+    assert.match(bars.signals.join(" "), /Price above the momentum bar/);
+    assert.match(bars.signals.join(" "), /Price below the momentum bar/);
+
+    const candles = homilyHelpEntry("gcand");
+    assert.match(candles.signals.join(" "), /Red candle/);
+    assert.match(candles.signals.join(" "), /Yellow candle/);
+    assert.match(candles.signals.join(" "), /Dark blue candle/);
+    assert.match(candles.signals.join(" "), /Light blue candle/);
+
+    const ribbons = homilyHelpEntry("bbe");
+    assert.match(ribbons.signals.join(" "), /both red and yellow candles/);
+    assert.match(ribbons.signals.join(" "), /Volatility Hole and momentum bars first/);
+
+    const te = homilyHelpEntry("te");
+    assert.equal(te.subtitle, "Secondary context — weigh Volatility Hole first");
+    assert.match(te.signals.join(" "), /Red bars = Bullish sentiment/);
+    assert.match(te.signals.join(" "), /Green bars = Bearish sentiment/);
+    assert.match(te.signals.join(" "), /Purple line = Mid-term uptrend line/);
+    assert.match(te.signals.join(" "), /Green line = Mid-term downtrend line/);
+
+    const whales = homilyHelpEntry("mcdx");
+    assert.equal(whales.subtitle, "Secondary context — weigh Volatility Hole first");
+    assert.match(whales.signals.join(" "), /25% or above → Whales start to show signs of life \(early interest building\)/);
+    assert.match(whales.signals.join(" "), /50% → Stock starts to gain more momentum/);
+    assert.match(whales.signals.join(" "), /75%\+ → Strong surge potential\. Don't chase/);
+    assert.match(whales.signals.join(" "), /90% → Potential signs of topping out soon\. Start to lock in profits/);
+    assert.match(whales.signals.join(" "), /Yellow bars = daily traders \(generally ignore\)/);
+
+    const macd = homilyHelpEntry("macd");
+    assert.equal(macd.subtitle, "Secondary context — weigh Volatility Hole first");
+    assert.match(macd.signals.join(" "), /MACD below zero/);
+    assert.match(macd.signals.join(" "), /MACD above zero/);
+    assert.match(macd.signals.join(" "), /cross and curl up/);
+    assert.match(macd.signals.join(" "), /cross and curl down/);
+
+    const rsi = homilyHelpEntry("rsi");
+    assert.equal(rsi.title, "3-Set RSI");
+    assert.equal(rsi.params, "6 / 12 / 24");
+    assert.match(rsi.signals.join(" "), /20–30 = oversold/);
+    assert.match(rsi.signals.join(" "), /80–95\+ = overbought/);
+    assert.match(rsi.signals.join(" "), /all three curl up together/);
+    assert.match(rsi.signals.join(" "), /curl down together/);
   });
 });
 
@@ -88,7 +140,7 @@ describe("Homily toggle helpers", () => {
     assert.equal(next.squeeze, true);
   });
 
-  it("turns the master switch on when Squeeze / Exhaustion Zone is enabled", () => {
+  it("turns the master switch on when Volatility Hole is enabled", () => {
     const next = patchHomilySettings(DEFAULT_HOMILY, { squeeze: true });
     assert.equal(next.visible, true);
     assert.equal(next.squeeze, true);

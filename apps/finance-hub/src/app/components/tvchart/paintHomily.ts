@@ -3,6 +3,7 @@ import {
   HOMILY_BBE_RED,
   HOMILY_CHIP,
   HOMILY_HVN,
+  HOMILY_HVN_LINE,
   HOMILY_SQUEEZE_BADGE,
   HOMILY_SQUEEZE_FILL,
   HOMILY_SQUEEZE_LINE,
@@ -70,15 +71,22 @@ export function paintBbeRibbon(
   ctx.restore();
 }
 
-/** Horizontal HVN rays. Prices outside the candle scale are skipped. */
+/** Blue horizontal momentum bars. Prices outside the candle scale are skipped and never widen autoscale. */
 export function paintHvnRays(ctx: CanvasRenderingContext2D, rays: readonly HvnRay[], p: Projector) {
   if (rays.length === 0) return;
+  let max = 0;
+  for (const ray of rays) max = Math.max(max, ray.chips);
+  if (!(max > 0)) return;
   ctx.save();
   for (const ray of rays) {
     const y = p.y(ray.price);
     if (y == null || y < 0 || y > p.height) continue;
+    const barW = Math.max(36, (ray.chips / max) * Math.min(188, p.width * 0.22));
+    const right = Math.max(barW, p.width - 86);
+    ctx.fillStyle = HOMILY_HVN_LINE;
+    ctx.fillRect(0, y - 1, p.width, 2);
     ctx.fillStyle = HOMILY_HVN;
-    ctx.fillRect(0, y - 3, p.width, 6);
+    ctx.fillRect(right - barW, y - 5, barW, 10);
   }
   ctx.restore();
 }
@@ -125,7 +133,7 @@ function boxOffPlot(left: number, right: number, top: number, bottom: number, wi
 }
 
 /**
- * Squeeze / Exhaustion Zone boxes. Drawn on the overlay canvas so they never
+ * Volatility Hole boxes. Drawn on the overlay canvas so they never
  * enter the candle price scale. Fully off-screen boxes are skipped and stay off-screen.
  */
 export function paintSqueezeZones(ctx: CanvasRenderingContext2D, zones: readonly SqueezeZone[], p: Projector) {
@@ -166,7 +174,7 @@ export function paintSqueezeZones(ctx: CanvasRenderingContext2D, zones: readonly
       ctx.font = "10px ui-sans-serif, system-ui, sans-serif";
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
-      const label = "Squeeze Proxy";
+      const label = "Volatility Hole";
       const textW = ctx.measureText(label).width;
       ctx.fillStyle = "rgba(9, 9, 11, 0.88)";
       ctx.fillRect(left + 3, top + 3, textW + 8, 14);

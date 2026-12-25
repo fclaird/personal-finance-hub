@@ -8,6 +8,9 @@ describe("chart help copy", () => {
     assert.ok(CHART_HELP_IDS.includes("modeSwitcher"));
     assert.ok(CHART_HELP_IDS.includes("msBuyZone"));
     assert.ok(CHART_HELP_IDS.includes("squeeze"));
+    const homily = chartHelpEntry("modeHomily");
+    assert.match(homily.subtitle ?? "", /#1 Primary Signal/);
+    assert.match(homily.what, /Volatility Hole is the #1 primary buy\/sell signal/);
     for (const id of CHART_HELP_IDS) {
       const entry = chartHelpEntry(id);
       assert.equal(entry.id, id);
