@@ -594,6 +594,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         phase: listPhase,
         extendedPrice: extendedPrices.get(symbol) ?? null,
         regularClose: regularCloseForChart(interval, closes.get(symbol) ?? null, dailyClose),
+        extendedHours,
       });
       if (extended) lines.push({ price: extended.price, color: extended.color, title: extended.title });
     }
@@ -603,6 +604,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     closes,
     costBasis,
     displayCandles,
+    extendedHours,
     extendedPrices,
     interval,
     listPhase,
