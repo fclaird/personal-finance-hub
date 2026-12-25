@@ -38,17 +38,22 @@ export function regularCloseForChart(
 }
 
 /**
- * Horizontal extended print for daily and higher charts while the cash session is shut.
+ * Horizontal extended print while the cash session is shut.
  * Premarket uses the sun. After-hours, overnight, weekends, and holidays use the moon.
- * No line during regular hours, on intraday charts, without a print, or when it matches the close.
+ * Daily, weekly, and monthly charts draw it whenever a valid print exists.
+ * Intraday charts draw it only when Ext is off, because Ext already plots those candles.
+ * No line during regular hours, without a print, or when it matches the close.
  */
 export function extendedHoursLine(input: {
   interval: ChartInterval;
   phase: ListExtendedPhase;
   extendedPrice: number | null;
   regularClose: number | null;
+  /** Intraday Ext toggle. Omitted or true keeps the line off on 5m / 15m / 60m. */
+  extendedHours?: boolean;
 }): ExtendedHoursLine | null {
-  if (isIntradayInterval(input.interval) || input.phase === "regular") return null;
+  if (input.phase === "regular") return null;
+  if (isIntradayInterval(input.interval) && input.extendedHours !== false) return null;
   const price = input.extendedPrice;
   const close = input.regularClose;
   if (price == null || close == null || samePrint(price, close)) return null;

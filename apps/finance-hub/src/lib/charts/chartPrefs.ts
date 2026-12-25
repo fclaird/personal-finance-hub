@@ -29,6 +29,8 @@ export type ChartPrefs = {
   /** Paper Gains chart view. Missing on older saves stays Standard. */
   chartMode: ChartMode;
   marketSurge: MarketSurgeSettings;
+  /** Collapsed indicator legend. Missing on older saves stays expanded. */
+  legendCollapsed: boolean;
 };
 
 type PrefsStorage = {
@@ -49,6 +51,7 @@ export function defaultChartPrefs(): ChartPrefs {
     trendExtend: "none",
     chartMode: DEFAULT_CHART_MODE,
     marketSurge: { ...DEFAULT_MARKET_SURGE },
+    legendCollapsed: false,
   };
 }
 
@@ -106,6 +109,7 @@ export function sanitizeChartPrefs(raw: unknown): ChartPrefs {
         ? "homily"
         : sanitizeChartMode(src.chartMode),
     marketSurge: src.marketSurge === undefined ? { ...base.marketSurge } : sanitizeMarketSurgeSettings(src.marketSurge),
+    legendCollapsed: src.legendCollapsed === true,
   };
 }
 

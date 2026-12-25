@@ -11,6 +11,10 @@ export const PHONE_SYMBOL_KEY = "fh.phone.symbol.v1";
 export const PHONE_DRAW_KEY = "fh.phone.drawings.v1";
 export const PHONE_DESKTOP_LINES_KEY = "fh.phone.desktopLines.v1";
 export const PHONE_ICHIMOKU_KEY = "fh.phone.ichimoku.v1";
+export const PHONE_SCREEN_KEY = "fh.phone.screen.v1";
+export const PHONE_VOLUME_KEY = "fh.phone.volume.v1";
+export const PHONE_STRIKES_KEY = "fh.phone.strikes.v1";
+export const PHONE_PATTERNS_KEY = "fh.phone.patterns.v1";
 
 type Storage = {
   getItem(key: string): string | null;
@@ -54,6 +58,33 @@ export function writePhoneDesktopLines(storage: Storage, visible: boolean): void
   storage.setItem(PHONE_DESKTOP_LINES_KEY, visible ? "1" : "0");
 }
 
+/** Volume profile. Unset stays on. */
+export function readPhoneVolume(storage: Storage): boolean {
+  return storage.getItem(PHONE_VOLUME_KEY) !== "0";
+}
+
+export function writePhoneVolume(storage: Storage, visible: boolean): void {
+  storage.setItem(PHONE_VOLUME_KEY, visible ? "1" : "0");
+}
+
+/** Option strikes and average-cost line. Unset stays on. */
+export function readPhoneStrikes(storage: Storage): boolean {
+  return storage.getItem(PHONE_STRIKES_KEY) !== "0";
+}
+
+export function writePhoneStrikes(storage: Storage, visible: boolean): void {
+  storage.setItem(PHONE_STRIKES_KEY, visible ? "1" : "0");
+}
+
+/** Chart patterns. Unset stays off. */
+export function readPhonePatterns(storage: Storage): boolean {
+  return storage.getItem(PHONE_PATTERNS_KEY) === "1";
+}
+
+export function writePhonePatterns(storage: Storage, visible: boolean): void {
+  storage.setItem(PHONE_PATTERNS_KEY, visible ? "1" : "0");
+}
+
 /** Phone Cloud toggle. Unset falls back to the synced desktop Ichimoku visibility. */
 export function readPhoneIchimoku(storage: Storage, desktopVisible: boolean): boolean {
   const raw = storage.getItem(PHONE_ICHIMOKU_KEY);
@@ -95,6 +126,14 @@ export function readPhoneSymbol(storage: Storage): string | null {
 
 export function writePhoneSymbol(storage: Storage, symbol: string): void {
   storage.setItem(PHONE_SYMBOL_KEY, symbol);
+}
+
+export function readPhoneScreen(storage: Storage): "chart" | "brief" {
+  return storage.getItem(PHONE_SCREEN_KEY) === "chart" ? "chart" : "brief";
+}
+
+export function writePhoneScreen(storage: Storage, screen: "chart" | "brief"): void {
+  storage.setItem(PHONE_SCREEN_KEY, screen);
 }
 
 function readDrawMap(storage: Storage): Record<string, DrawingDocument> {

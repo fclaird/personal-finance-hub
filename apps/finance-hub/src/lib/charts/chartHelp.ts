@@ -402,7 +402,7 @@ export const CHART_HELP: Record<ChartHelpId, ChartHelpEntry> = {
     title: "Extended-hours line",
     placement: "Main chart overlay",
     params: "Premarket / after hours",
-    what: "Marks the latest extended-hours print on daily and higher charts when that session is active.",
+    what: "Marks the latest extended-hours print when that session is active. Daily, weekly, and monthly charts show it whenever the print is valid. Intraday charts show it when Ext is off.",
     how: [
       "The line appears only when the extended price sits inside the candle scale.",
       "Regular-session candles stay the main price series.",

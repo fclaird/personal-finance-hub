@@ -50,6 +50,7 @@ describe("chart prefs defaults", () => {
     assert.equal(prefs.chartMode, "standard");
     assert.equal(prefs.marketSurge.stats, true);
     assert.equal(prefs.marketSurge.pivot, true);
+    assert.equal(prefs.legendCollapsed, false);
   });
 });
 
@@ -77,6 +78,7 @@ describe("chart prefs round trip", () => {
     edited.logScale = true;
     edited.pen = { color: "#FBBF24", width: 4, dash: "dashed" };
     edited.trendExtend = "both";
+    edited.legendCollapsed = true;
     writeChartPrefs(storage, edited);
     const restored = readChartPrefs(storage);
     assert.equal(storage.box.get(CHART_PREFS_KEY)?.includes("laggingVisible"), true);
@@ -102,6 +104,7 @@ describe("chart prefs round trip", () => {
     assert.equal(restored.version, 2);
     assert.deepEqual(restored.pen, { color: "#FBBF24", width: 4, dash: "dashed" });
     assert.equal(restored.trendExtend, "both");
+    assert.equal(restored.legendCollapsed, true);
   });
 
   it("defaults a missing log field to linear without resetting the saved ribbon", () => {
@@ -129,6 +132,27 @@ describe("chart prefs round trip", () => {
     assert.equal(restored.indicators.extendedLine.visible, true);
     assert.equal(restored.indicators.patterns.visible, false);
     assert.equal(restored.indicators.profile.opacity, 85);
+    assert.equal(restored.legendCollapsed, false);
+  });
+
+  it("keeps a collapsed indicator legend and treats a bad value as expanded", () => {
+    const storage = memory();
+    storage.setItem(
+      CHART_PREFS_KEY,
+      JSON.stringify({
+        version: 2,
+        legendCollapsed: true,
+      }),
+    );
+    assert.equal(readChartPrefs(storage).legendCollapsed, true);
+    storage.setItem(
+      CHART_PREFS_KEY,
+      JSON.stringify({
+        version: 2,
+        legendCollapsed: "yes",
+      }),
+    );
+    assert.equal(readChartPrefs(storage).legendCollapsed, false);
   });
 
   it("keeps a saved volume-profile opacity and clamps a bad value", () => {

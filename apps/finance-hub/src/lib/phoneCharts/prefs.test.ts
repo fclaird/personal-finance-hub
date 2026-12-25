@@ -5,9 +5,17 @@ import {
   PHONE_ICHIMOKU_KEY,
   PHONE_INTERVAL_KEY,
   phoneIchimokuStored,
+  readPhoneDesktopLines,
   readPhoneDrawings,
   readPhoneIchimoku,
   readPhoneInterval,
+  readPhonePatterns,
+  readPhoneStrikes,
+  readPhoneVolume,
+  writePhoneDesktopLines,
+  writePhonePatterns,
+  writePhoneStrikes,
+  writePhoneVolume,
   writePhoneDrawings,
   writePhoneIchimoku,
   writePhoneInterval,
@@ -87,5 +95,27 @@ describe("phone local settings", () => {
     assert.equal(readPhoneIchimoku(storage, true), false);
     writePhoneIchimoku(storage, true);
     assert.equal(readPhoneIchimoku(storage, false), true);
+  });
+
+  it("defaults volume, strikes, and desktop lines on and remembers an off choice", () => {
+    const storage = memory();
+    assert.equal(readPhoneVolume(storage), true);
+    assert.equal(readPhoneStrikes(storage), true);
+    assert.equal(readPhoneDesktopLines(storage), true);
+    writePhoneVolume(storage, false);
+    writePhoneStrikes(storage, false);
+    writePhoneDesktopLines(storage, false);
+    assert.equal(readPhoneVolume(storage), false);
+    assert.equal(readPhoneStrikes(storage), false);
+    assert.equal(readPhoneDesktopLines(storage), false);
+  });
+
+  it("defaults Patterns off and remembers an on choice", () => {
+    const storage = memory();
+    assert.equal(readPhonePatterns(storage), false);
+    writePhonePatterns(storage, true);
+    assert.equal(readPhonePatterns(storage), true);
+    writePhonePatterns(storage, false);
+    assert.equal(readPhonePatterns(storage), false);
   });
 });

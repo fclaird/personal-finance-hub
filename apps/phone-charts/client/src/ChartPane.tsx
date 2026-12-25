@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { coordinateFromLogical, drawingBarIndex } from "@/lib/charts/drawingAlign";
-import { DEFAULT_DRAW_STYLE, drawingsOnChart, type Drawing, type DrawPoint, type TrendExtend } from "@/lib/charts/drawings";
+import { drawingsOnChart, type Drawing } from "@/lib/charts/drawings";
 import { ema, sma } from "@/lib/charts/indicators";
 import { DEFAULT_INDICATORS, MAX_MA_LINES, type MaBasis, type MaType } from "@/lib/charts/indicatorSettings";
 import { alignMaToChart, dailyMaByDate, weeklyMaByDate } from "@/lib/charts/maBasis";
@@ -29,11 +29,11 @@ import {
   volumeProfile,
 } from "@/lib/charts/volumeProfile";
 import { paintCloud, paintDrawings, paintProfile, type Projector } from "@/app/components/tvchart/paintOverlay";
+import { paintPatterns } from "@/app/components/tvchart/paintPatterns";
+import { detectChartPatterns, patternReadout } from "@/lib/charts/patterns";
 import { ChartWatermark } from "@/app/components/tvchart/ChartWatermark";
 import type { PhoneCost, PhoneLine, PhoneQuote } from "@/lib/phoneCharts/protocol";
 import { autoscaleOnSeriesChange, bindPriceAxisTouch, PRICE_AXIS_MIN_PX, type ScaleMode, type ScaleReading } from "./priceScaleTouch";
-
-type Tool = "crosshair" | "trend";
 
 type AxisTime = number | string | { year: number; month: number; day: number };
 
@@ -45,8 +45,6 @@ function formatPhoneTick(time: AxisTime, tickMarkType: number): string | null {
   return phoneTickMarkFormatter(time, tickMarkType);
 }
 
-type Draft = { a: DrawPoint; cursor: DrawPoint | null };
-
 export function ChartPane({
   symbol,
   bars,
@@ -57,15 +55,13 @@ export function ChartPane({
   lines,
   cost,
   quote,
-  drawings,
   desktopDrawings,
   ma,
   ichimoku,
   cloudOn,
-  extend,
-  tool,
-  onDrawings,
-  onTool,
+  volOn,
+  strikesOn,
+  patternsOn,
 }: {
   symbol: string;
   bars: ChartCandle[];
@@ -77,30 +73,25 @@ export function ChartPane({
   lines: readonly PhoneLine[];
   cost: PhoneCost | null;
   quote: PhoneQuote | null;
-  drawings: Drawing[];
   desktopDrawings: readonly Drawing[];
   ma: PhoneMaRibbon | null;
   ichimoku: PhoneIchimoku | null;
   cloudOn: boolean;
-  extend: TrendExtend;
-  tool: Tool;
-  onDrawings: (next: Drawing[]) => void;
-  onTool: (tool: Tool) => void;
+  volOn: boolean;
+  strikesOn: boolean;
+  patternsOn: boolean;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bagRef = useRef<Bag | null>(null);
   const barsRef = useRef(bars);
+  const linesRef = useRef(lines);
   const costRef = useRef(cost);
   const quoteRef = useRef(quote);
   const intervalRef = useRef(interval);
-  const drawRef = useRef(drawings);
   const desktopRef = useRef(desktopDrawings);
-  const toolRef = useRef(tool);
-  const extendRef = useRef(extend);
-  const draftRef = useRef<Draft | null>(null);
-  const onDrawingsRef = useRef(onDrawings);
-  const onToolRef = useRef(onTool);
+  const volOnRef = useRef(volOn);
+  const strikesOnRef = useRef(strikesOn);
   const paintRef = useRef<() => void>(() => {});
   const fitKey = useRef("");
   const seriesKeyRef = useRef<string | null>(null);
@@ -108,23 +99,27 @@ export function ChartPane({
   const profileRef = useRef<ReturnType<typeof volumeProfile>>([]);
   const ichimokuRef = useRef<PhoneIchimokuView | null>(null);
   const cloudOnRef = useRef(cloudOn);
+  const patternsOnRef = useRef(patternsOn);
   const ichimokuSettingsRef = useRef(resolvePhoneIchimoku(ichimoku));
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const patterns = useMemo(() => {
+    if (!patternsOn || (interval !== "1d" && interval !== "1wk")) return [];
+    return detectChartPatterns(bars, interval);
+  }, [bars, interval, patternsOn]);
+  const patternsRef = useRef(patterns);
   const [profile, setProfile] = useState<ReturnType<typeof volumeProfile>>([]);
   const [ready, setReady] = useState(0);
   profileRef.current = profile;
   barsRef.current = bars;
+  linesRef.current = lines;
   costRef.current = cost;
   quoteRef.current = quote;
   intervalRef.current = interval;
-  drawRef.current = drawings;
   desktopRef.current = desktopDrawings;
-  toolRef.current = tool;
-  extendRef.current = extend;
-  draftRef.current = draft;
-  onDrawingsRef.current = onDrawings;
-  onToolRef.current = onTool;
+  volOnRef.current = volOn;
+  strikesOnRef.current = strikesOn;
   cloudOnRef.current = cloudOn;
+  patternsOnRef.current = patternsOn;
+  patternsRef.current = patterns;
   ichimokuSettingsRef.current = resolvePhoneIchimoku(ichimoku);
 
   useEffect(() => {
@@ -138,7 +133,12 @@ export function ChartPane({
       const intraday = typeof barsRef.current[0]?.time === "number";
       const chart = lwc.createChart(hostRef.current, {
         autoSize: true,
-        layout: { background: { type: lwc.ColorType.Solid, color: "rgba(0,0,0,0)" }, textColor: CHART_TEXT, fontSize: 11 },
+        layout: {
+          background: { type: lwc.ColorType.Solid, color: "rgba(0,0,0,0)" },
+          textColor: CHART_TEXT,
+          fontSize: 11,
+          attributionLogo: false,
+        },
         grid: { vertLines: { color: CHART_GRID }, horzLines: { color: CHART_GRID } },
         crosshair: { mode: lwc.CrosshairMode.Normal },
         localization: {
@@ -206,13 +206,15 @@ export function ChartPane({
         if (rangeTimer) clearTimeout(rangeTimer);
         rangeTimer = setTimeout(() => {
           const slice = visibleCandleSlice(barsRef.current, range.from, range.to);
-          setProfile(volumeProfile(slice, visibleProfileBinCount(height)));
+          setProfile(volOnRef.current ? volumeProfile(slice, visibleProfileBinCount(height)) : []);
         }, 120);
       };
       chart.timeScale().subscribeVisibleLogicalRangeChange(report);
       chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
         paintRef.current();
-        syncPhoneGuides(bag, costRef.current, quoteRef.current, intervalRef.current, hostRef.current?.clientHeight ?? 0);
+        const height = hostRef.current?.clientHeight ?? 0;
+        placePhoneLines(bag, strikesOnRef.current ? linesRef.current : [], height);
+        syncPhoneGuides(bag, strikesOnRef.current ? costRef.current : null, quoteRef.current, intervalRef.current, height);
       });
       setReady((n) => n + 1);
       detach = () => {
@@ -227,24 +229,6 @@ export function ChartPane({
       detach();
     };
   }, []);
-
-  useEffect(() => {
-    const bag = bagRef.current;
-    if (!bag) return;
-    const draw = tool === "trend";
-    bag.chart.applyOptions({
-      handleScroll: draw ? false : { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
-      handleScale: draw
-        ? false
-        : {
-            axisPressedMouseMove: { time: true, price: true },
-            axisDoubleClickReset: { time: true, price: true },
-            mouseWheel: true,
-            pinch: true,
-          },
-      kineticScroll: { mouse: false, touch: !draw },
-    });
-  }, [tool, ready]);
 
   useEffect(() => {
     const bag = bagRef.current;
@@ -303,15 +287,15 @@ export function ChartPane({
       });
     }
     applyIchimokuLines(bag, ichi, cloudOn);
-    placePhoneLines(bag, lines);
-    syncPhoneGuides(bag, cost, quote, interval, hostRef.current?.clientHeight ?? 0);
+    placePhoneLines(bag, strikesOn ? lines : [], hostRef.current?.clientHeight ?? 0);
+    syncPhoneGuides(bag, strikesOn ? cost : null, quote, interval, hostRef.current?.clientHeight ?? 0);
     const count = bars.length;
-    const key = `${count}:${String(bars[0]?.time)}:${String(bars[count - 1]?.time)}:${cloudOn ? ichi.settings.displacement : 0}`;
+    const key = `${count}:${String(bars[0]?.time)}:${String(bars[count - 1]?.time)}:${cloudOn ? ichi.settings.displacement : 0}:${volOn ? 1 : 0}`;
     const host = hostRef.current;
     const chartWidth = host?.clientWidth ?? 0;
     const plotWidth = bag.chart.timeScale().width();
     const spacing = bag.chart.timeScale().options().barSpacing;
-    const paddingPx = profilePlotPaddingPx(chartWidth, plotWidth);
+    const paddingPx = volOn ? profilePlotPaddingPx(chartWidth, plotWidth) : 0;
     bag.chart.timeScale().applyOptions({ rightOffsetPixels: paddingPx });
     if (fitKey.current !== key) {
       fitKey.current = key;
@@ -321,22 +305,28 @@ export function ChartPane({
           barCount: count,
           lookback: 120,
           compactExtra: ahead,
-          profileVisible: true,
+          profileVisible: volOn,
           chartWidth,
           plotWidth,
           barSpacing: typeof spacing === "number" ? spacing : 6,
         }),
       );
     }
-    bag.padKey = `${chartWidth}:${plotWidth}:${count}`;
+    bag.padKey = `${chartWidth}:${plotWidth}:${count}:${volOn ? 1 : 0}`;
+    if (!volOn) {
+      setProfile([]);
+    } else {
+      const range = bag.chart.timeScale().getVisibleLogicalRange();
+      if (range) setProfile(volumeProfile(visibleCandleSlice(bars, range.from, range.to), visibleProfileBinCount(host?.clientHeight ?? 0)));
+    }
     paintRef.current();
-  }, [ready, bars, dailyBars, interval, seriesKey, smaOn, lines, ma, ichimoku, cloudOn, cost, quote]);
+  }, [ready, bars, dailyBars, interval, seriesKey, smaOn, lines, ma, ichimoku, cloudOn, cost, quote, volOn, strikesOn]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
       const bag = bagRef.current;
       if (!bag) return;
-      syncPhoneGuides(bag, costRef.current, quoteRef.current, intervalRef.current, hostRef.current?.clientHeight ?? 0);
+      syncPhoneGuides(bag, strikesOnRef.current ? costRef.current : null, quoteRef.current, intervalRef.current, hostRef.current?.clientHeight ?? 0);
     }, 30_000);
     return () => window.clearInterval(id);
   }, [ready]);
@@ -358,19 +348,15 @@ export function ChartPane({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
     const projector = makeProjector(bag, width, height, barsRef.current, intervalRef.current);
-    paintProfile(ctx, profileRef.current, CANDLE_UP, CANDLE_DOWN, projector, { up: true, down: true });
+    if (volOnRef.current) paintProfile(ctx, profileRef.current, CANDLE_UP, CANDLE_DOWN, projector, { up: true, down: true });
     const ichi = ichimokuRef.current;
     if (ichi && phoneIchimokuCloudOn(ichimokuSettingsRef.current, cloudOnRef.current)) {
       paintCloud(ctx, ichi.cloud, makeTimeProjector(bag, width, height));
     }
     if (desktopRef.current.length > 0) paintDrawings(ctx, drawingsOnChart(desktopRef.current), null, projector);
-    const pending = draftRef.current;
-    const preview: Drawing | null =
-      pending?.cursor != null
-        ? { id: "preview", type: "trend", a: pending.a, b: pending.cursor, extend: extendRef.current, ...DEFAULT_DRAW_STYLE }
-        : null;
-    const phoneDrawings = drawingsOnChart(drawRef.current);
-    paintDrawings(ctx, preview ? phoneDrawings.concat(preview) : phoneDrawings, null, projector);
+    if (patternsOnRef.current && patternsRef.current.length > 0) {
+      paintPatterns(ctx, patternsRef.current, projector);
+    }
   }
 
   paintRef.current = paint;
@@ -410,7 +396,8 @@ export function ChartPane({
         const node = hostRef.current;
         if (!bag || !node) return;
         bag.chart.priceScale("right").setVisibleRange(internal);
-        syncPhoneGuides(bag, costRef.current, quoteRef.current, intervalRef.current, node.clientHeight);
+        placePhoneLines(bag, strikesOnRef.current ? linesRef.current : [], node.clientHeight);
+        syncPhoneGuides(bag, strikesOnRef.current ? costRef.current : null, quoteRef.current, intervalRef.current, node.clientHeight);
         paintRef.current();
       },
       reset() {
@@ -418,7 +405,8 @@ export function ChartPane({
         const node = hostRef.current;
         if (!bag || !node) return;
         bag.chart.priceScale("right").setAutoScale(true);
-        syncPhoneGuides(bag, costRef.current, quoteRef.current, intervalRef.current, node.clientHeight);
+        placePhoneLines(bag, strikesOnRef.current ? linesRef.current : [], node.clientHeight);
+        syncPhoneGuides(bag, strikesOnRef.current ? costRef.current : null, quoteRef.current, intervalRef.current, node.clientHeight);
         paintRef.current();
       },
     });
@@ -432,90 +420,17 @@ export function ChartPane({
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    function local(event: PointerEvent) {
-      const rect = host!.getBoundingClientRect();
-      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    }
-    function pointAt(x: number, y: number): DrawPoint | null {
-      const bag = bagRef.current;
-      if (!bag) return null;
-      const rawTime = bag.chart.timeScale().coordinateToTime(x);
-      const price = bag.series.coordinateToPrice(y);
-      if (rawTime == null || price == null || !Number.isFinite(price)) return null;
-      const key = timeKey(rawTime);
-      let best: ChartTime | null = null;
-      let bestD = Infinity;
-      for (const time of barsRef.current.map((bar) => bar.time)) {
-        const d = typeof time === "number" ? Math.abs(time - Number(key)) : Math.abs(Date.parse(String(time)) - Date.parse(key));
-        if (d < bestD) {
-          bestD = d;
-          best = time;
-        }
-      }
-      return { time: best ?? (typeof rawTime === "number" ? rawTime : key), price: Number(price) };
-    }
-    function onDown(event: PointerEvent) {
-      if (toolRef.current !== "trend" || event.button !== 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const pos = local(event);
-      const point = pointAt(pos.x, pos.y);
-      if (!point) return;
-      const pending = draftRef.current;
-      if (!pending) {
-        const next = { a: point, cursor: point };
-        draftRef.current = next;
-        setDraft(next);
-        return;
-      }
-      if (pending.a.time === point.time && pending.a.price === point.price) return;
-      const drawing: Drawing = {
-        id: crypto.randomUUID(),
-        type: "trend",
-        a: pending.a,
-        b: point,
-        extend: extendRef.current,
-        ...DEFAULT_DRAW_STYLE,
-      };
-      draftRef.current = null;
-      setDraft(null);
-      onDrawingsRef.current(drawRef.current.concat(drawing));
-      onToolRef.current("crosshair");
-    }
-    function onMove(event: PointerEvent) {
-      if (toolRef.current !== "trend" || !draftRef.current) return;
-      const pos = local(event);
-      const point = pointAt(pos.x, pos.y);
-      if (!point) return;
-      const next = { a: draftRef.current.a, cursor: point };
-      draftRef.current = next;
-      setDraft(next);
-    }
-    function onTouchMove(event: TouchEvent) {
-      if (event.touches.length > 0) event.preventDefault();
-    }
-    host.addEventListener("pointerdown", onDown, true);
-    host.addEventListener("touchmove", onTouchMove, { passive: false });
-    window.addEventListener("pointermove", onMove);
-    return () => {
-      host.removeEventListener("pointerdown", onDown, true);
-      host.removeEventListener("touchmove", onTouchMove);
-      window.removeEventListener("pointermove", onMove);
-    };
-  }, [ready]);
-
-  useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
     const observer = new ResizeObserver(() => {
       const bag = bagRef.current;
       if (!bag) return;
       const chartWidth = host.clientWidth;
       const plotWidth = bag.chart.timeScale().width();
-      const padKey = `${chartWidth}:${plotWidth}:${barsRef.current.length}`;
+      const padKey = `${chartWidth}:${plotWidth}:${barsRef.current.length}:${volOnRef.current ? 1 : 0}`;
       if (bag.padKey === padKey) return;
       bag.padKey = padKey;
-      bag.chart.timeScale().applyOptions({ rightOffsetPixels: profilePlotPaddingPx(chartWidth, plotWidth) });
+      bag.chart.timeScale().applyOptions({
+        rightOffsetPixels: volOnRef.current ? profilePlotPaddingPx(chartWidth, plotWidth) : 0,
+      });
     });
     observer.observe(host);
     return () => observer.disconnect();
@@ -525,6 +440,11 @@ export function ChartPane({
     <div ref={hostRef} className="stage" data-testid="chart">
       <ChartWatermark symbol={symbol} />
       <canvas ref={canvasRef} className="overlay" />
+      {patternsOn && patterns[0] ? (
+        <div className="pattern-readout" data-testid="pattern-readout">
+          {patternReadout(patterns[0])}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -584,10 +504,14 @@ function phoneGuideSpecs(cost: PhoneCost | null, quote: PhoneQuote | null, inter
   return specs;
 }
 
-function placePhoneLines(bag: Bag, lines: readonly PhoneLine[]) {
+function placePhoneLines(bag: Bag, lines: readonly PhoneLine[], plotHeight: number) {
   for (const priceLine of bag.priceLines) bag.series.removePriceLine(priceLine);
   bag.priceLines = [];
   for (const line of lines) {
+    if (plotHeight > 0) {
+      const y = bag.series.priceToCoordinate(line.price);
+      if (y == null || y < 0 || y > plotHeight) continue;
+    }
     const mark = strikeMark(line.right, line.side === "short" ? -1 : 1);
     bag.priceLines.push(
       bag.series.createPriceLine({
@@ -708,13 +632,4 @@ function makeProjector(
     },
     y: (price) => bag.series.priceToCoordinate(price),
   };
-}
-
-function timeKey(time: unknown): string {
-  if (typeof time === "string" || typeof time === "number") return String(time);
-  if (time && typeof time === "object" && "year" in time && "month" in time && "day" in time) {
-    const row = time as { year: number; month: number; day: number };
-    return `${row.year}-${String(row.month).padStart(2, "0")}-${String(row.day).padStart(2, "0")}`;
-  }
-  return "";
 }

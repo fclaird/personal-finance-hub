@@ -125,6 +125,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [settingsReady, setSettingsReady] = useState(false);
   const [chartMode, setChartMode] = useState<ChartMode>(DEFAULT_CHART_MODE);
   const [marketSurge, setMarketSurge] = useState<MarketSurgeSettings>(DEFAULT_MARKET_SURGE);
+  const [legendCollapsed, setLegendCollapsed] = useState(false);
   const [spyCandles, setSpyCandles] = useState<ChartCandle[]>([]);
   const [earningsDates, setEarningsDates] = useState<string[]>([]);
   const help = useChartHelp();
@@ -149,6 +150,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     setTrendExtend(prefs.trendExtend);
     setChartMode(prefs.chartMode);
     setMarketSurge(prefs.marketSurge);
+    setLegendCollapsed(prefs.legendCollapsed);
     setSettings(applyChartMode(prefs.indicators, prefs.chartMode));
   }
 
@@ -164,6 +166,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       setTrendExtend(prefs.trendExtend);
       setChartMode(prefs.chartMode);
       setMarketSurge(prefs.marketSurge);
+      setLegendCollapsed(prefs.legendCollapsed);
       setSettings(applyChartMode(prefs.indicators, prefs.chartMode));
       const savedRecent = localStorage.getItem(RECENT_KEY);
       if (savedRecent) setRecent(JSON.parse(savedRecent) as string[]);
@@ -208,6 +211,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       trendExtend,
       chartMode,
       marketSurge,
+      legendCollapsed,
     };
     writeChartPrefs(localStorage, prefs);
     if (prefsTimer.current) clearTimeout(prefsTimer.current);
@@ -218,7 +222,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         body: JSON.stringify(prefs),
       });
     }, 400);
-  }, [settings, settingsReady, interval, changeMode, extendedHours, magnet, logScale, pen, trendExtend, chartMode, marketSurge]);
+  }, [settings, settingsReady, interval, changeMode, extendedHours, magnet, logScale, pen, trendExtend, chartMode, marketSurge, legendCollapsed]);
 
   useEffect(() => {
     void fetch("/api/charts/watchlist", { cache: "no-store" })
@@ -595,6 +599,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         phase: listPhase,
         extendedPrice: extendedPrices.get(symbol) ?? null,
         regularClose: regularCloseForChart(interval, closes.get(symbol) ?? null, dailyClose),
+        extendedHours,
       });
       if (extended) lines.push({ price: extended.price, color: extended.color, title: extended.title });
     }
@@ -604,6 +609,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     closes,
     costBasis,
     displayCandles,
+    extendedHours,
     extendedPrices,
     interval,
     listPhase,
@@ -1091,6 +1097,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                 onGear={setGear}
                 onChange={changeSettings}
                 showHomily={chartMode === "homily"}
+                collapsed={legendCollapsed}
+                onCollapsed={setLegendCollapsed}
               />
             </div>
             {aligned && candles.length > 0 && homilyPaneKinds.length > 0 ? (

@@ -124,7 +124,7 @@ export type IndicatorSettings = {
   book: { visible: boolean };
   /** Horizontal share-weighted cost. Missing on older saves stays on. */
   costBasis: { visible: boolean };
-  /** Extended print on daily and higher charts. Missing on older saves stays on. */
+  /** Extended print on daily and higher charts, and on intraday charts when Ext is off. Missing on older saves stays on. */
   extendedLine: { visible: boolean };
   /**
    * Optional classic chart-pattern overlay. Missing on older saves stays off so
