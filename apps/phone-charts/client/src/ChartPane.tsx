@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { coordinateFromLogical, drawingBarIndex } from "@/lib/charts/drawingAlign";
 import { drawingsOnChart, type Drawing } from "@/lib/charts/drawings";
@@ -29,6 +29,8 @@ import {
   volumeProfile,
 } from "@/lib/charts/volumeProfile";
 import { paintCloud, paintDrawings, paintProfile, type Projector } from "@/app/components/tvchart/paintOverlay";
+import { paintPatterns } from "@/app/components/tvchart/paintPatterns";
+import { detectChartPatterns, patternReadout } from "@/lib/charts/patterns";
 import { ChartWatermark } from "@/app/components/tvchart/ChartWatermark";
 import type { PhoneCost, PhoneLine, PhoneQuote } from "@/lib/phoneCharts/protocol";
 import { autoscaleOnSeriesChange, bindPriceAxisTouch, PRICE_AXIS_MIN_PX, type ScaleMode, type ScaleReading } from "./priceScaleTouch";
@@ -59,6 +61,7 @@ export function ChartPane({
   cloudOn,
   volOn,
   strikesOn,
+  patternsOn,
 }: {
   symbol: string;
   bars: ChartCandle[];
@@ -76,6 +79,7 @@ export function ChartPane({
   cloudOn: boolean;
   volOn: boolean;
   strikesOn: boolean;
+  patternsOn: boolean;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -95,7 +99,13 @@ export function ChartPane({
   const profileRef = useRef<ReturnType<typeof volumeProfile>>([]);
   const ichimokuRef = useRef<PhoneIchimokuView | null>(null);
   const cloudOnRef = useRef(cloudOn);
+  const patternsOnRef = useRef(patternsOn);
   const ichimokuSettingsRef = useRef(resolvePhoneIchimoku(ichimoku));
+  const patterns = useMemo(() => {
+    if (!patternsOn || (interval !== "1d" && interval !== "1wk")) return [];
+    return detectChartPatterns(bars, interval);
+  }, [bars, interval, patternsOn]);
+  const patternsRef = useRef(patterns);
   const [profile, setProfile] = useState<ReturnType<typeof volumeProfile>>([]);
   const [ready, setReady] = useState(0);
   profileRef.current = profile;
@@ -108,6 +118,8 @@ export function ChartPane({
   volOnRef.current = volOn;
   strikesOnRef.current = strikesOn;
   cloudOnRef.current = cloudOn;
+  patternsOnRef.current = patternsOn;
+  patternsRef.current = patterns;
   ichimokuSettingsRef.current = resolvePhoneIchimoku(ichimoku);
 
   useEffect(() => {
@@ -342,6 +354,9 @@ export function ChartPane({
       paintCloud(ctx, ichi.cloud, makeTimeProjector(bag, width, height));
     }
     if (desktopRef.current.length > 0) paintDrawings(ctx, drawingsOnChart(desktopRef.current), null, projector);
+    if (patternsOnRef.current && patternsRef.current.length > 0) {
+      paintPatterns(ctx, patternsRef.current, projector);
+    }
   }
 
   paintRef.current = paint;
@@ -425,6 +440,11 @@ export function ChartPane({
     <div ref={hostRef} className="stage" data-testid="chart">
       <ChartWatermark symbol={symbol} />
       <canvas ref={canvasRef} className="overlay" />
+      {patternsOn && patterns[0] ? (
+        <div className="pattern-readout" data-testid="pattern-readout">
+          {patternReadout(patterns[0])}
+        </div>
+      ) : null}
     </div>
   );
 }

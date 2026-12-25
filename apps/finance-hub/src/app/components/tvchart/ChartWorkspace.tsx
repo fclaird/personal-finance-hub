@@ -63,6 +63,7 @@ import {
 } from "@/lib/charts/symbolList";
 import type { ListExtendedBadge, PanelRow } from "@/app/components/tvchart/ChartSidePanel";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
+import { detectChartPatterns } from "@/lib/charts/patterns";
 
 const RECENT_KEY = "fh.chart.recent.v1";
 
@@ -621,6 +622,10 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     () => buildChartModel(displayCandles, interval, settings, aligned ? expiryUntil : null, interval === "1d" ? null : dailyCandles),
     [displayCandles, interval, settings, expiryUntil, aligned, dailyCandles],
   );
+  const chartPatterns = useMemo(() => {
+    if (!settings.patterns.visible) return [];
+    return detectChartPatterns(displayCandles, interval);
+  }, [displayCandles, interval, settings.patterns.visible]);
   const expiryGuides = useMemo(() => {
     if (!settings.book.visible || !book) return [];
     const seen = new Set<string>();
@@ -1076,6 +1081,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                   homilyHvn={homilyFlags.hvn ? homily.hvn : []}
                   homilyCyq={homilyFlags.cyq ? homily.cyq : null}
                   homilySqueeze={homilyFlags.squeeze ? homily.squeeze : []}
+                  patterns={chartPatterns}
+                  patternsVisible={settings.patterns.visible}
                   marketSurge={marketSurgePaint}
                 />
               ) : (

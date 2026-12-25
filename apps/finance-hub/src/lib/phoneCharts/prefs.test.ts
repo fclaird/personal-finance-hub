@@ -9,9 +9,11 @@ import {
   readPhoneDrawings,
   readPhoneIchimoku,
   readPhoneInterval,
+  readPhonePatterns,
   readPhoneStrikes,
   readPhoneVolume,
   writePhoneDesktopLines,
+  writePhonePatterns,
   writePhoneStrikes,
   writePhoneVolume,
   writePhoneDrawings,
@@ -106,5 +108,14 @@ describe("phone local settings", () => {
     assert.equal(readPhoneVolume(storage), false);
     assert.equal(readPhoneStrikes(storage), false);
     assert.equal(readPhoneDesktopLines(storage), false);
+  });
+
+  it("defaults Patterns off and remembers an on choice", () => {
+    const storage = memory();
+    assert.equal(readPhonePatterns(storage), false);
+    writePhonePatterns(storage, true);
+    assert.equal(readPhonePatterns(storage), true);
+    writePhonePatterns(storage, false);
+    assert.equal(readPhonePatterns(storage), false);
   });
 });

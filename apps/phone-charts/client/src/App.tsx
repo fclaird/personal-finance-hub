@@ -12,6 +12,7 @@ import {
   readPhoneIchimoku,
   readPhoneInterval,
   readPhoneList,
+  readPhonePatterns,
   readPhoneSma,
   readPhoneScreen,
   readPhoneStrikes,
@@ -19,6 +20,7 @@ import {
   readPhoneVolume,
   writePhoneDesktopLines,
   writePhoneIchimoku,
+  writePhonePatterns,
   writePhoneStrikes,
   writePhoneVolume,
   writePhoneInterval,
@@ -122,6 +124,7 @@ export function App() {
   const [showDesktop, setShowDesktop] = useState(() => readPhoneDesktopLines(storage));
   const [volOn, setVolOn] = useState(() => readPhoneVolume(storage));
   const [strikesOn, setStrikesOn] = useState(() => readPhoneStrikes(storage));
+  const [patternsOn, setPatternsOn] = useState(() => readPhonePatterns(storage));
   const [chart, setChart] = useState<ChartLoad | null>(null);
   const [dailyBars, setDailyBars] = useState<ChartCandle[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -440,6 +443,13 @@ export function App() {
     });
   }
 
+  function togglePatterns() {
+    setPatternsOn((on) => {
+      writePhonePatterns(storage, !on);
+      return !on;
+    });
+  }
+
   return (
     <div className="app">
       <header className="top">
@@ -607,6 +617,7 @@ export function App() {
             cloudOn={cloudOn}
             volOn={volOn}
             strikesOn={strikesOn}
+            patternsOn={patternsOn}
           />
         ) : (
           <div className="empty">{ready && chart && chart.source === "none" ? "No candles for this symbol." : ""}</div>
@@ -641,6 +652,9 @@ export function App() {
           </Tap>
           <Tap pressed={showDesktop} testId="desktop-lines" onClick={toggleDesktop}>
             Lines
+          </Tap>
+          <Tap pressed={patternsOn} testId="chart-patterns" onClick={togglePatterns}>
+            Patterns
           </Tap>
         </div>
       </footer>

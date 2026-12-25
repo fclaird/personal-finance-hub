@@ -14,6 +14,7 @@ export const PHONE_ICHIMOKU_KEY = "fh.phone.ichimoku.v1";
 export const PHONE_SCREEN_KEY = "fh.phone.screen.v1";
 export const PHONE_VOLUME_KEY = "fh.phone.volume.v1";
 export const PHONE_STRIKES_KEY = "fh.phone.strikes.v1";
+export const PHONE_PATTERNS_KEY = "fh.phone.patterns.v1";
 
 type Storage = {
   getItem(key: string): string | null;
@@ -73,6 +74,15 @@ export function readPhoneStrikes(storage: Storage): boolean {
 
 export function writePhoneStrikes(storage: Storage, visible: boolean): void {
   storage.setItem(PHONE_STRIKES_KEY, visible ? "1" : "0");
+}
+
+/** Chart patterns. Unset stays off. */
+export function readPhonePatterns(storage: Storage): boolean {
+  return storage.getItem(PHONE_PATTERNS_KEY) === "1";
+}
+
+export function writePhonePatterns(storage: Storage, visible: boolean): void {
+  storage.setItem(PHONE_PATTERNS_KEY, visible ? "1" : "0");
 }
 
 /** Phone Cloud toggle. Unset falls back to the synced desktop Ichimoku visibility. */

@@ -127,6 +127,11 @@ export type IndicatorSettings = {
   /** Extended print on daily and higher charts, and on intraday charts when Ext is off. Missing on older saves stays on. */
   extendedLine: { visible: boolean };
   /**
+   * Optional classic chart-pattern overlay. Missing on older saves stays off so
+   * the ribbon, Ichimoku, and other defaults do not change.
+   */
+  patterns: { visible: boolean };
+  /**
    * Optional Homily-style suite. Missing on older saves stays fully off so the
    * 20D/50D/200D ribbon, 200W toggle, and Ichimoku defaults do not change.
    */
@@ -226,6 +231,7 @@ export const DEFAULT_INDICATORS: IndicatorSettings = {
   book: { visible: true },
   costBasis: { visible: true },
   extendedLine: { visible: true },
+  patterns: { visible: false },
   homily: { ...DEFAULT_HOMILY },
 };
 
@@ -277,6 +283,7 @@ export function sanitizeIndicatorSettings(raw: unknown): IndicatorSettings {
   const book = src.book && typeof src.book === "object" ? (src.book as Record<string, unknown>) : {};
   const costBasis = src.costBasis && typeof src.costBasis === "object" ? (src.costBasis as Record<string, unknown>) : {};
   const extendedLine = src.extendedLine && typeof src.extendedLine === "object" ? (src.extendedLine as Record<string, unknown>) : {};
+  const patterns = src.patterns && typeof src.patterns === "object" ? (src.patterns as Record<string, unknown>) : {};
   const homily = src.homily && typeof src.homily === "object" ? (src.homily as Record<string, unknown>) : {};
   return {
     maVisible,
@@ -358,6 +365,7 @@ export function sanitizeIndicatorSettings(raw: unknown): IndicatorSettings {
     book: { visible: flag(book.visible, base.book.visible) },
     costBasis: { visible: flag(costBasis.visible, base.costBasis.visible) },
     extendedLine: { visible: flag(extendedLine.visible, base.extendedLine.visible) },
+    patterns: { visible: flag(patterns.visible, base.patterns.visible) },
     homily: {
       visible: flag(homily.visible, base.homily.visible),
       macd: flag(homily.macd, base.homily.macd),
@@ -395,7 +403,7 @@ export function writeIndicatorSettings(storage: Pick<SettingsStorage, "setItem">
   storage.setItem(INDICATOR_SETTINGS_KEY, JSON.stringify(sanitizeIndicatorSettings(settings)));
 }
 
-export type IndicatorResetKey = "ma" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile" | "homily";
+export type IndicatorResetKey = "ma" | "ichimoku" | "bb" | "bmsb" | "vwap" | "volume" | "profile" | "patterns" | "homily";
 
 export function resetIndicator(settings: IndicatorSettings, key: IndicatorResetKey, maIndex?: number): IndicatorSettings {
   if (key === "ma") {
@@ -415,6 +423,7 @@ export function resetIndicator(settings: IndicatorSettings, key: IndicatorResetK
   if (key === "vwap") return { ...settings, vwap: { ...DEFAULT_INDICATORS.vwap } };
   if (key === "volume") return { ...settings, volume: { ...DEFAULT_INDICATORS.volume } };
   if (key === "profile") return { ...settings, profile: { ...DEFAULT_INDICATORS.profile } };
+  if (key === "patterns") return { ...settings, patterns: { ...DEFAULT_INDICATORS.patterns } };
   return { ...settings, homily: { ...DEFAULT_HOMILY } };
 }
 
@@ -488,6 +497,7 @@ export function indicatorVisibility(settings: IndicatorSettings) {
     volumeDown: shown(settings.volume.visible, settings.volume.downVisible),
     profileUp: shown(settings.profile.visible, settings.profile.upVisible),
     profileDown: shown(settings.profile.visible, settings.profile.downVisible),
+    patterns: settings.patterns.visible,
     homily: homilyDrawn(settings),
   };
 }
