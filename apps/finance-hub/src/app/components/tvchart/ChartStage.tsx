@@ -36,6 +36,7 @@ import {
 } from "@/lib/charts/homily/palette";
 import type { SessionShade } from "@/lib/charts/extendedHours";
 import { MAX_MA_LINES } from "@/lib/charts/indicatorSettings";
+import { scheduleGuideSync, syncGuidesAfterVisibleRange } from "@/lib/charts/guideSync";
 
 type StageProps = {
   ticker: string;
@@ -127,8 +128,20 @@ export function ChartStage(props: StageProps) {
   const [textAt, setTextAt] = useState<{ point: DrawPoint; x: number; y: number } | null>(null);
   const [textValue, setTextValue] = useState("");
   const [ready, setReady] = useState(0);
+  const cancelGuideSyncRef = useRef<(() => void) | null>(null);
   propsRef.current = props;
   draftRef.current = draft;
+
+  const runGuideSync = () => {
+    const bag = bagRef.current;
+    if (!bag) return;
+    syncGuides(bag, propsRef.current.guides, hostRef.current?.clientHeight ?? 0);
+  };
+
+  const cancelScheduledGuideSync = () => {
+    cancelGuideSyncRef.current?.();
+    cancelGuideSyncRef.current = null;
+  };
 
   const onSelect = props.onSelect;
   useEffect(() => {
@@ -237,7 +250,7 @@ export function ChartStage(props: StageProps) {
       const onRange = () => {
         paintRef.current();
         reportRange();
-        syncGuides(bag, propsRef.current.guides, hostRef.current?.clientHeight ?? 0);
+        runGuideSync();
       };
       chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
       paintRef.current();
@@ -251,6 +264,7 @@ export function ChartStage(props: StageProps) {
     return () => {
       disposed = true;
       if (rangeTimer) clearTimeout(rangeTimer);
+      cancelScheduledGuideSync();
       detach();
     };
   }, []);
@@ -334,24 +348,33 @@ export function ChartStage(props: StageProps) {
         );
       }
     });
-    guard("guides", () => syncGuides(bag, props.guides, hostRef.current?.clientHeight ?? 0));
-    guard("range", () => {
-      applyDesktopProfilePadding(
-        bag,
-        hostRef.current,
-        props.profileVisible,
-        model.candles.length,
-        overlayContentEnd(model, props.settingsVisible),
-        !bag.fitted,
-      );
+    guard("guides", () => {
+      cancelScheduledGuideSync();
+      cancelGuideSyncRef.current = syncGuidesAfterVisibleRange(() => {
+        applyDesktopProfilePadding(
+          bag,
+          hostRef.current,
+          props.profileVisible,
+          model.candles.length,
+          overlayContentEnd(model, props.settingsVisible),
+          !bag.fitted,
+        );
+      }, runGuideSync);
     });
     paintRef.current();
+    return () => {
+      cancelScheduledGuideSync();
+    };
   }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale, props.homilyGcand, props.profileVisible, props.marketSurge]);
 
   useEffect(() => {
     const bag = bagRef.current;
     if (!bag) return;
-    syncGuides(bag, props.guides, hostRef.current?.clientHeight ?? 0);
+    cancelScheduledGuideSync();
+    cancelGuideSyncRef.current = scheduleGuideSync(runGuideSync);
+    return () => {
+      cancelScheduledGuideSync();
+    };
   }, [ready, props.guides]);
 
   paintRef.current = () => {
