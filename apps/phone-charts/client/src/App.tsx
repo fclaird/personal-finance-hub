@@ -3,26 +3,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPx } from "@/lib/charts/format";
 import { changeTone, CHANGE_TONE_COLOR, dayChange, formatListChange, sortBookBySize } from "@/lib/charts/symbolList";
 import { DEFAULT_INDICATORS, maLineLabel } from "@/lib/charts/indicatorSettings";
-import type { Drawing, TrendExtend } from "@/lib/charts/drawings";
 import type { ChartCandle } from "@/lib/charts/types";
 import { drawingsForSymbol } from "@/lib/phoneCharts/drawings";
 import { resolvePhoneIchimoku } from "@/lib/phoneCharts/ichimoku";
 import {
   phoneIchimokuStored,
   readPhoneDesktopLines,
-  readPhoneDrawings,
-  readPhoneExtend,
   readPhoneIchimoku,
   readPhoneInterval,
   readPhoneList,
   readPhoneSma,
+  readPhoneScreen,
+  readPhoneStrikes,
   readPhoneSymbol,
+  readPhoneVolume,
   writePhoneDesktopLines,
-  writePhoneDrawings,
-  writePhoneExtend,
   writePhoneIchimoku,
+  writePhoneStrikes,
+  writePhoneVolume,
   writePhoneInterval,
   writePhoneList,
+  writePhoneScreen,
   writePhoneSma,
   writePhoneSymbol,
 } from "@/lib/phoneCharts/prefs";
@@ -31,11 +32,24 @@ import {
   type PhoneIchimoku,
   type PhoneInterval,
   type PhoneMaRibbon,
+  type PhonePerformance,
   type PhoneSnapshot,
 } from "@/lib/phoneCharts/protocol";
 import { phoneReadout } from "@/lib/phoneCharts/readout";
 import { snapshotNeedsSync } from "@/lib/phoneCharts/syncRequest";
 
+import { BriefScreen } from "./BriefScreen";
+import { hybridPhoneList } from "./hybridList";
+import { edgeSwipeCommits, edgeSwipeStarts, stepHybridSymbol } from "./phoneGestures";
+import { ScrubPill } from "./ScrubPill";
+import {
+  RELOAD_GUARD_KEY,
+  buildReloadNeeded,
+  foregroundRefreshDue,
+  loadedMainAsset,
+  mainAssetFromHtml,
+  shouldReloadForBuild,
+} from "./resumeRefresh";
 import { ChartPane } from "./ChartPane";
 import {
   PHONE_PICKER_INTERVALS,
@@ -47,7 +61,6 @@ import {
 } from "./picker";
 import { Tap } from "./Tap";
 
-type Tool = "crosshair" | "trend";
 type ListTab = "book" | "watchlist";
 type ChartLoad = { source: string; asOf: string | null; bars: ChartCandle[] };
 type SnapshotBody = {
@@ -55,15 +68,11 @@ type SnapshotBody = {
   drawings?: PhoneDrawingBook;
   ma?: PhoneMaRibbon | null;
   ichimoku?: PhoneIchimoku | null;
+  performance?: PhonePerformance | null;
 };
+type PhoneScreen = "chart" | "brief";
 
 const INTERVALS = PHONE_PICKER_INTERVALS;
-const EXTEND: Array<{ id: TrendExtend; label: string }> = [
-  { id: "none", label: "Off" },
-  { id: "left", label: "Left" },
-  { id: "right", label: "Right" },
-  { id: "both", label: "Both" },
-];
 
 function browserStorage(): { getItem(key: string): string | null; setItem(key: string, value: string): void } {
   try {
@@ -105,17 +114,22 @@ export function App() {
   const [desktopBook, setDesktopBook] = useState<PhoneDrawingBook>({});
   const [ma, setMa] = useState<PhoneMaRibbon | null>(null);
   const [ichimoku, setIchimoku] = useState<PhoneIchimoku | null>(null);
+  const [performance, setPerformance] = useState<PhonePerformance | null>(null);
+  const [screen, setScreen] = useState<PhoneScreen>(() => readPhoneScreen(storage));
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [cloudOn, setCloudOn] = useState(() => readPhoneIchimoku(storage, DEFAULT_INDICATORS.ichimoku.visible));
   const [picker, setPicker] = useState<PhonePickerId>(null);
   const [showDesktop, setShowDesktop] = useState(() => readPhoneDesktopLines(storage));
-  const [extend, setExtend] = useState<TrendExtend>(() => readPhoneExtend(storage));
-  const [tool, setTool] = useState<Tool>("crosshair");
-  const [drawings, setDrawings] = useState<Drawing[]>([]);
+  const [volOn, setVolOn] = useState(() => readPhoneVolume(storage));
+  const [strikesOn, setStrikesOn] = useState(() => readPhoneStrikes(storage));
   const [chart, setChart] = useState<ChartLoad | null>(null);
   const [dailyBars, setDailyBars] = useState<ChartCandle[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [liveGen, setLiveGen] = useState(0);
   const refreshGen = useRef(0);
+  const lastForegroundAt = useRef(0);
   const swipe = useRef<{ x: number; y: number } | null>(null);
+  const edgeSwipe = useRef<{ x: number; y: number } | null>(null);
   const candleKey = useRef("");
 
   useEffect(() => {
@@ -128,6 +142,7 @@ export function App() {
         setDesktopBook(body.drawings ?? {});
         setMa(body.ma ?? null);
         setIchimoku(body.ichimoku ?? null);
+        setPerformance(body.performance ?? null);
       })
       .catch(() => {
         if (!dead) setSnapshot(null);
@@ -153,14 +168,6 @@ export function App() {
   }, [snapshot, book, symbol, storage]);
 
   useEffect(() => {
-    if (!symbol) {
-      setDrawings([]);
-      return;
-    }
-    setDrawings(readPhoneDrawings(storage, symbol));
-  }, [symbol, storage]);
-
-  useEffect(() => {
     if (!symbol) return;
     const key = `${symbol}:${interval}`;
     const switched = candleKey.current !== key;
@@ -182,7 +189,7 @@ export function App() {
     return () => {
       dead = true;
     };
-  }, [symbol, interval, snapshot?.asOf]);
+  }, [symbol, interval, snapshot?.asOf, liveGen]);
 
   useEffect(() => {
     const lines = ma?.lines.length ? ma.lines : DEFAULT_INDICATORS.ma;
@@ -207,7 +214,7 @@ export function App() {
     return () => {
       dead = true;
     };
-  }, [symbol, interval, ma, snapshot?.asOf]);
+  }, [symbol, interval, ma, snapshot?.asOf, liveGen]);
 
   const askSync = useCallback(async (asOf: string | null | undefined) => {
     if (!snapshotNeedsSync(asOf, Date.now())) return;
@@ -235,6 +242,7 @@ export function App() {
           setDesktopBook(body.drawings ?? {});
           setMa(body.ma ?? null);
           setIchimoku(body.ichimoku ?? null);
+          setPerformance(body.performance ?? null);
           setRefreshing(false);
           return;
         }
@@ -252,13 +260,86 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, askSync]);
 
+  const applySnapshot = useCallback((body: SnapshotBody) => {
+    setSnapshot(body.snapshot ?? null);
+    setDesktopBook(body.drawings ?? {});
+    setMa(body.ma ?? null);
+    setIchimoku(body.ichimoku ?? null);
+    setPerformance(body.performance ?? null);
+  }, []);
+
+  const refreshLiveData = useCallback(async () => {
+    try {
+      const response = await fetch("/api/snapshot", { cache: "no-store" });
+      const body = (await response.json()) as SnapshotBody;
+      applySnapshot(body);
+    } catch {
+      // Keep the last snapshot if the phone is offline.
+    }
+    setLiveGen((gen) => gen + 1);
+  }, [applySnapshot]);
+
+  const checkForNewBuild = useCallback(async () => {
+    void navigator.serviceWorker?.getRegistration().then((registration) => registration?.update());
+    try {
+      const response = await fetch("/index.html", { cache: "no-store" });
+      if (!response.ok) return false;
+      const live = mainAssetFromHtml(await response.text());
+      const loaded = loadedMainAsset(document);
+      let guarded: string | null = null;
+      try {
+        guarded = sessionStorage.getItem(RELOAD_GUARD_KEY);
+      } catch {
+        guarded = null;
+      }
+      if (!shouldReloadForBuild({ loaded, live, guardedFingerprint: guarded })) {
+        if (!buildReloadNeeded(loaded, live)) {
+          try {
+            sessionStorage.removeItem(RELOAD_GUARD_KEY);
+          } catch {
+            // Private mode can block sessionStorage.
+          }
+        }
+        return false;
+      }
+      try {
+        sessionStorage.setItem(RELOAD_GUARD_KEY, live ?? "");
+      } catch {
+        // Reload anyway; a blocked store only loses the loop guard.
+      }
+      window.location.reload();
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const onForeground = useCallback(() => {
+    void (async () => {
+      const reloaded = await checkForNewBuild();
+      if (reloaded) return;
+      const now = Date.now();
+      if (!foregroundRefreshDue(lastForegroundAt.current, now)) return;
+      lastForegroundAt.current = now;
+      await refreshLiveData();
+      void askSync(snapshot?.asOf);
+    })();
+  }, [askSync, checkForNewBuild, refreshLiveData, snapshot?.asOf]);
+
   useEffect(() => {
     function onVisible() {
-      if (document.visibilityState === "visible") void askSync(snapshot?.asOf);
+      if (document.visibilityState === "visible") onForeground();
+    }
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted || document.visibilityState === "visible") onForeground();
     }
     document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [askSync, snapshot?.asOf]);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [onForeground]);
 
   const row = book.find((item) => item.symbol === symbol) ?? null;
   const desktopDrawings = symbol ? drawingsForSymbol(desktopBook, symbol) : [];
@@ -292,12 +373,25 @@ export function App() {
   });
   const tone = changeTone(readout.change.percent);
 
-  function pickSymbol(next: string, list?: ListTab) {
+  function pickSymbol(next: string, list?: ListTab, openDrawer = true) {
     setSymbol(next);
-    setTool("crosshair");
     writePhoneSymbol(storage, next);
     if (list) pickTab(list);
     setPicker(null);
+    if (screen === "brief" && openDrawer) setDrawerOpen(true);
+  }
+
+  function stepTicker(step: -1 | 1) {
+    const symbols = hybridPhoneList(book, snapshot?.watchlist ?? [], snapshot?.quotes).map((row) => row.symbol);
+    const next = stepHybridSymbol(symbols, symbol, step);
+    if (next && next !== symbol) pickSymbol(next, undefined, drawerOpen);
+  }
+
+  function pickScreen(next: PhoneScreen) {
+    setScreen(next);
+    writePhoneScreen(storage, next);
+    setPicker(null);
+    if (next === "brief") setDrawerOpen(false);
   }
 
   function pickInterval(next: PhoneInterval) {
@@ -332,24 +426,18 @@ export function App() {
     });
   }
 
-  function pickExtend(next: TrendExtend) {
-    setExtend(next);
-    writePhoneExtend(storage, next);
-    if (!symbol) return;
-    setDrawings((current) => {
-      if (current.length === 0) return current;
-      const copy = current.slice();
-      const lastDrawing = copy[copy.length - 1];
-      if (!lastDrawing || lastDrawing.type !== "trend") return current;
-      copy[copy.length - 1] = { ...lastDrawing, extend: next };
-      writePhoneDrawings(storage, symbol, copy);
-      return copy;
+  function toggleVolume() {
+    setVolOn((on) => {
+      writePhoneVolume(storage, !on);
+      return !on;
     });
   }
 
-  function saveDrawings(next: Drawing[]) {
-    setDrawings(next);
-    if (symbol) writePhoneDrawings(storage, symbol, next);
+  function toggleStrikes() {
+    setStrikesOn((on) => {
+      writePhoneStrikes(storage, !on);
+      return !on;
+    });
   }
 
   return (
@@ -373,26 +461,61 @@ export function App() {
             if (next && next !== symbol) pickSymbol(next);
           }}
         >
-          <button
-            type="button"
-            className="bubble"
-            data-testid="ticker-bubble"
-            aria-haspopup="dialog"
-            aria-expanded={picker === "ticker"}
-            onClick={() => setPicker((current) => nextPhonePicker(current, "ticker"))}
+          <span
+            onPointerDown={(event) => event.stopPropagation()}
+            onPointerUp={(event) => event.stopPropagation()}
           >
-            {pickerBubbleLabel(symbol ?? "Ticker")}
-          </button>
-          <button
-            type="button"
-            className="bubble"
-            data-testid="timeframe-bubble"
-            aria-haspopup="dialog"
-            aria-expanded={picker === "timeframe"}
-            onClick={() => setPicker((current) => nextPhonePicker(current, "timeframe"))}
-          >
-            {pickerBubbleLabel(phoneIntervalLabel(interval))}
-          </button>
+            <ScrubPill
+              label={pickerBubbleLabel(symbol ?? "Ticker")}
+              testId="ticker-bubble"
+              value={symbol ?? ""}
+              options={hybridPhoneList(book, snapshot?.watchlist ?? [], snapshot?.quotes).map((row) => ({
+                id: row.symbol,
+                label: row.symbol,
+                detail: row.kind === "watch" ? "Watch" : row.bucket ?? undefined,
+              }))}
+              onCommit={(next) => pickSymbol(next)}
+              onTap={() => setPicker((current) => nextPhonePicker(current, "ticker"))}
+              onHorizontalStep={stepTicker}
+            />
+          </span>
+          {screen === "chart" ? (
+            <span
+              onPointerDown={(event) => event.stopPropagation()}
+              onPointerUp={(event) => event.stopPropagation()}
+            >
+              <ScrubPill
+                label={pickerBubbleLabel(phoneIntervalLabel(interval))}
+                testId="timeframe-bubble"
+                value={interval}
+                options={PHONE_PICKER_INTERVALS.map((item) => ({ id: item.id, label: item.label, detail: item.title.replace(/ \(.*\)$/, "") }))}
+                onCommit={(next) => pickInterval(next as PhoneInterval)}
+                onTap={() => setPicker((current) => nextPhonePicker(current, "timeframe"))}
+              />
+            </span>
+          ) : null}
+          <div className="screen-pills" role="tablist" aria-label="Phone screen">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={screen === "chart"}
+              className={screen === "chart" ? "bubble on" : "bubble"}
+              data-testid="screen-chart"
+              onClick={() => pickScreen("chart")}
+            >
+              Chart
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={screen === "brief"}
+              className={screen === "brief" ? "bubble on" : "bubble"}
+              data-testid="screen-brief"
+              onClick={() => pickScreen("brief")}
+            >
+              Brief
+            </button>
+          </div>
           {readout.price != null ? (
             <span className="px" data-testid="header-price">
               {formatPx(readout.price)}
@@ -409,35 +532,63 @@ export function App() {
               {formatListChange({ dollars: null, percent: readout.extended.percent }, "percent")}
             </span>
           ) : null}
-          <span
-            className={readout.stale ? "meta stale" : "meta"}
-            data-testid="source"
-            title={readout.stale ? "Chart data is more than 15 minutes old" : undefined}
-          >
-            {refreshing
-              ? "refreshing…"
-              : !ready
-                ? ""
-                : chart == null
-                  ? "loading"
-                  : chart.source === "none"
-                    ? "no data"
-                    : `${chart.source} · ${formatAsOf(chart.asOf)}`}
-          </span>
+          {screen === "chart" ? (
+            <span
+              className={readout.stale ? "meta stale" : "meta"}
+              data-testid="source"
+              title={readout.stale ? "Chart data is more than 15 minutes old" : undefined}
+            >
+              {refreshing
+                ? "refreshing…"
+                : !ready
+                  ? ""
+                  : chart == null
+                    ? "loading"
+                    : chart.source === "none"
+                      ? "no data"
+                      : `${chart.source} · ${formatAsOf(chart.asOf)}`}
+            </span>
+          ) : (
+            <span className="meta">{refreshing ? "refreshing…" : performance?.asOf ? formatAsOf(performance.asOf) : ""}</span>
+          )}
           {names.length === 0 ? (
             <span className="meta">{ready ? (tab === "book" ? "No book yet" : "Watchlist is empty") : ""}</span>
           ) : null}
         </div>
       </header>
+      {screen === "brief" ? (
+        <BriefScreen
+          snapshot={snapshot}
+          performance={performance}
+          symbol={symbol}
+          bookRow={row}
+          now={now}
+          drawerOpen={drawerOpen}
+          refreshKey={liveGen}
+          onDrawerOpen={setDrawerOpen}
+          onPickSymbol={(next) => pickSymbol(next)}
+          onOpenChart={() => pickScreen("chart")}
+        />
+      ) : (
       <main className="chart-wrap">
-        {desktopDrawings.length > 0 ? (
-          <div className="desk-eye">
-            <Tap pressed={showDesktop} testId="desktop-lines" onClick={toggleDesktop}>
-              <Eye open={showDesktop} />
-              Desktop
-            </Tap>
-          </div>
-        ) : null}
+        <div
+          className="edge-back"
+          data-testid="chart-edge-back"
+          onPointerDown={(event) => {
+            if (!edgeSwipeStarts(event.clientX)) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            edgeSwipe.current = { x: event.clientX, y: event.clientY };
+          }}
+          onPointerUp={(event) => {
+            const start = edgeSwipe.current;
+            edgeSwipe.current = null;
+            if (!start) return;
+            if (edgeSwipeCommits(event.clientX - start.x, event.clientY - start.y)) pickScreen("brief");
+          }}
+          onPointerCancel={() => {
+            edgeSwipe.current = null;
+          }}
+        />
         {symbol && bars.length > 0 ? (
           <ChartPane
             key={`${symbol}:${interval}`}
@@ -450,20 +601,19 @@ export function App() {
             lines={row?.lines ?? []}
             cost={row?.cost ?? null}
             quote={symbol ? (snapshot?.quotes?.[symbol] ?? null) : null}
-            drawings={drawings}
             desktopDrawings={showDesktop ? desktopDrawings : []}
             ma={ma}
             ichimoku={ichimoku}
             cloudOn={cloudOn}
-            extend={extend}
-            tool={tool}
-            onDrawings={saveDrawings}
-            onTool={setTool}
+            volOn={volOn}
+            strikesOn={strikesOn}
           />
         ) : (
           <div className="empty">{ready && chart && chart.source === "none" ? "No candles for this symbol." : ""}</div>
         )}
       </main>
+      )}
+      {screen === "chart" ? (
       <footer className="tools">
         <div className="tray">
           <Tap pressed={cloudOn} testId="ichimoku-cloud" onClick={toggleCloud}>
@@ -483,20 +633,18 @@ export function App() {
             ) : null,
           )}
           <span className="gap" />
-          <Tap pressed={tool === "crosshair"} testId="tool-crosshair" onClick={() => setTool("crosshair")}>
-            Cross
+          <Tap pressed={volOn} testId="volume-profile" onClick={toggleVolume}>
+            Vol
           </Tap>
-          <Tap pressed={tool === "trend"} testId="tool-trend" onClick={() => setTool("trend")}>
-            Trend
+          <Tap pressed={strikesOn} testId="strikes-lines" onClick={toggleStrikes}>
+            Strikes
           </Tap>
-          <span className="gap" />
-          {EXTEND.map((item) => (
-            <Tap key={item.id} pressed={extend === item.id} testId={`extend-${item.id}`} onClick={() => pickExtend(item.id)}>
-              {item.label}
-            </Tap>
-          ))}
+          <Tap pressed={showDesktop} testId="desktop-lines" onClick={toggleDesktop}>
+            Lines
+          </Tap>
         </div>
       </footer>
+      ) : null}
       {picker === "ticker" ? (
         <TickerSheet
           book={book.map((row) => row.symbol)}
@@ -658,19 +806,5 @@ function TimeframeSheet({
         </div>
       </div>
     </div>
-  );
-}
-
-function Eye({ open }: { open: boolean }) {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M1.5 8s2.2-3.5 6.5-3.5S14.5 8 14.5 8s-2.2 3.5-6.5 3.5S1.5 8 1.5 8z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-      />
-      {open ? <circle cx="8" cy="8" r="1.6" fill="currentColor" /> : <path d="M3 13L13 3" stroke="currentColor" strokeWidth="1.4" />}
-    </svg>
   );
 }

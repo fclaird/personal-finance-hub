@@ -2,10 +2,25 @@ import { alignedIntradayCandles } from "@/lib/charts/intradayAlign";
 import type { ChartCandle } from "@/lib/charts/types";
 
 import { bearerMatches } from "@/lib/phoneCharts/auth";
+import {
+  briefCacheFresh,
+  briefKvNeedsWrite,
+  emptyPhoneBrief,
+  fetchYahooBrief,
+  type PhoneBrief,
+} from "@/lib/phoneCharts/brief";
 import { decodeBundle, encodeBundle, PHONE_BUNDLE_KEY } from "@/lib/phoneCharts/bundle";
 import { chooseCandleSource, yahooKvNeedsWrite } from "@/lib/phoneCharts/freshness";
 import { parsePhonePush } from "@/lib/phoneCharts/parsePush";
-import { isPhoneInterval, phoneSymbol, type PhoneInterval, type PhonePush, type PhoneSeries } from "@/lib/phoneCharts/protocol";
+import {
+  BRIEF_CACHE_MS,
+  BRIEF_KV_WRITE_MS,
+  isPhoneInterval,
+  phoneSymbol,
+  type PhoneInterval,
+  type PhonePush,
+  type PhoneSeries,
+} from "@/lib/phoneCharts/protocol";
 import { acceptSyncRequest, clearSyncRequest, readSyncState, SYNC_REQUEST_KEY } from "@/lib/phoneCharts/syncRequest";
 import { fetchYahooCandles } from "@/lib/phoneCharts/yahoo";
 
@@ -22,6 +37,7 @@ export type PhoneEnv = {
 export type PhoneDeps = {
   now?: () => number;
   fetchYahoo?: (symbol: string, interval: PhoneInterval) => Promise<ChartCandle[] | null>;
+  fetchBrief?: (symbol: string) => Promise<PhoneBrief | null>;
 };
 
 function json(body: unknown, status = 200): Response {
@@ -35,6 +51,10 @@ function yahooKey(symbol: string, interval: PhoneInterval): string {
   return `yahoo:${symbol}:${interval}`;
 }
 
+function briefKey(symbol: string): string {
+  return `brief:${symbol}`;
+}
+
 function isKv429(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const row = error as { status?: number; message?: string };
@@ -45,9 +65,17 @@ function isKv429(error: unknown): boolean {
 type BundleCache = { raw: string; bundle: PhonePush };
 let bundleCache: BundleCache | null = null;
 
+type BriefCache = { at: number; brief: PhoneBrief };
+const briefMemory = new Map<string, BriefCache>();
+
 /** Test hook. Production isolates keep the cache for the life of the isolate. */
 export function resetBundleCache(): void {
   bundleCache = null;
+}
+
+/** Test hook. Production isolates keep brief reads in memory for five minutes. */
+export function resetBriefCache(): void {
+  briefMemory.clear();
 }
 
 async function loadBundle(kv: PhoneKv): Promise<PhonePush | null> {
@@ -60,6 +88,18 @@ async function loadBundle(kv: PhoneKv): Promise<PhonePush | null> {
   const bundle = await decodeBundle(raw);
   bundleCache = { raw, bundle };
   return bundle;
+}
+
+function parseBrief(raw: string | null): PhoneBrief | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as PhoneBrief;
+    if (!parsed || parsed.ok !== true || typeof parsed.symbol !== "string" || typeof parsed.asOf !== "string") return null;
+    if (!Array.isArray(parsed.news)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 async function readSeries(raw: string | null): Promise<PhoneSeries | null> {
@@ -157,7 +197,50 @@ export async function handlePhoneApi(request: Request, env: PhoneEnv, deps: Phon
       drawings: bundle.drawings ?? {},
       ...(bundle.ma ? { ma: bundle.ma } : {}),
       ...(bundle.ichimoku ? { ichimoku: bundle.ichimoku } : {}),
+      ...(bundle.performance ? { performance: bundle.performance } : {}),
     });
+  }
+
+  if (path === "/api/brief") {
+    if (request.method !== "GET") return json({ ok: false, error: "method" }, 405);
+    const symbol = phoneSymbol(url.searchParams.get("symbol") ?? "");
+    if (!symbol) return json({ ok: false, error: "bad_query" }, 400);
+    const now = deps.now?.() ?? Date.now();
+    const memory = briefMemory.get(symbol);
+    if (memory && briefCacheFresh(memory.brief.asOf, now, BRIEF_CACHE_MS) && now - memory.at < BRIEF_CACHE_MS) {
+      return json(memory.brief);
+    }
+    const cached = parseBrief(await env.PHONE.get(briefKey(symbol)));
+    if (cached && briefCacheFresh(cached.asOf, now, BRIEF_CACHE_MS)) {
+      briefMemory.set(symbol, { at: now, brief: cached });
+      return json(cached);
+    }
+    const fetchBrief = deps.fetchBrief ?? ((next: string) => fetchYahooBrief(next, fetch, () => now));
+    let fetched: PhoneBrief | null = null;
+    try {
+      fetched = await fetchBrief(symbol);
+    } catch {
+      fetched = null;
+    }
+    if (fetched && fetched.ok === true) {
+      const brief: PhoneBrief = { ...emptyPhoneBrief(symbol, fetched.asOf || new Date(now).toISOString()), ...fetched, symbol, ok: true };
+      briefMemory.set(symbol, { at: now, brief });
+      if (briefKvNeedsWrite(cached?.asOf, now, BRIEF_KV_WRITE_MS)) {
+        try {
+          await env.PHONE.put(briefKey(symbol), JSON.stringify(brief));
+        } catch (error) {
+          if (isKv429(error)) console.error("phone_charts_kv_429");
+        }
+      }
+      return json(brief);
+    }
+    if (cached) {
+      briefMemory.set(symbol, { at: now, brief: cached });
+      return json(cached);
+    }
+    const empty = emptyPhoneBrief(symbol, new Date(now).toISOString());
+    briefMemory.set(symbol, { at: now, brief: empty });
+    return json(empty);
   }
 
   if (path === "/api/candles") {

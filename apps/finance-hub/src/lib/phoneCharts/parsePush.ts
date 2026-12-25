@@ -15,9 +15,15 @@ import {
   type PhoneLine,
   type PhoneMaLine,
   type PhoneMaRibbon,
+  type PhonePerfPeriod,
+  type PhonePerfPoint,
+  type PhonePerfSlice,
+  type PhonePerformance,
   type PhonePush,
   type PhoneQuote,
   type PhoneSnapshot,
+  PHONE_PERF_PERIODS,
+  PHONE_PERF_POINT_CAP,
 } from "@/lib/phoneCharts/protocol";
 import { parsePhoneIchimoku } from "@/lib/phoneCharts/ichimoku";
 import { phoneQuoteTimeIso } from "@/lib/phoneCharts/quoteTime";
@@ -188,13 +194,57 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
   }
   const ma = parseMa(body.ma);
   const ichimoku = parsePhoneIchimoku(body.ichimoku);
+  const performance = parsePhonePerformance(body.performance);
   return {
     snapshot,
     candles,
     drawings: parseDrawings(body.drawings),
     ...(ma ? { ma } : {}),
     ...(ichimoku ? { ichimoku } : {}),
+    ...(performance ? { performance } : {}),
   };
+}
+
+function parsePerfPoint(raw: unknown): PhonePerfPoint | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  if (typeof row.t !== "string" || !Number.isFinite(Date.parse(row.t))) return null;
+  const pct = num(row.pct);
+  if (pct == null) return null;
+  const spyPct = num(row.spyPct);
+  return spyPct == null ? { t: row.t, pct } : { t: row.t, pct, spyPct };
+}
+
+function parsePerfSlice(raw: unknown): PhonePerfSlice | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  const returnPct = row.returnPct == null ? null : num(row.returnPct);
+  const spyReturnPct = row.spyReturnPct == null ? null : num(row.spyReturnPct);
+  if (row.returnPct != null && returnPct == null) return null;
+  if (row.spyReturnPct != null && spyReturnPct == null) return null;
+  if (!Array.isArray(row.points)) return null;
+  const points: PhonePerfPoint[] = [];
+  for (const item of row.points.slice(0, PHONE_PERF_POINT_CAP)) {
+    const point = parsePerfPoint(item);
+    if (point) points.push(point);
+  }
+  return { returnPct, spyReturnPct, points };
+}
+
+/** Optional indexed performance. A bad block is dropped so older phones still render. */
+export function parsePhonePerformance(raw: unknown): PhonePerformance | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  if (typeof row.asOf !== "string" || !Number.isFinite(Date.parse(row.asOf))) return null;
+  if (!row.periods || typeof row.periods !== "object" || Array.isArray(row.periods)) return null;
+  const periods: Partial<Record<PhonePerfPeriod, PhonePerfSlice>> = {};
+  const source = row.periods as Record<string, unknown>;
+  for (const period of PHONE_PERF_PERIODS) {
+    const slice = parsePerfSlice(source[period]);
+    if (slice) periods[period] = slice;
+  }
+  if (Object.keys(periods).length === 0) return null;
+  return { asOf: row.asOf, periods };
 }
 
 function parseDrawings(raw: unknown): PhoneDrawingBook {
