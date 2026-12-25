@@ -134,6 +134,21 @@ describe("indicator settings application", () => {
     assert.equal(kept.profile.opacity, 42);
   });
 
+  it("defaults Patterns off and restores a saved Patterns toggle", () => {
+    assert.equal(DEFAULT_INDICATORS.patterns.visible, false);
+    assert.equal(sanitizeIndicatorSettings({}).patterns.visible, false);
+    const storage = memoryStorage();
+    writeIndicatorSettings(
+      storage,
+      sanitizeIndicatorSettings({
+        ...DEFAULT_INDICATORS,
+        patterns: { visible: true },
+      }),
+    );
+    assert.equal(readIndicatorSettings(storage).patterns.visible, true);
+    assert.equal(indicatorVisibility(readIndicatorSettings(storage)).patterns, true);
+  });
+
   it("stores volume-profile opacity and restores it after a reload", () => {
     const storage = memoryStorage();
     writeIndicatorSettings(

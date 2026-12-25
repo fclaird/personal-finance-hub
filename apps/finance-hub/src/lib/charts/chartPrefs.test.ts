@@ -39,6 +39,7 @@ describe("chart prefs defaults", () => {
     assert.equal(prefs.indicators.book.visible, true);
     assert.equal(prefs.indicators.costBasis.visible, true);
     assert.equal(prefs.indicators.extendedLine.visible, true);
+    assert.equal(prefs.indicators.patterns.visible, false);
     assert.equal(prefs.indicators.profile.visible, false);
     assert.equal(prefs.indicators.homily.visible, false);
     assert.equal(prefs.indicators.homily.macd, false);
@@ -67,6 +68,7 @@ describe("chart prefs round trip", () => {
       book: { visible: false },
       costBasis: { visible: false },
       extendedLine: { visible: false },
+      patterns: { visible: true },
     };
     edited.interval = "15m";
     edited.extendedHours = false;
@@ -91,6 +93,7 @@ describe("chart prefs round trip", () => {
     assert.equal(restored.indicators.book.visible, false);
     assert.equal(restored.indicators.costBasis.visible, false);
     assert.equal(restored.indicators.extendedLine.visible, false);
+    assert.equal(restored.indicators.patterns.visible, true);
     assert.equal(restored.interval, "15m");
     assert.equal(restored.extendedHours, false);
     assert.equal(restored.changeMode, "dollars");
@@ -124,6 +127,7 @@ describe("chart prefs round trip", () => {
     assert.equal(restored.indicators.book.visible, true);
     assert.equal(restored.indicators.costBasis.visible, true);
     assert.equal(restored.indicators.extendedLine.visible, true);
+    assert.equal(restored.indicators.patterns.visible, false);
     assert.equal(restored.indicators.profile.opacity, 85);
   });
 

@@ -15,6 +15,7 @@ export const CHART_HELP_IDS = [
   "book",
   "costBasis",
   "extendedLine",
+  "patterns",
   "msStats",
   "msAtr",
   "msOffHigh",
@@ -375,6 +376,26 @@ export const CHART_HELP: Record<ChartHelpId, ChartHelpEntry> = {
       "It is a book reference, not a pivot or a stop.",
     ],
     legend: [{ color: "#089981", label: "Average cost" }],
+  },
+  patterns: {
+    id: "patterns",
+    title: "Chart patterns",
+    placement: "Main chart overlay",
+    params: "Daily and weekly, high-confidence only",
+    what: "Optional Cup & Handle, Head & Shoulders, and Double Top/Bottom marks drawn from swing pivots.",
+    how: [
+      "The overlay stays off until you turn Patterns on. Only scores at or above 0.78 are drawn.",
+      "At most two non-overlapping structures appear. Pattern lines never widen the price scale.",
+    ],
+    practice: [
+      "Use the dashed rim or neckline as the breakout level, then read the measured-move target and invalidation.",
+      "A blank chart means the geometry was ambiguous, so the overlay stays quiet.",
+    ],
+    legend: [
+      { color: "#C4B5FD", label: "Pattern contour" },
+      { color: "#FBBF24", label: "Neckline or rim" },
+      { color: "#34D399", label: "Measured-move target" },
+    ],
   },
   extendedLine: {
     id: "extendedLine",

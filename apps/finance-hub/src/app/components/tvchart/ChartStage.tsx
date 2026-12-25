@@ -22,6 +22,8 @@ import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintExpiryLines, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
 import { paintBbeRibbon, paintChipDistribution, paintHvnRays, paintSqueezeZones } from "@/app/components/tvchart/paintHomily";
 import { paintEarningsMarkers, paintPivotBuyZone, paintRelativeStrength, paintSwingLabels } from "@/app/components/tvchart/paintMarketSurge";
+import { paintPatterns } from "@/app/components/tvchart/paintPatterns";
+import { patternReadout, type ChartPattern } from "@/lib/charts/patterns";
 import type { BuyZone, RsPoint, SwingPivot } from "@/lib/charts/marketSurge/calc";
 import type { LinePoint } from "@/lib/charts/model";
 import type { BbeRibbonPoint, GcandColor } from "@/lib/charts/homily/bbe";
@@ -99,6 +101,8 @@ type StageProps = {
   homilyHvn: readonly HvnRay[];
   homilyCyq: CyqSnapshot | null;
   homilySqueeze: readonly SqueezeZone[];
+  patterns: readonly ChartPattern[];
+  patternsVisible: boolean;
   marketSurge?: {
     rs: readonly RsPoint[];
     swings: readonly SwingPivot[];
@@ -346,7 +350,7 @@ export function ChartStage(props: StageProps) {
       );
     });
     paintRef.current();
-  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale, props.homilyGcand, props.profileVisible, props.marketSurge]);
+  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale, props.homilyGcand, props.profileVisible, props.marketSurge, props.patterns, props.patternsVisible]);
 
   useEffect(() => {
     const bag = bagRef.current;
@@ -414,6 +418,9 @@ export function ChartStage(props: StageProps) {
       if (current.marketSurge.rs.length > 1) paintRelativeStrength(ctx, current.marketSurge.rs, p);
       if (current.marketSurge.swings.length > 0) paintSwingLabels(ctx, current.marketSurge.swings, p);
       if (current.marketSurge.earnings.length > 0) paintEarningsMarkers(ctx, current.marketSurge.earnings, p);
+    }
+    if (current.patternsVisible && current.patterns.length > 0) {
+      paintPatterns(ctx, current.patterns, p);
     }
     if (current.profileVisible && current.profile) {
       paintProfile(
@@ -633,6 +640,38 @@ export function ChartStage(props: StageProps) {
     return () => observer.disconnect();
   }, [ready]);
 
+  useEffect(() => {
+    if (!props.patternsVisible) return;
+    const host = hostRef.current;
+    if (!host) return;
+    let frame = 0;
+    let last = "";
+    const tick = () => {
+      const bag = bagRef.current;
+      if (bag) {
+        const range = bag.chart.timeScale().getVisibleLogicalRange();
+        const sample = propsRef.current.model.candles[propsRef.current.model.candles.length - 1];
+        const y = sample ? bag.candles.priceToCoordinate(sample.close) : null;
+        const key = `${range?.from ?? ""}:${range?.to ?? ""}:${y ?? ""}:${host.clientWidth}x${host.clientHeight}`;
+        if (key !== last) {
+          last = key;
+          paintRef.current();
+          syncGuides(bag, propsRef.current.guides, host.clientHeight);
+        }
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    const repaint = () => paintRef.current();
+    host.addEventListener("pointermove", repaint);
+    host.addEventListener("wheel", repaint, { passive: true });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      host.removeEventListener("pointermove", repaint);
+      host.removeEventListener("wheel", repaint);
+    };
+  }, [ready, props.patternsVisible]);
+
   return (
     <div
       ref={hostRef}
@@ -642,6 +681,14 @@ export function ChartStage(props: StageProps) {
     >
       <ChartWatermark symbol={props.ticker} />
       <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-10" />
+      {props.patternsVisible && props.patterns[0] ? (
+        <div
+          data-pattern-readout
+          className="pointer-events-none absolute bottom-8 left-2 z-20 max-w-[min(420px,70%)] truncate rounded border border-zinc-400 bg-[#131722]/95 px-2 py-1 text-[11px] text-zinc-100"
+        >
+          {patternReadout(props.patterns[0])}
+        </div>
+      ) : null}
       <button
         type="button"
         aria-pressed={props.logScale}

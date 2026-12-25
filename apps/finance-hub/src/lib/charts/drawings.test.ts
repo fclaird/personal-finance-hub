@@ -134,6 +134,7 @@ describe("indicator defaults", () => {
     assert.equal(DEFAULT_INDICATORS.vwap.visible, false);
     assert.equal(DEFAULT_INDICATORS.volume.visible, false);
     assert.equal(DEFAULT_INDICATORS.profile.visible, false);
+    assert.equal(DEFAULT_INDICATORS.patterns.visible, false);
   });
 
   it("keeps a saved Bollinger toggle and falls back when a period is garbage", () => {

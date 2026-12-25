@@ -343,6 +343,17 @@ export function ChartLegend({
         helpId="extendedLine"
         onHelp={help.toggleFrom}
       />
+      <Row
+        label="Patterns"
+        color="#C4B5FD"
+        value={settings.patterns.visible ? "On" : "Off"}
+        visible={settings.patterns.visible}
+        gearOpen={false}
+        onEye={() => onChange({ ...settings, patterns: { visible: !settings.patterns.visible } })}
+        onGear={() => onGear(null)}
+        helpId="patterns"
+        onHelp={help.toggleFrom}
+      />
       {showHomily ? (
         <Row
           label="Homily suite"
