@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { ChartHelpPopup, useChartHelp } from "@/app/components/tvchart/ChartHelpPopup";
+import { ChartHelpButton, ChartHelpPopup, useChartHelp } from "@/app/components/tvchart/ChartHelpPopup";
 import { ChartLegend, type ChartGearId } from "@/app/components/tvchart/ChartLegend";
 import { ChartModeSwitcher } from "@/app/components/tvchart/ChartModeSwitcher";
 import { ChartSidePanel } from "@/app/components/tvchart/ChartSidePanel";
@@ -1085,6 +1085,16 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                 onChange={changeSettings}
                 showHomily={chartMode === "homily"}
               />
+              {chartMode === "homily" && homilyFlags.squeeze ? (
+                <div
+                  className="pointer-events-auto absolute right-2 top-2 z-20 flex items-center gap-1.5 rounded-md border border-zinc-500 bg-[#131722]/95 px-2 py-1 text-[10px] text-zinc-100"
+                  data-homily-primary-signal
+                >
+                  <span>Volatility Hole</span>
+                  <span className="rounded border border-zinc-400 bg-zinc-900 px-1 leading-4 text-zinc-50">#1 Primary Signal</span>
+                  <ChartHelpButton id="squeeze" label="Volatility Hole" onToggle={help.toggleFrom} />
+                </div>
+              ) : null}
             </div>
             {aligned && candles.length > 0 && homilyPaneKinds.length > 0 ? (
               <HomilyPanes
@@ -1094,6 +1104,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                 visibleRange={visibleRange}
                 hover={hover}
                 mcdxMode={homilyFlags.mcdxMode}
+                onHelp={help.toggleFrom}
               />
             ) : null}
           </div>

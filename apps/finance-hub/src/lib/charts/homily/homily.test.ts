@@ -9,7 +9,15 @@ import { hvnRays } from "@/lib/charts/homily/hvn";
 import { macd } from "@/lib/charts/homily/macd";
 import { linregForecast, tdxEma, tdxSma } from "@/lib/charts/homily/math";
 import { mcdxFromCyq, mcdxRsi } from "@/lib/charts/homily/mcdx";
-import { tripleRsi, wilderRsi } from "@/lib/charts/homily/rsi";
+import {
+  RSI_OVERBOUGHT_HIGH,
+  RSI_OVERBOUGHT_LOW,
+  RSI_OVERSOLD_HIGH,
+  RSI_OVERSOLD_LOW,
+  TRIPLE_RSI_PERIODS,
+  tripleRsi,
+  wilderRsi,
+} from "@/lib/charts/homily/rsi";
 import { computeHomilySuite } from "@/lib/charts/homily/suite";
 import { TE_PERIODS, trendExpert } from "@/lib/charts/homily/te";
 import { ema } from "@/lib/charts/indicators";
@@ -82,15 +90,20 @@ describe("MACD 12 26 9", () => {
   });
 });
 
-describe("Triple RSI", () => {
-  it("returns Wilder RSI on 9, 14, and 24", () => {
+describe("3-Set RSI", () => {
+  it("returns Wilder RSI on 6, 12, and 24 with Homily oversold and overbought bands", () => {
     const values = closes(60, 10, 0.3);
     const triple = tripleRsi(values);
-    assert.deepEqual(triple.rsi9, wilderRsi(values, 9));
-    assert.deepEqual(triple.rsi14, wilderRsi(values, 14));
+    assert.deepEqual([...TRIPLE_RSI_PERIODS], [6, 12, 24]);
+    assert.deepEqual(triple.rsi6, wilderRsi(values, 6));
+    assert.deepEqual(triple.rsi12, wilderRsi(values, 12));
     assert.deepEqual(triple.rsi24, wilderRsi(values, 24));
-    assert.equal(triple.rsi9[8], null);
-    assert.ok((triple.rsi9[9] ?? 0) > 50);
+    assert.equal(triple.rsi6[5], null);
+    assert.ok((triple.rsi6[6] ?? 0) > 50);
+    assert.equal(RSI_OVERSOLD_LOW, 20);
+    assert.equal(RSI_OVERSOLD_HIGH, 30);
+    assert.equal(RSI_OVERBOUGHT_LOW, 80);
+    assert.equal(RSI_OVERBOUGHT_HIGH, 95);
   });
 
   it("prints 100 when every change is a gain", () => {

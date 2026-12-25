@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from "react";
 
+import { ChartHelpButton } from "@/app/components/tvchart/ChartHelpPopup";
+import type { ChartHelpId } from "@/lib/charts/chartHelp";
 import {
   HOMILY_GUIDE,
   HOMILY_MACD_DEA,
@@ -14,14 +16,22 @@ import {
   HOMILY_MCDX_LCHIPS,
   HOMILY_MCDX_PCHIPS,
   HOMILY_MCDX_RETAIL,
-  HOMILY_RSI_14,
+  HOMILY_RSI_12,
   HOMILY_RSI_24,
-  HOMILY_RSI_9,
+  HOMILY_RSI_6,
+  HOMILY_RSI_OVERBOUGHT,
+  HOMILY_RSI_OVERSOLD,
   HOMILY_TE_DOWN,
   HOMILY_TE_TOWER_DOWN,
   HOMILY_TE_TOWER_UP,
   HOMILY_TE_UP,
 } from "@/lib/charts/homily/palette";
+import {
+  RSI_OVERBOUGHT_HIGH,
+  RSI_OVERBOUGHT_LOW,
+  RSI_OVERSOLD_HIGH,
+  RSI_OVERSOLD_LOW,
+} from "@/lib/charts/homily/rsi";
 import type { HomilySuite } from "@/lib/charts/homily/suite";
 import type { ChartCandle } from "@/lib/charts/types";
 
@@ -34,9 +44,17 @@ type Props = {
   visibleRange: { from: number; to: number } | null;
   hover: number | null;
   mcdxMode: "rsi" | "cyq";
+  onHelp?: (id: ChartHelpId, target: HTMLElement) => void;
 };
 
-export function HomilyPanes({ candles, suite, panes, visibleRange, hover, mcdxMode }: Props) {
+const PANE_HELP: Record<PaneKind, ChartHelpId> = {
+  te: "te",
+  mcdx: "mcdx",
+  macd: "macd",
+  rsi: "rsi",
+};
+
+export function HomilyPanes({ candles, suite, panes, visibleRange, hover, mcdxMode, onHelp }: Props) {
   if (panes.length === 0) return null;
   return (
     <div className="shrink-0 border-t border-zinc-800 bg-[#131722]" data-homily-panes>
@@ -49,6 +67,7 @@ export function HomilyPanes({ candles, suite, panes, visibleRange, hover, mcdxMo
           visibleRange={visibleRange}
           hover={hover}
           mcdxMode={mcdxMode}
+          onHelp={onHelp}
         />
       ))}
     </div>
@@ -62,6 +81,7 @@ function HomilyPane({
   visibleRange,
   hover,
   mcdxMode,
+  onHelp,
 }: {
   kind: PaneKind;
   candles: readonly ChartCandle[];
@@ -69,6 +89,7 @@ function HomilyPane({
   visibleRange: { from: number; to: number } | null;
   hover: number | null;
   mcdxMode: "rsi" | "cyq";
+  onHelp?: (id: ChartHelpId, target: HTMLElement) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -107,24 +128,30 @@ function HomilyPane({
       ctx.lineTo(x, height);
       ctx.stroke();
     }
-    ctx.fillStyle = "#E4E4E7";
-    ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
-    ctx.textAlign = "left";
-    ctx.fillText(paneTitle(kind, mcdxMode), 8, 12);
   }, [kind, candles, suite, visibleRange, hover, mcdxMode]);
 
+  const title = paneTitle(kind, mcdxMode);
   return (
-    <div ref={hostRef} className="relative h-[92px] w-full border-b border-zinc-800">
-      <canvas ref={canvasRef} className="absolute inset-0" />
+    <div className="border-b border-zinc-800" data-homily-pane={kind}>
+      <div className="flex h-6 items-center gap-1.5 px-2">
+        <span className="truncate text-[11px] text-zinc-100">{title}</span>
+        <span className="shrink-0 rounded border border-zinc-500 bg-zinc-900 px-1 text-[9px] leading-4 text-zinc-200">
+          Secondary
+        </span>
+        {onHelp ? <ChartHelpButton id={PANE_HELP[kind]} label={title} onToggle={onHelp} /> : null}
+      </div>
+      <div ref={hostRef} className="relative h-[78px] w-full">
+        <canvas ref={canvasRef} className="absolute inset-0" />
+      </div>
     </div>
   );
 }
 
 function paneTitle(kind: PaneKind, mode: "rsi" | "cyq"): string {
   if (kind === "macd") return "MACD 12 26 9";
-  if (kind === "rsi") return "RSI 9 14 24";
-  if (kind === "te") return "TE Trend Expert";
-  return mode === "cyq" ? "MCDX CYQ" : "MCDX RSI";
+  if (kind === "rsi") return "3-Set RSI 6 12 24";
+  if (kind === "te") return "Technical Expert";
+  return mode === "cyq" ? "Whale / Retail CYQ" : "Whale / Retail";
 }
 
 function drawGuides(ctx: CanvasRenderingContext2D, levels: number[], yOf: (v: number) => number, width: number) {
@@ -154,7 +181,7 @@ function drawLine(
   color: string,
 ) {
   ctx.strokeStyle = color;
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.75;
   ctx.beginPath();
   let started = false;
   for (let i = 0; i < values.length; i++) {
@@ -188,7 +215,18 @@ function drawMacd(
     }
   }
   const yOf = (v: number) => height / 2 - (v / max) * (height * 0.38);
-  drawGuides(ctx, [0], yOf, width);
+  ctx.save();
+  ctx.strokeStyle = "#E4E4E7";
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(0, yOf(0));
+  ctx.lineTo(width, yOf(0));
+  ctx.stroke();
+  ctx.fillStyle = "#E4E4E7";
+  ctx.font = "10px ui-sans-serif, system-ui, sans-serif";
+  ctx.textAlign = "right";
+  ctx.fillText("0", width - 4, yOf(0) - 2);
+  ctx.restore();
   for (let i = 0; i < rows.length; i++) {
     const hist = rows[i]!.hist;
     if (hist == null) continue;
@@ -209,10 +247,14 @@ function drawRsi(
   width: number,
   height: number,
 ) {
-  const yOf = (v: number) => height - 8 - (v / 100) * (height - 20);
-  drawGuides(ctx, [20, 50, 80], yOf, width);
-  drawLine(ctx, rsi.rsi9, xOf, yOf, HOMILY_RSI_9);
-  drawLine(ctx, rsi.rsi14, xOf, yOf, HOMILY_RSI_14);
+  const yOf = (v: number) => height - 10 - (v / 100) * (height - 20);
+  ctx.fillStyle = HOMILY_RSI_OVERSOLD;
+  ctx.fillRect(0, yOf(RSI_OVERSOLD_HIGH), width, Math.max(1, yOf(RSI_OVERSOLD_LOW) - yOf(RSI_OVERSOLD_HIGH)));
+  ctx.fillStyle = HOMILY_RSI_OVERBOUGHT;
+  ctx.fillRect(0, yOf(RSI_OVERBOUGHT_HIGH), width, Math.max(1, yOf(RSI_OVERBOUGHT_LOW) - yOf(RSI_OVERBOUGHT_HIGH)));
+  drawGuides(ctx, [RSI_OVERSOLD_LOW, RSI_OVERSOLD_HIGH, RSI_OVERBOUGHT_LOW, RSI_OVERBOUGHT_HIGH], yOf, width);
+  drawLine(ctx, rsi.rsi6, xOf, yOf, HOMILY_RSI_6);
+  drawLine(ctx, rsi.rsi12, xOf, yOf, HOMILY_RSI_12);
   drawLine(ctx, rsi.rsi24, xOf, yOf, HOMILY_RSI_24);
 }
 
@@ -233,28 +275,32 @@ function drawTe(
       max = Math.max(max, value);
     }
   }
-  for (const value of te.tower) {
-    if (value == null) continue;
-    min = Math.min(min, value);
-    max = Math.max(max, value);
-  }
   if (!Number.isFinite(min) || !Number.isFinite(max) || min === max) {
     min = 0;
     max = 1;
   }
-  const yOf = (v: number) => height - 8 - ((v - min) / (max - min)) * (height - 20);
+  const yOf = (v: number) => height - 8 - ((v - min) / (max - min)) * (height - 16);
+  let maxDelta = 0.0001;
+  for (let i = 1; i < te.tower.length; i++) {
+    const prev = te.tower[i - 1];
+    const cur = te.tower[i];
+    if (prev == null || cur == null) continue;
+    maxDelta = Math.max(maxDelta, Math.abs(cur - prev));
+  }
+  const mid = height * 0.58;
   for (let i = 1; i < te.tower.length; i++) {
     const prev = te.tower[i - 1];
     const cur = te.tower[i];
     if (prev == null || cur == null) continue;
     const x = xOf(i);
-    const y0 = yOf(prev);
-    const y1 = yOf(cur);
-    ctx.fillStyle = cur >= prev ? HOMILY_TE_TOWER_UP : HOMILY_TE_TOWER_DOWN;
-    ctx.fillRect(x - barW / 2, Math.min(y0, y1), barW, Math.max(1, Math.abs(y1 - y0)));
+    const delta = cur - prev;
+    const barH = Math.max(1, (Math.abs(delta) / maxDelta) * (height * 0.36));
+    ctx.fillStyle = delta >= 0 ? HOMILY_TE_TOWER_UP : HOMILY_TE_TOWER_DOWN;
+    if (delta >= 0) ctx.fillRect(x - barW / 2, mid - barH, barW, barH);
+    else ctx.fillRect(x - barW / 2, mid, barW, barH);
   }
   for (const line of te.lines) {
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     let started = false;
     for (let i = 0; i < line.values.length; i++) {
@@ -288,7 +334,7 @@ function drawMcdx(
   width: number,
   height: number,
 ) {
-  const yOf = (v: number) => height - 8 - (v / 100) * (height - 20);
+  const yOf = (v: number) => height - 8 - (v / 100) * (height - 16);
   drawGuides(ctx, [25, 50, 75, 90], yOf, width);
   if (mode === "rsi" && suite.mcdxRsi) {
     ctx.fillStyle = HOMILY_MCDX_RETAIL;
