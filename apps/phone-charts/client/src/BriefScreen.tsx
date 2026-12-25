@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { formatPx } from "@/lib/charts/format";
-import { CHANGE_TONE_COLOR, changeTone, formatListChange } from "@/lib/charts/symbolList";
+import { CHANGE_TONE_COLOR, changeTone, formatListChange, sortBookBySize } from "@/lib/charts/symbolList";
 import type { PhoneBookRow, PhonePerformance, PhonePerfPeriod, PhoneSnapshot } from "@/lib/phoneCharts/protocol";
 import { phoneReadout } from "@/lib/phoneCharts/readout";
 
@@ -15,10 +15,11 @@ import {
   perfSvgPaths,
   PHONE_PERF_PERIODS,
   relativeNewsTime,
-  sortBookMovers,
   vsAvgCostPct,
   week52Position,
 } from "./briefView";
+import { hybridPhoneList } from "./hybridList";
+import { drawerDragOffset, drawerShouldDismiss } from "./phoneGestures";
 
 export type PhoneBriefPayload = {
   ok: true;
@@ -66,11 +67,54 @@ export function BriefScreen({
   const [briefState, setBriefState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [drawerView, setDrawerView] = useState<DrawerView>("blurb");
   const [blurbOpen, setBlurbOpen] = useState(false);
+  const [dragY, setDragY] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<{ y: number; t: number; lastY: number; lastT: number } | null>(null);
+  const dragged = useRef(false);
 
   useEffect(() => {
     setDrawerView("blurb");
     setBlurbOpen(false);
-  }, [symbol]);
+    setDragY(0);
+    setDragging(false);
+  }, [symbol, drawerOpen]);
+
+  function onDrawerPointerDown(event: ReactPointerEvent<HTMLElement>) {
+    if (event.button !== 0) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("button") && !target.closest(".drawer-handle")) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const nowMs = Date.now();
+    drag.current = { y: event.clientY, t: nowMs, lastY: event.clientY, lastT: nowMs };
+    dragged.current = false;
+    setDragging(true);
+  }
+
+  function onDrawerPointerMove(event: ReactPointerEvent<HTMLElement>) {
+    const current = drag.current;
+    if (!current) return;
+    const offset = drawerDragOffset(event.clientY - current.y);
+    if (offset > 6) dragged.current = true;
+    current.lastY = event.clientY;
+    current.lastT = Date.now();
+    setDragY(offset);
+  }
+
+  function onDrawerPointerUp(event: ReactPointerEvent<HTMLElement>) {
+    const current = drag.current;
+    drag.current = null;
+    setDragging(false);
+    if (!current) return;
+    const dy = drawerDragOffset(event.clientY - current.y);
+    const dt = Math.max(1, Date.now() - current.t);
+    const velocity = dy / dt;
+    if (drawerShouldDismiss(dy, velocity)) {
+      setDragY(dy);
+      onDrawerOpen(false);
+      return;
+    }
+    setDragY(0);
+  }
 
   useEffect(() => {
     if (!symbol) {
@@ -102,7 +146,10 @@ export function BriefScreen({
 
   const slice = performance?.periods[period] ?? null;
   const geom = useMemo(() => (slice ? perfSvgPaths(slice.points) : null), [slice]);
-  const movers = useMemo(() => sortBookMovers(snapshot?.book ?? [], snapshot?.quotes), [snapshot]);
+  const hybrid = useMemo(
+    () => hybridPhoneList(sortBookBySize(snapshot?.book ?? []), snapshot?.watchlist ?? [], snapshot?.quotes),
+    [snapshot],
+  );
   const readout = phoneReadout({ quote: symbol ? snapshot?.quotes?.[symbol] : null, now });
   const tone = changeTone(readout.change.percent);
   const blurb = clipBlurb(brief?.summary);
@@ -176,26 +223,26 @@ export function BriefScreen({
         </section>
 
         <section className="tape" data-testid="book-tape">
-          <h2>Book movers</h2>
-          {movers.length === 0 ? (
-            <p className="brief-empty">No book names yet.</p>
+          <h2>Positions</h2>
+          {hybrid.length === 0 ? (
+            <p className="brief-empty">No book or watchlist names yet.</p>
           ) : (
             <div className="tape-list">
-              {movers.map((mover) => (
+              {hybrid.map((row) => (
                 <button
-                  key={mover.symbol}
+                  key={`${row.kind}-${row.symbol}`}
                   type="button"
-                  className={mover.symbol === symbol ? "tape-row on" : "tape-row"}
-                  data-testid={`mover-${mover.symbol}`}
+                  className={row.symbol === symbol ? "tape-row on" : "tape-row"}
+                  data-testid={`mover-${row.symbol}`}
                   onClick={() => {
-                    onPickSymbol(mover.symbol);
+                    onPickSymbol(row.symbol);
                     onDrawerOpen(true);
                   }}
                 >
-                  <span className="tape-sym">{mover.symbol}</span>
-                  <span className="tape-bucket">{mover.bucket}</span>
-                  <span className="tape-chg" style={{ color: CHANGE_TONE_COLOR[mover.tone] }}>
-                    {formatPerfPct(mover.changePct)}
+                  <span className="tape-sym">{row.symbol}</span>
+                  <span className="tape-bucket">{row.kind === "watch" ? "Watch" : row.bucket}</span>
+                  <span className="tape-chg" style={{ color: CHANGE_TONE_COLOR[row.tone] }}>
+                    {formatPerfPct(row.changePct)}
                   </span>
                 </button>
               ))}
@@ -205,11 +252,36 @@ export function BriefScreen({
       </div>
 
       {drawerOpen && symbol ? (
-        <div className="drawer" data-testid="brief-drawer">
-          <div className="drawer-handle-row">
-            <button type="button" className="drawer-handle" data-testid="drawer-collapse" onClick={() => onDrawerOpen(false)} aria-label="Collapse ticker drawer" />
+        <div
+          className={dragging ? "drawer dragging" : "drawer settling"}
+          data-testid="brief-drawer"
+          style={{ transform: `translateY(${dragY}px)` }}
+        >
+          <div
+            className="drawer-handle-row"
+            onPointerDown={onDrawerPointerDown}
+            onPointerMove={onDrawerPointerMove}
+            onPointerUp={onDrawerPointerUp}
+            onPointerCancel={onDrawerPointerUp}
+          >
+            <button
+              type="button"
+              className="drawer-handle"
+              data-testid="drawer-collapse"
+              onClick={() => {
+                if (dragged.current) return;
+                onDrawerOpen(false);
+              }}
+              aria-label="Collapse ticker drawer"
+            />
           </div>
-          <div className="drawer-head">
+          <div
+            className="drawer-head"
+            onPointerDown={onDrawerPointerDown}
+            onPointerMove={onDrawerPointerMove}
+            onPointerUp={onDrawerPointerUp}
+            onPointerCancel={onDrawerPointerUp}
+          >
             <div>
               <strong>{symbol}</strong>
               <span className="drawer-name">{brief?.name ?? ""}</span>

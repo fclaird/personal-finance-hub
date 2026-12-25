@@ -99,7 +99,7 @@ export function writePhoneSymbol(storage: Storage, symbol: string): void {
 }
 
 export function readPhoneScreen(storage: Storage): "chart" | "brief" {
-  return storage.getItem(PHONE_SCREEN_KEY) === "brief" ? "brief" : "chart";
+  return storage.getItem(PHONE_SCREEN_KEY) === "chart" ? "chart" : "brief";
 }
 
 export function writePhoneScreen(storage: Storage, screen: "chart" | "brief"): void {

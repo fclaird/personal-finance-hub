@@ -15,8 +15,8 @@ import {
   readPhoneIchimoku,
   readPhoneInterval,
   readPhoneList,
-  readPhoneScreen,
   readPhoneSma,
+  readPhoneScreen,
   readPhoneSymbol,
   writePhoneDesktopLines,
   writePhoneDrawings,
@@ -40,6 +40,9 @@ import { phoneReadout } from "@/lib/phoneCharts/readout";
 import { snapshotNeedsSync } from "@/lib/phoneCharts/syncRequest";
 
 import { BriefScreen } from "./BriefScreen";
+import { hybridPhoneList } from "./hybridList";
+import { edgeSwipeCommits, edgeSwipeStarts, stepHybridSymbol } from "./phoneGestures";
+import { ScrubPill } from "./ScrubPill";
 import {
   RELOAD_GUARD_KEY,
   buildReloadNeeded,
@@ -121,7 +124,7 @@ export function App() {
   const [ichimoku, setIchimoku] = useState<PhoneIchimoku | null>(null);
   const [performance, setPerformance] = useState<PhonePerformance | null>(null);
   const [screen, setScreen] = useState<PhoneScreen>(() => readPhoneScreen(storage));
-  const [drawerOpen, setDrawerOpen] = useState(() => readPhoneScreen(storage) === "brief");
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [cloudOn, setCloudOn] = useState(() => readPhoneIchimoku(storage, DEFAULT_INDICATORS.ichimoku.visible));
   const [picker, setPicker] = useState<PhonePickerId>(null);
   const [showDesktop, setShowDesktop] = useState(() => readPhoneDesktopLines(storage));
@@ -135,6 +138,7 @@ export function App() {
   const refreshGen = useRef(0);
   const lastForegroundAt = useRef(0);
   const swipe = useRef<{ x: number; y: number } | null>(null);
+  const edgeSwipe = useRef<{ x: number; y: number } | null>(null);
   const candleKey = useRef("");
 
   useEffect(() => {
@@ -386,20 +390,26 @@ export function App() {
   });
   const tone = changeTone(readout.change.percent);
 
-  function pickSymbol(next: string, list?: ListTab) {
+  function pickSymbol(next: string, list?: ListTab, openDrawer = true) {
     setSymbol(next);
     setTool("crosshair");
     writePhoneSymbol(storage, next);
     if (list) pickTab(list);
     setPicker(null);
-    if (screen === "brief") setDrawerOpen(true);
+    if (screen === "brief" && openDrawer) setDrawerOpen(true);
+  }
+
+  function stepTicker(step: -1 | 1) {
+    const symbols = hybridPhoneList(book, snapshot?.watchlist ?? [], snapshot?.quotes).map((row) => row.symbol);
+    const next = stepHybridSymbol(symbols, symbol, step);
+    if (next && next !== symbol) pickSymbol(next, undefined, drawerOpen);
   }
 
   function pickScreen(next: PhoneScreen) {
     setScreen(next);
     writePhoneScreen(storage, next);
     setPicker(null);
-    if (next === "brief") setDrawerOpen(true);
+    if (next === "brief") setDrawerOpen(false);
   }
 
   function pickInterval(next: PhoneInterval) {
@@ -475,45 +485,54 @@ export function App() {
             if (next && next !== symbol) pickSymbol(next);
           }}
         >
-          <button
-            type="button"
-            className="bubble"
-            data-testid="ticker-bubble"
-            aria-haspopup="dialog"
-            aria-expanded={picker === "ticker"}
-            onClick={() => setPicker((current) => nextPhonePicker(current, "ticker"))}
+          <span
+            onPointerDown={(event) => event.stopPropagation()}
+            onPointerUp={(event) => event.stopPropagation()}
           >
-            {pickerBubbleLabel(symbol ?? "Ticker")}
-          </button>
+            <ScrubPill
+              label={pickerBubbleLabel(symbol ?? "Ticker")}
+              testId="ticker-bubble"
+              value={symbol ?? ""}
+              options={hybridPhoneList(book, snapshot?.watchlist ?? [], snapshot?.quotes).map((row) => ({
+                id: row.symbol,
+                label: row.symbol,
+                detail: row.kind === "watch" ? "Watch" : row.bucket ?? undefined,
+              }))}
+              onCommit={(next) => pickSymbol(next)}
+              onTap={() => setPicker((current) => nextPhonePicker(current, "ticker"))}
+              onHorizontalStep={stepTicker}
+            />
+          </span>
           {screen === "chart" ? (
-            <button
-              type="button"
-              className="bubble"
-              data-testid="timeframe-bubble"
-              aria-haspopup="dialog"
-              aria-expanded={picker === "timeframe"}
-              onClick={() => setPicker((current) => nextPhonePicker(current, "timeframe"))}
+            <span
+              onPointerDown={(event) => event.stopPropagation()}
+              onPointerUp={(event) => event.stopPropagation()}
             >
-              {pickerBubbleLabel(phoneIntervalLabel(interval))}
-            </button>
+              <ScrubPill
+                label={pickerBubbleLabel(phoneIntervalLabel(interval))}
+                testId="timeframe-bubble"
+                value={interval}
+                options={PHONE_PICKER_INTERVALS.map((item) => ({ id: item.id, label: item.label, detail: item.title.replace(/ \(.*\)$/, "") }))}
+                onCommit={(next) => pickInterval(next as PhoneInterval)}
+                onTap={() => setPicker((current) => nextPhonePicker(current, "timeframe"))}
+              />
+            </span>
           ) : (
             <button type="button" className="bubble" data-testid="back-chart" onClick={() => pickScreen("chart")}>
               ← Chart
             </button>
           )}
           <div className="screen-pills" role="tablist" aria-label="Phone screen">
-            {screen === "chart" ? (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={screen === "chart"}
-                className="bubble on"
-                data-testid="screen-chart"
-                onClick={() => pickScreen("chart")}
-              >
-                Chart
-              </button>
-            ) : null}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={screen === "chart"}
+              className={screen === "chart" ? "bubble on" : "bubble"}
+              data-testid="screen-chart"
+              onClick={() => pickScreen("chart")}
+            >
+              Chart
+            </button>
             <button
               type="button"
               role="tab"
@@ -580,6 +599,24 @@ export function App() {
         />
       ) : (
       <main className="chart-wrap">
+        <div
+          className="edge-back"
+          data-testid="chart-edge-back"
+          onPointerDown={(event) => {
+            if (!edgeSwipeStarts(event.clientX)) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            edgeSwipe.current = { x: event.clientX, y: event.clientY };
+          }}
+          onPointerUp={(event) => {
+            const start = edgeSwipe.current;
+            edgeSwipe.current = null;
+            if (!start) return;
+            if (edgeSwipeCommits(event.clientX - start.x, event.clientY - start.y)) pickScreen("brief");
+          }}
+          onPointerCancel={() => {
+            edgeSwipe.current = null;
+          }}
+        />
         {desktopDrawings.length > 0 ? (
           <div className="desk-eye">
             <Tap pressed={showDesktop} testId="desktop-lines" onClick={toggleDesktop}>
