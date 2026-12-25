@@ -12,6 +12,8 @@ export const PHONE_DRAW_KEY = "fh.phone.drawings.v1";
 export const PHONE_DESKTOP_LINES_KEY = "fh.phone.desktopLines.v1";
 export const PHONE_ICHIMOKU_KEY = "fh.phone.ichimoku.v1";
 export const PHONE_SCREEN_KEY = "fh.phone.screen.v1";
+export const PHONE_VOLUME_KEY = "fh.phone.volume.v1";
+export const PHONE_STRIKES_KEY = "fh.phone.strikes.v1";
 
 type Storage = {
   getItem(key: string): string | null;
@@ -53,6 +55,24 @@ export function readPhoneDesktopLines(storage: Storage): boolean {
 
 export function writePhoneDesktopLines(storage: Storage, visible: boolean): void {
   storage.setItem(PHONE_DESKTOP_LINES_KEY, visible ? "1" : "0");
+}
+
+/** Volume profile. Unset stays on. */
+export function readPhoneVolume(storage: Storage): boolean {
+  return storage.getItem(PHONE_VOLUME_KEY) !== "0";
+}
+
+export function writePhoneVolume(storage: Storage, visible: boolean): void {
+  storage.setItem(PHONE_VOLUME_KEY, visible ? "1" : "0");
+}
+
+/** Option strikes and average-cost line. Unset stays on. */
+export function readPhoneStrikes(storage: Storage): boolean {
+  return storage.getItem(PHONE_STRIKES_KEY) !== "0";
+}
+
+export function writePhoneStrikes(storage: Storage, visible: boolean): void {
+  storage.setItem(PHONE_STRIKES_KEY, visible ? "1" : "0");
 }
 
 /** Phone Cloud toggle. Unset falls back to the synced desktop Ichimoku visibility. */

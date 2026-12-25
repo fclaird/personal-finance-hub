@@ -3,25 +3,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPx } from "@/lib/charts/format";
 import { changeTone, CHANGE_TONE_COLOR, dayChange, formatListChange, sortBookBySize } from "@/lib/charts/symbolList";
 import { DEFAULT_INDICATORS, maLineLabel } from "@/lib/charts/indicatorSettings";
-import type { Drawing, TrendExtend } from "@/lib/charts/drawings";
 import type { ChartCandle } from "@/lib/charts/types";
 import { drawingsForSymbol } from "@/lib/phoneCharts/drawings";
 import { resolvePhoneIchimoku } from "@/lib/phoneCharts/ichimoku";
 import {
   phoneIchimokuStored,
   readPhoneDesktopLines,
-  readPhoneDrawings,
-  readPhoneExtend,
   readPhoneIchimoku,
   readPhoneInterval,
   readPhoneList,
   readPhoneSma,
   readPhoneScreen,
+  readPhoneStrikes,
   readPhoneSymbol,
+  readPhoneVolume,
   writePhoneDesktopLines,
-  writePhoneDrawings,
-  writePhoneExtend,
   writePhoneIchimoku,
+  writePhoneStrikes,
+  writePhoneVolume,
   writePhoneInterval,
   writePhoneList,
   writePhoneScreen,
@@ -62,7 +61,6 @@ import {
 } from "./picker";
 import { Tap } from "./Tap";
 
-type Tool = "crosshair" | "trend";
 type ListTab = "book" | "watchlist";
 type ChartLoad = { source: string; asOf: string | null; bars: ChartCandle[] };
 type SnapshotBody = {
@@ -75,12 +73,6 @@ type SnapshotBody = {
 type PhoneScreen = "chart" | "brief";
 
 const INTERVALS = PHONE_PICKER_INTERVALS;
-const EXTEND: Array<{ id: TrendExtend; label: string }> = [
-  { id: "none", label: "Off" },
-  { id: "left", label: "Left" },
-  { id: "right", label: "Right" },
-  { id: "both", label: "Both" },
-];
 
 function browserStorage(): { getItem(key: string): string | null; setItem(key: string, value: string): void } {
   try {
@@ -128,9 +120,8 @@ export function App() {
   const [cloudOn, setCloudOn] = useState(() => readPhoneIchimoku(storage, DEFAULT_INDICATORS.ichimoku.visible));
   const [picker, setPicker] = useState<PhonePickerId>(null);
   const [showDesktop, setShowDesktop] = useState(() => readPhoneDesktopLines(storage));
-  const [extend, setExtend] = useState<TrendExtend>(() => readPhoneExtend(storage));
-  const [tool, setTool] = useState<Tool>("crosshair");
-  const [drawings, setDrawings] = useState<Drawing[]>([]);
+  const [volOn, setVolOn] = useState(() => readPhoneVolume(storage));
+  const [strikesOn, setStrikesOn] = useState(() => readPhoneStrikes(storage));
   const [chart, setChart] = useState<ChartLoad | null>(null);
   const [dailyBars, setDailyBars] = useState<ChartCandle[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -175,14 +166,6 @@ export function App() {
     setSymbol(next);
     if (next) writePhoneSymbol(storage, next);
   }, [snapshot, book, symbol, storage]);
-
-  useEffect(() => {
-    if (!symbol) {
-      setDrawings([]);
-      return;
-    }
-    setDrawings(readPhoneDrawings(storage, symbol));
-  }, [symbol, storage]);
 
   useEffect(() => {
     if (!symbol) return;
@@ -392,7 +375,6 @@ export function App() {
 
   function pickSymbol(next: string, list?: ListTab, openDrawer = true) {
     setSymbol(next);
-    setTool("crosshair");
     writePhoneSymbol(storage, next);
     if (list) pickTab(list);
     setPicker(null);
@@ -444,24 +426,18 @@ export function App() {
     });
   }
 
-  function pickExtend(next: TrendExtend) {
-    setExtend(next);
-    writePhoneExtend(storage, next);
-    if (!symbol) return;
-    setDrawings((current) => {
-      if (current.length === 0) return current;
-      const copy = current.slice();
-      const lastDrawing = copy[copy.length - 1];
-      if (!lastDrawing || lastDrawing.type !== "trend") return current;
-      copy[copy.length - 1] = { ...lastDrawing, extend: next };
-      writePhoneDrawings(storage, symbol, copy);
-      return copy;
+  function toggleVolume() {
+    setVolOn((on) => {
+      writePhoneVolume(storage, !on);
+      return !on;
     });
   }
 
-  function saveDrawings(next: Drawing[]) {
-    setDrawings(next);
-    if (symbol) writePhoneDrawings(storage, symbol, next);
+  function toggleStrikes() {
+    setStrikesOn((on) => {
+      writePhoneStrikes(storage, !on);
+      return !on;
+    });
   }
 
   return (
@@ -613,14 +589,6 @@ export function App() {
             edgeSwipe.current = null;
           }}
         />
-        {desktopDrawings.length > 0 ? (
-          <div className="desk-eye">
-            <Tap pressed={showDesktop} testId="desktop-lines" onClick={toggleDesktop}>
-              <Eye open={showDesktop} />
-              Desktop
-            </Tap>
-          </div>
-        ) : null}
         {symbol && bars.length > 0 ? (
           <ChartPane
             key={`${symbol}:${interval}`}
@@ -633,15 +601,12 @@ export function App() {
             lines={row?.lines ?? []}
             cost={row?.cost ?? null}
             quote={symbol ? (snapshot?.quotes?.[symbol] ?? null) : null}
-            drawings={drawings}
             desktopDrawings={showDesktop ? desktopDrawings : []}
             ma={ma}
             ichimoku={ichimoku}
             cloudOn={cloudOn}
-            extend={extend}
-            tool={tool}
-            onDrawings={saveDrawings}
-            onTool={setTool}
+            volOn={volOn}
+            strikesOn={strikesOn}
           />
         ) : (
           <div className="empty">{ready && chart && chart.source === "none" ? "No candles for this symbol." : ""}</div>
@@ -668,18 +633,15 @@ export function App() {
             ) : null,
           )}
           <span className="gap" />
-          <Tap pressed={tool === "crosshair"} testId="tool-crosshair" onClick={() => setTool("crosshair")}>
-            Cross
+          <Tap pressed={volOn} testId="volume-profile" onClick={toggleVolume}>
+            Vol
           </Tap>
-          <Tap pressed={tool === "trend"} testId="tool-trend" onClick={() => setTool("trend")}>
-            Trend
+          <Tap pressed={strikesOn} testId="strikes-lines" onClick={toggleStrikes}>
+            Strikes
           </Tap>
-          <span className="gap" />
-          {EXTEND.map((item) => (
-            <Tap key={item.id} pressed={extend === item.id} testId={`extend-${item.id}`} onClick={() => pickExtend(item.id)}>
-              {item.label}
-            </Tap>
-          ))}
+          <Tap pressed={showDesktop} testId="desktop-lines" onClick={toggleDesktop}>
+            Lines
+          </Tap>
         </div>
       </footer>
       ) : null}
@@ -844,19 +806,5 @@ function TimeframeSheet({
         </div>
       </div>
     </div>
-  );
-}
-
-function Eye({ open }: { open: boolean }) {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M1.5 8s2.2-3.5 6.5-3.5S14.5 8 14.5 8s-2.2 3.5-6.5 3.5S1.5 8 1.5 8z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-      />
-      {open ? <circle cx="8" cy="8" r="1.6" fill="currentColor" /> : <path d="M3 13L13 3" stroke="currentColor" strokeWidth="1.4" />}
-    </svg>
   );
 }
