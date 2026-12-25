@@ -11,6 +11,8 @@ export const PATTERN_MIN_SCORE_CUP_HS = 0.72;
 export const PATTERN_MAX_RESULTS = 2;
 export const CUP_MAX_DEPTH = 0.45;
 export const CUP_MAX_HANDLE = 0.2;
+/** O'Neil cups often finish with the right rim as much as ~8–10% away from the left rim. */
+export const CUP_MAX_RIM_GAP = 0.09;
 export const HS_MAX_SHOULDER_GAP = 0.09;
 export const HS_MAX_NECK_SLOPE = 0.55;
 export const PATTERN_ATR_PERIOD = 14;
@@ -242,7 +244,7 @@ function findCupHandles(
   const maxCup = interval === "1wk" ? 65 : 220;
   const minHandle = interval === "1wk" ? 1 : 4;
   const maxHandle = interval === "1wk" ? 8 : 30;
-  const lookback = interval === "1wk" ? 80 : 260;
+  const lookback = interval === "1wk" ? 130 : 390;
   const found: ChartPattern[] = [];
   const highs = pivots.filter((pivot) => pivot.kind === "high");
 
@@ -265,7 +267,7 @@ function findCupHandles(
       if (depthPct < 0.12 || depthPct > CUP_MAX_DEPTH) continue;
 
       const rimGap = Math.abs(left.price - right.price) / rim;
-      if (rimGap > 0.045) continue;
+      if (rimGap > CUP_MAX_RIM_GAP) continue;
 
       const troughPos = (cup.index - left.index) / cupBars;
       if (troughPos < 0.28 || troughPos > 0.72) continue;
@@ -318,7 +320,7 @@ function findCupHandles(
 
       const geometry =
         0.34 * bandScore(depthPct, 0.12, CUP_MAX_DEPTH, 0.18, 0.32) +
-        0.22 * (1 - rimGap / 0.045) +
+        0.22 * (1 - rimGap / CUP_MAX_RIM_GAP) +
         0.16 * (1 - Math.abs(troughPos - 0.5) / 0.22) +
         0.16 * cupHandleScore(handleDepth) +
         0.12 * (handleLow.price >= upperHalf ? 1 : 0);
