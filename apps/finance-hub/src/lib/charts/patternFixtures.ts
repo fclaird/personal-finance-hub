@@ -32,7 +32,9 @@ function seriesFromCloses(closes: number[], volumeAt: (i: number) => number, wic
 }
 
 /** Smooth U-shaped cup, shallow handle, handle volume dry-up. */
-export function cupHandleFixture(opts: { breakout?: boolean; weekly?: boolean; depth?: number; handlePull?: number } = {}): ChartCandle[] {
+export function cupHandleFixture(
+  opts: { breakout?: boolean; weekly?: boolean; depth?: number; handlePull?: number; bounces?: boolean } = {},
+): ChartCandle[] {
   const closes: number[] = [];
   const volumes: number[] = [];
   const push = (close: number, volume: number) => {
@@ -50,7 +52,11 @@ export function cupHandleFixture(opts: { breakout?: boolean; weekly?: boolean; d
   const depth = opts.depth ?? 22;
   for (let i = 1; i <= cupLen; i++) {
     const t = i / cupLen;
-    const price = 100 - depth * Math.sin(Math.PI * t);
+    let price = 100 - depth * Math.sin(Math.PI * t);
+    if (opts.bounces) {
+      if (t > 0.18 && t < 0.32) price += 6.5 * Math.sin(((t - 0.18) / 0.14) * Math.PI);
+      if (t > 0.62 && t < 0.76) price -= 5.5 * Math.sin(((t - 0.62) / 0.14) * Math.PI);
+    }
     push(price, t < 0.55 ? 1_350_000 : 1_050_000);
   }
 

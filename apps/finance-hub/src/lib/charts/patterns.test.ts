@@ -110,6 +110,20 @@ describe("cup and handle", () => {
     assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE_CUP_HS);
   });
 
+  it("detects a cup whose left and right rims are separated by internal bounce pivots", () => {
+    const bars = cupHandleFixture({ bounces: true });
+    const pivots = atrSwingPivots(bars);
+    const highs = pivots.filter((pivot) => pivot.kind === "high");
+    assert.ok(highs.length >= 3, "bounce cup should print more than the two rim highs");
+    const found = detectChartPatterns(bars, "1d");
+    assert.equal(found[0]?.kind, "cup-handle");
+    assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE_CUP_HS);
+    const left = found[0]!.pivots[0]!;
+    const right = found[0]!.pivots[2]!;
+    const between = pivots.filter((pivot) => pivot.index > left.index && pivot.index < right.index);
+    assert.ok(between.length >= 2, "rim highs should not be adjacent ZigZag pivots");
+  });
+
   it("accepts a high-beta cup with depth near 40% and a handle pullback under 20%", () => {
     const found = detectChartPatterns(cupHandleFixture({ depth: 40, handlePull: 18 }), "1d");
     assert.equal(found[0]?.kind, "cup-handle");

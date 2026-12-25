@@ -244,104 +244,112 @@ function findCupHandles(
   const maxHandle = interval === "1wk" ? 8 : 30;
   const lookback = interval === "1wk" ? 80 : 260;
   const found: ChartPattern[] = [];
+  const highs = pivots.filter((pivot) => pivot.kind === "high");
 
-  for (let i = 0; i < pivots.length - 2; i++) {
-    const left = pivots[i]!;
-    const cup = pivots[i + 1]!;
-    const right = pivots[i + 2]!;
-    if (left.kind !== "high" || cup.kind !== "low" || right.kind !== "high") continue;
+  for (let i = 0; i < highs.length; i++) {
+    const left = highs[i]!;
     if (bars.length - 1 - left.index > lookback) continue;
+    for (let j = i + 1; j < highs.length; j++) {
+      const right = highs[j]!;
+      const cupBars = right.index - left.index;
+      if (cupBars < minCup) continue;
+      if (cupBars > maxCup) break;
 
-    const cupBars = right.index - left.index;
-    if (cupBars < minCup || cupBars > maxCup) continue;
+      const rim = (left.price + right.price) / 2;
+      if (!(rim > 0)) continue;
+      if (barsExceedRim(bars, left.index, right.index, rim, 0.035)) continue;
 
-    const rim = (left.price + right.price) / 2;
-    if (!(rim > 0) || !(cup.price > 0) || cup.price >= rim) continue;
-    const depthPct = (rim - cup.price) / rim;
-    if (depthPct < 0.12 || depthPct > CUP_MAX_DEPTH) continue;
+      const cup = lowestBarBetween(bars, left.index, right.index);
+      if (!cup || !(cup.price > 0) || cup.price >= rim) continue;
+      const depthPct = (rim - cup.price) / rim;
+      if (depthPct < 0.12 || depthPct > CUP_MAX_DEPTH) continue;
 
-    const rimGap = Math.abs(left.price - right.price) / rim;
-    if (rimGap > 0.045) continue;
+      const rimGap = Math.abs(left.price - right.price) / rim;
+      if (rimGap > 0.045) continue;
 
-    const troughPos = (cup.index - left.index) / cupBars;
-    if (troughPos < 0.28 || troughPos > 0.72) continue;
-    if (!cupIsRounded(bars, left.index, cup.index, right.index, rim, cup.price)) continue;
+      const troughPos = (cup.index - left.index) / cupBars;
+      if (troughPos < 0.28 || troughPos > 0.72) continue;
+      if (!cupIsRounded(bars, left.index, cup.index, right.index, rim, cup.price)) continue;
 
-    const handle = pivots[i + 3];
-    let handleLow: PatternPivot | null = null;
-    let handleEnd = right.index;
-    if (handle && handle.kind === "low") {
-      const handleBars = handle.index - right.index;
-      if (handleBars < minHandle || handleBars > maxHandle) continue;
-      handleLow = handle;
-      handleEnd = handle.index;
-    } else {
-      const pull = deepestLowAfter(bars, right.index, Math.min(bars.length - 1, right.index + maxHandle));
-      if (!pull) continue;
-      const handleBars = pull.index - right.index;
-      if (handleBars < minHandle) continue;
-      handleLow = pull;
-      handleEnd = pull.index;
+      const handlePivot = pivots.find((pivot) => pivot.kind === "low" && pivot.index > right.index);
+      let handleLow: PatternPivot | null = null;
+      let handleEnd = right.index;
+      if (handlePivot) {
+        const handleBars = handlePivot.index - right.index;
+        if (handleBars >= minHandle && handleBars <= maxHandle) {
+          handleLow = handlePivot;
+          handleEnd = handlePivot.index;
+        }
+      }
+      if (!handleLow) {
+        const pull = deepestLowAfter(bars, right.index, Math.min(bars.length - 1, right.index + maxHandle));
+        if (!pull) continue;
+        const handleBars = pull.index - right.index;
+        if (handleBars < minHandle) continue;
+        handleLow = pull;
+        handleEnd = pull.index;
+      }
+      if (!handleLow) continue;
+
+      const handleDepth = (right.price - handleLow.price) / right.price;
+      if (handleDepth < 0.025 || handleDepth > CUP_MAX_HANDLE) continue;
+      const cupHeight = rim - cup.price;
+      const upperHalf = cup.price + cupHeight * 0.5;
+      if (handleLow.price < upperHalf) continue;
+      if (handleLow.price >= right.price) continue;
+
+      const last = bars[bars.length - 1]!;
+      if (last.close < handleLow.price) continue;
+      const breakout = Math.max(left.price, right.price);
+      const status: PatternStatus = last.close > breakout ? "triggered" : "forming";
+      if (status === "forming" && bars.length - 1 - handleEnd > (interval === "1wk" ? 10 : 35)) continue;
+
+      const depth = breakout - cup.price;
+      const target = breakout + depth;
+      const invalidation = handleLow.price;
+      const volume = volumeCheck(bars, {
+        dryFrom: right.index,
+        dryTo: handleEnd,
+        baseFrom: left.index,
+        baseTo: right.index,
+        breakoutIndex: status === "triggered" ? firstCloseBeyond(bars, handleEnd, breakout, "above") : null,
+      });
+      if (!volume.confirmed && status === "forming") continue;
+
+      const geometry =
+        0.34 * bandScore(depthPct, 0.12, CUP_MAX_DEPTH, 0.18, 0.32) +
+        0.22 * (1 - rimGap / 0.045) +
+        0.16 * (1 - Math.abs(troughPos - 0.5) / 0.22) +
+        0.16 * cupHandleScore(handleDepth) +
+        0.12 * (handleLow.price >= upperHalf ? 1 : 0);
+      const score = composeScore(geometry, volume.score, recencyScore(bars.length, handleEnd, lookback));
+      if (score < patternMinScore("cup-handle")) continue;
+
+      const contour = cupContour(bars, left, cup, right, handleLow);
+      found.push(
+        finishPattern({
+          kind: "cup-handle",
+          status,
+          score,
+          interval,
+          pivots: [left, cup, right, handleLow],
+          contour,
+          neckline: {
+            start: { time: left.time, price: breakout },
+            end: { time: bars[bars.length - 1]!.time, price: breakout },
+            slope: 0,
+          },
+          breakout,
+          invalidation,
+          target,
+          lastClose: last.close,
+          volumeNote: volume.note,
+          startIndex: left.index,
+          endIndex: Math.max(handleEnd, bars.length - 1),
+          bars,
+        }),
+      );
     }
-
-    const handleDepth = (right.price - handleLow.price) / right.price;
-    if (handleDepth < 0.025 || handleDepth > CUP_MAX_HANDLE) continue;
-    const cupHeight = rim - cup.price;
-    const upperHalf = cup.price + cupHeight * 0.5;
-    if (handleLow.price < upperHalf) continue;
-    if (handleLow.price >= right.price) continue;
-
-    const last = bars[bars.length - 1]!;
-    if (last.close < handleLow.price) continue;
-    const breakout = Math.max(left.price, right.price);
-    const status: PatternStatus = last.close > breakout ? "triggered" : "forming";
-    if (status === "forming" && bars.length - 1 - handleEnd > (interval === "1wk" ? 10 : 35)) continue;
-
-    const depth = breakout - cup.price;
-    const target = breakout + depth;
-    const invalidation = handleLow.price;
-    const volume = volumeCheck(bars, {
-      dryFrom: right.index,
-      dryTo: handleEnd,
-      baseFrom: left.index,
-      baseTo: right.index,
-      breakoutIndex: status === "triggered" ? firstCloseBeyond(bars, handleEnd, breakout, "above") : null,
-    });
-    if (!volume.confirmed && status === "forming") continue;
-
-    const geometry =
-      0.34 * bandScore(depthPct, 0.12, CUP_MAX_DEPTH, 0.18, 0.32) +
-      0.22 * (1 - rimGap / 0.045) +
-      0.16 * (1 - Math.abs(troughPos - 0.5) / 0.22) +
-      0.16 * cupHandleScore(handleDepth) +
-      0.12 * (handleLow.price >= upperHalf ? 1 : 0);
-    const score = composeScore(geometry, volume.score, recencyScore(bars.length, handleEnd, lookback));
-    if (score < patternMinScore("cup-handle")) continue;
-
-    const contour = cupContour(bars, left, cup, right, handleLow);
-    found.push(
-      finishPattern({
-        kind: "cup-handle",
-        status,
-        score,
-        interval,
-        pivots: [left, cup, right, handleLow],
-        contour,
-        neckline: {
-          start: { time: left.time, price: breakout },
-          end: { time: bars[bars.length - 1]!.time, price: breakout },
-          slope: 0,
-        },
-        breakout,
-        invalidation,
-        target,
-        lastClose: last.close,
-        volumeNote: volume.note,
-        startIndex: left.index,
-        endIndex: Math.max(handleEnd, bars.length - 1),
-        bars,
-      }),
-    );
   }
   return found;
 }
@@ -683,6 +691,29 @@ function cupContour(
   points.push({ time: right.time, price: right.price });
   points.push({ time: handle.time, price: handle.price });
   return uniqueTimes(points);
+}
+
+function lowestBarBetween(bars: readonly ChartCandle[], left: number, right: number): PatternPivot | null {
+  if (right - left < 2) return null;
+  let best = left + 1;
+  for (let i = left + 1; i < right; i++) {
+    if (bars[i]!.low < bars[best]!.low) best = i;
+  }
+  return pivotAt(bars, best, bars[best]!.low, "low");
+}
+
+function barsExceedRim(
+  bars: readonly ChartCandle[],
+  left: number,
+  right: number,
+  rim: number,
+  tolerance: number,
+): boolean {
+  const cap = rim * (1 + tolerance);
+  for (let i = left + 1; i < right; i++) {
+    if (bars[i]!.high > cap) return true;
+  }
+  return false;
 }
 
 function deepestLowAfter(bars: readonly ChartCandle[], from: number, to: number): PatternPivot | null {
