@@ -23,7 +23,7 @@ You sign up and log in to Cloudflare yourself. Nothing in this repo can do that.
    - `/icon-180.png`
    - `/icon-192.png`
    - `/icon-512.png`
-8. Do not bypass `/`, `/api/snapshot`, `/api/candles`, `/api/brief`, or `/api/sync-request`. The phone calls `/api/sync-request` with the Access cookie. The service worker does not cache HTML, `/api/*`, `/cdn-cgi/*`, or an Access challenge page. `/api/brief` returns a public company blurb and headlines for one ticker.
+8. Do not bypass `/`, `/api/snapshot`, `/api/candles`, `/api/brief`, or `/api/sync-request`. The phone calls `/api/sync-request` with the Access cookie. The service worker does not cache HTML, `/api/*`, `/cdn-cgi/*`, or an Access challenge page. `/`, `/index.html`, and `/sw.js` are served with `Cache-Control: no-store` so a Home Screen open can see a new deploy. `/api/brief` returns a public company blurb and headlines for one ticker.
 
 ## Mac env
 

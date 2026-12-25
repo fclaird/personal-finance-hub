@@ -40,6 +40,14 @@ import { phoneReadout } from "@/lib/phoneCharts/readout";
 import { snapshotNeedsSync } from "@/lib/phoneCharts/syncRequest";
 
 import { BriefScreen } from "./BriefScreen";
+import {
+  RELOAD_GUARD_KEY,
+  buildReloadNeeded,
+  foregroundRefreshDue,
+  loadedMainAsset,
+  mainAssetFromHtml,
+  shouldReloadForBuild,
+} from "./resumeRefresh";
 import { ChartPane } from "./ChartPane";
 import {
   PHONE_PICKER_INTERVALS,
@@ -123,7 +131,9 @@ export function App() {
   const [chart, setChart] = useState<ChartLoad | null>(null);
   const [dailyBars, setDailyBars] = useState<ChartCandle[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [liveGen, setLiveGen] = useState(0);
   const refreshGen = useRef(0);
+  const lastForegroundAt = useRef(0);
   const swipe = useRef<{ x: number; y: number } | null>(null);
   const candleKey = useRef("");
 
@@ -192,7 +202,7 @@ export function App() {
     return () => {
       dead = true;
     };
-  }, [symbol, interval, snapshot?.asOf]);
+  }, [symbol, interval, snapshot?.asOf, liveGen]);
 
   useEffect(() => {
     const lines = ma?.lines.length ? ma.lines : DEFAULT_INDICATORS.ma;
@@ -217,7 +227,7 @@ export function App() {
     return () => {
       dead = true;
     };
-  }, [symbol, interval, ma, snapshot?.asOf]);
+  }, [symbol, interval, ma, snapshot?.asOf, liveGen]);
 
   const askSync = useCallback(async (asOf: string | null | undefined) => {
     if (!snapshotNeedsSync(asOf, Date.now())) return;
@@ -263,13 +273,86 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, askSync]);
 
+  const applySnapshot = useCallback((body: SnapshotBody) => {
+    setSnapshot(body.snapshot ?? null);
+    setDesktopBook(body.drawings ?? {});
+    setMa(body.ma ?? null);
+    setIchimoku(body.ichimoku ?? null);
+    setPerformance(body.performance ?? null);
+  }, []);
+
+  const refreshLiveData = useCallback(async () => {
+    try {
+      const response = await fetch("/api/snapshot", { cache: "no-store" });
+      const body = (await response.json()) as SnapshotBody;
+      applySnapshot(body);
+    } catch {
+      // Keep the last snapshot if the phone is offline.
+    }
+    setLiveGen((gen) => gen + 1);
+  }, [applySnapshot]);
+
+  const checkForNewBuild = useCallback(async () => {
+    void navigator.serviceWorker?.getRegistration().then((registration) => registration?.update());
+    try {
+      const response = await fetch("/index.html", { cache: "no-store" });
+      if (!response.ok) return false;
+      const live = mainAssetFromHtml(await response.text());
+      const loaded = loadedMainAsset(document);
+      let guarded: string | null = null;
+      try {
+        guarded = sessionStorage.getItem(RELOAD_GUARD_KEY);
+      } catch {
+        guarded = null;
+      }
+      if (!shouldReloadForBuild({ loaded, live, guardedFingerprint: guarded })) {
+        if (!buildReloadNeeded(loaded, live)) {
+          try {
+            sessionStorage.removeItem(RELOAD_GUARD_KEY);
+          } catch {
+            // Private mode can block sessionStorage.
+          }
+        }
+        return false;
+      }
+      try {
+        sessionStorage.setItem(RELOAD_GUARD_KEY, live ?? "");
+      } catch {
+        // Reload anyway; a blocked store only loses the loop guard.
+      }
+      window.location.reload();
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const onForeground = useCallback(() => {
+    void (async () => {
+      const reloaded = await checkForNewBuild();
+      if (reloaded) return;
+      const now = Date.now();
+      if (!foregroundRefreshDue(lastForegroundAt.current, now)) return;
+      lastForegroundAt.current = now;
+      await refreshLiveData();
+      void askSync(snapshot?.asOf);
+    })();
+  }, [askSync, checkForNewBuild, refreshLiveData, snapshot?.asOf]);
+
   useEffect(() => {
     function onVisible() {
-      if (document.visibilityState === "visible") void askSync(snapshot?.asOf);
+      if (document.visibilityState === "visible") onForeground();
+    }
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted || document.visibilityState === "visible") onForeground();
     }
     document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [askSync, snapshot?.asOf]);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [onForeground]);
 
   const row = book.find((item) => item.symbol === symbol) ?? null;
   const desktopDrawings = symbol ? drawingsForSymbol(desktopBook, symbol) : [];
@@ -490,6 +573,7 @@ export function App() {
           bookRow={row}
           now={now}
           drawerOpen={drawerOpen}
+          refreshKey={liveGen}
           onDrawerOpen={setDrawerOpen}
           onPickSymbol={(next) => pickSymbol(next)}
           onOpenChart={() => pickScreen("chart")}

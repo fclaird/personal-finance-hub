@@ -45,6 +45,7 @@ export function BriefScreen({
   bookRow,
   now,
   drawerOpen,
+  refreshKey = 0,
   onDrawerOpen,
   onPickSymbol,
   onOpenChart,
@@ -55,6 +56,7 @@ export function BriefScreen({
   bookRow: PhoneBookRow | null;
   now: Date;
   drawerOpen: boolean;
+  refreshKey?: number;
   onDrawerOpen: (open: boolean) => void;
   onPickSymbol: (symbol: string) => void;
   onOpenChart: () => void;
@@ -77,7 +79,7 @@ export function BriefScreen({
       return;
     }
     let dead = false;
-    setBriefState("loading");
+    setBriefState((current) => (current === "ready" ? current : "loading"));
     fetch(`/api/brief?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error(String(response.status));
@@ -90,13 +92,13 @@ export function BriefScreen({
       })
       .catch(() => {
         if (dead) return;
-        setBrief(null);
-        setBriefState("error");
-      });
+      setBrief(null);
+      setBriefState("error");
+    });
     return () => {
       dead = true;
     };
-  }, [symbol]);
+  }, [symbol, refreshKey]);
 
   const slice = performance?.periods[period] ?? null;
   const geom = useMemo(() => (slice ? perfSvgPaths(slice.points) : null), [slice]);
