@@ -517,11 +517,7 @@ export function App() {
                 onTap={() => setPicker((current) => nextPhonePicker(current, "timeframe"))}
               />
             </span>
-          ) : (
-            <button type="button" className="bubble" data-testid="back-chart" onClick={() => pickScreen("chart")}>
-              ← Chart
-            </button>
-          )}
+          ) : null}
           <div className="screen-pills" role="tablist" aria-label="Phone screen">
             <button
               type="button"

@@ -26,6 +26,7 @@ export function ScrubPill({
   const [active, setActive] = useState(0);
   const activeRef = useRef(0);
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipTap = useRef(false);
   const start = useRef<{
     x: number;
     y: number;
@@ -59,6 +60,7 @@ export function ScrubPill({
     if (event.button !== 0 || options.length === 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     const index = indexOfValue();
+    skipTap.current = false;
     start.current = { x: event.clientX, y: event.clientY, index, scrubbing: false, swiped: false, dx: 0, dy: 0 };
     clearHold();
     hold.current = setTimeout(() => beginScrub(), SCRUB_HOLD_MS);
@@ -101,12 +103,14 @@ export function ScrubPill({
     if (current.scrubbing) {
       const choice = options[activeRef.current] ?? options[current.index];
       setOpen(false);
+      skipTap.current = true;
       if (commit && choice) onCommit(choice.id);
       return;
     }
     if (commit && onHorizontalStep) {
       const step = tickerSwipeStep(current.dx, current.dy);
       if (step !== 0) {
+        skipTap.current = true;
         try {
           navigator.vibrate?.(6);
         } catch {
@@ -116,7 +120,6 @@ export function ScrubPill({
         return;
       }
     }
-    if (commit) onTap();
   }
 
   return (
@@ -131,7 +134,14 @@ export function ScrubPill({
         onPointerMove={onPointerMove}
         onPointerUp={() => finish(true)}
         onPointerCancel={() => finish(false)}
-        onClick={(event) => event.preventDefault()}
+        onClick={(event) => {
+          event.preventDefault();
+          if (skipTap.current) {
+            skipTap.current = false;
+            return;
+          }
+          onTap();
+        }}
       >
         {label}
       </button>

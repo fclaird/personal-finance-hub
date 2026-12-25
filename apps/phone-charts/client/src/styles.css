@@ -123,6 +123,7 @@ h1 {
 .title-row .meta {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .chips, .tray {
