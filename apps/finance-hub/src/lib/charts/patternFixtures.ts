@@ -32,7 +32,7 @@ function seriesFromCloses(closes: number[], volumeAt: (i: number) => number, wic
 }
 
 /** Smooth U-shaped cup, shallow handle, handle volume dry-up. */
-export function cupHandleFixture(opts: { breakout?: boolean; weekly?: boolean } = {}): ChartCandle[] {
+export function cupHandleFixture(opts: { breakout?: boolean; weekly?: boolean; depth?: number; handlePull?: number } = {}): ChartCandle[] {
   const closes: number[] = [];
   const volumes: number[] = [];
   const push = (close: number, volume: number) => {
@@ -47,16 +47,18 @@ export function cupHandleFixture(opts: { breakout?: boolean; weekly?: boolean } 
   for (let i = 1; i <= rise; i++) push(lerp(86, 100, i / rise), 1_250_000);
 
   const cupLen = opts.weekly ? 12 : 48;
+  const depth = opts.depth ?? 22;
   for (let i = 1; i <= cupLen; i++) {
     const t = i / cupLen;
-    const price = 100 - 22 * Math.sin(Math.PI * t);
+    const price = 100 - depth * Math.sin(Math.PI * t);
     push(price, t < 0.55 ? 1_350_000 : 1_050_000);
   }
 
   const handleLen = opts.weekly ? 3 : 8;
+  const handleLow = 100 - (opts.handlePull ?? 7.8);
   for (let i = 1; i <= handleLen; i++) {
     const t = i / handleLen;
-    const price = t < 0.6 ? lerp(99.4, 92.2, t / 0.6) : lerp(92.2, 96.4, (t - 0.6) / 0.4);
+    const price = t < 0.6 ? lerp(99.4, handleLow, t / 0.6) : lerp(handleLow, 96.4, (t - 0.6) / 0.4);
     push(price, 620_000);
   }
 
@@ -71,7 +73,9 @@ export function cupHandleFixture(opts: { breakout?: boolean; weekly?: boolean } 
   return seriesFromCloses(closes, (i) => volumes[i]!, opts.weekly ? 0.55 : 0.4);
 }
 
-export function headShouldersFixture(opts: { inverse?: boolean; sloped?: boolean; breakout?: boolean; weekly?: boolean } = {}): ChartCandle[] {
+export function headShouldersFixture(
+  opts: { inverse?: boolean; sloped?: boolean; breakout?: boolean; weekly?: boolean; loose?: boolean } = {},
+): ChartCandle[] {
   const inverse = Boolean(opts.inverse);
   const closes: number[] = [];
   const volumes: number[] = [];
@@ -86,8 +90,8 @@ export function headShouldersFixture(opts: { inverse?: boolean; sloped?: boolean
   const shoulder = inverse ? 90 : 110;
   const head = inverse ? 80 : 120;
   const neck1 = 100;
-  const neck2 = opts.sloped ? (inverse ? 102.4 : 97.6) : neck1;
-  const shoulder2 = inverse ? 90.4 : 109.6;
+  const neck2 = opts.loose ? (inverse ? 108.8 : 91.0) : opts.sloped ? (inverse ? 102.4 : 97.6) : neck1;
+  const shoulder2 = opts.loose ? (inverse ? 97.2 : 101.2) : inverse ? 90.4 : 109.6;
 
   const ramp = (from: number, to: number, n: number, volume: number) => {
     for (let i = 1; i <= n; i++) push(lerp(from, to, i / n), volume);
@@ -111,7 +115,7 @@ export function headShouldersFixture(opts: { inverse?: boolean; sloped?: boolean
   return seriesFromCloses(closes, (i) => volumes[i]!, opts.weekly ? 0.5 : 0.35);
 }
 
-export function doubleFixture(opts: { bottom?: boolean; breakout?: boolean; weekly?: boolean } = {}): ChartCandle[] {
+export function doubleFixture(opts: { bottom?: boolean; breakout?: boolean; reached?: boolean; weekly?: boolean } = {}): ChartCandle[] {
   const bottom = Boolean(opts.bottom);
   const closes: number[] = [];
   const volumes: number[] = [];
@@ -133,7 +137,11 @@ export function doubleFixture(opts: { bottom?: boolean; breakout?: boolean; week
   ramp(start, peak, leg, 1_250_000);
   ramp(peak, neck, leg, 1_150_000);
   ramp(neck, peak2, leg, 780_000);
-  if (opts.breakout) {
+  if (opts.reached) {
+    const triggered = bottom ? neck + 3.5 : neck - 3.5;
+    ramp(peak2, triggered, opts.weekly ? 3 : 7, 1_700_000);
+    ramp(triggered, bottom ? 114.5 : 85.5, opts.weekly ? 3 : 8, 1_650_000);
+  } else if (opts.breakout) {
     ramp(peak2, bottom ? neck + 3.5 : neck - 3.5, opts.weekly ? 3 : 7, 1_700_000);
   } else {
     ramp(peak2, bottom ? peak2 + 2.2 : peak2 - 2.2, opts.weekly ? 2 : 5, 700_000);

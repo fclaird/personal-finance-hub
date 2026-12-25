@@ -7,7 +7,12 @@
 import type { ChartCandle, ChartInterval, ChartTime } from "@/lib/charts/types";
 
 export const PATTERN_MIN_SCORE = 0.78;
+export const PATTERN_MIN_SCORE_CUP_HS = 0.72;
 export const PATTERN_MAX_RESULTS = 2;
+export const CUP_MAX_DEPTH = 0.45;
+export const CUP_MAX_HANDLE = 0.2;
+export const HS_MAX_SHOULDER_GAP = 0.09;
+export const HS_MAX_NECK_SLOPE = 0.55;
 export const PATTERN_ATR_PERIOD = 14;
 export const PATTERN_ZIGZAG_ATR_MULT = 2.15;
 
@@ -45,7 +50,7 @@ export type ChartPattern = {
   id: string;
   kind: PatternKind;
   status: PatternStatus;
-  /** Deterministic 0–1 quality. Display only when this is at least PATTERN_MIN_SCORE. */
+  /** Deterministic 0–1 quality. Display only when this clears the family min score. */
   score: number;
   confidence: PatternConfidence;
   interval: PatternInterval;
@@ -55,7 +60,10 @@ export type ChartPattern = {
   breakout: number;
   invalidation: number;
   target: number;
+  /** Measured-move percent from the neckline/rim breakout. Bearish patterns are negative. */
   targetPct: number;
+  /** True when the latest close has already reached or passed the measured-move target. */
+  targetReached: boolean;
   volumeNote: string | null;
   startIndex: number;
   endIndex: number;
@@ -79,23 +87,52 @@ export function patternLabel(kind: PatternKind): string {
   return KIND_LABEL[kind];
 }
 
-export function patternReadout(pattern: ChartPattern): string {
-  const status = pattern.status === "triggered" ? "Triggered" : "Forming";
-  const pct = `${pattern.targetPct >= 0 ? "+" : ""}${pattern.targetPct.toFixed(1)}%`;
-  const volume = pattern.volumeNote ? ` · ${pattern.volumeNote}` : "";
-  return `${patternLabel(pattern.kind)} · ${status} · Target ${pct}${volume}`;
+export function isBearishPattern(kind: PatternKind): boolean {
+  return kind === "head-shoulders" || kind === "double-top";
 }
 
-export function confidenceTier(score: number): PatternConfidence {
-  if (score >= PATTERN_MIN_SCORE) return "high";
+/** Projected measured-move percent from the neckline or rim, independent of the latest close. */
+export function projectedTargetPct(breakout: number, target: number): number {
+  if (!(breakout > 0) || !Number.isFinite(target)) return 0;
+  return ((target - breakout) / breakout) * 100;
+}
+
+export function hasReachedTarget(kind: PatternKind, close: number, target: number): boolean {
+  if (!Number.isFinite(close) || !Number.isFinite(target)) return false;
+  return isBearishPattern(kind) ? close <= target : close >= target;
+}
+
+export function patternTargetText(pattern: Pick<ChartPattern, "target" | "targetPct" | "targetReached">): string {
+  if (pattern.targetReached) return `Target $${pattern.target.toFixed(2)} (reached)`;
+  const pct = `${pattern.targetPct >= 0 ? "+" : ""}${pattern.targetPct.toFixed(1)}%`;
+  return `Target ${pct}`;
+}
+
+export function patternReadout(pattern: ChartPattern): string {
+  const status = pattern.status === "triggered" ? "Triggered" : "Forming";
+  const volume = pattern.volumeNote ? ` · ${pattern.volumeNote}` : "";
+  return `${patternLabel(pattern.kind)} · ${status} · ${patternTargetText(pattern)}${volume}`;
+}
+
+export function patternMinScore(kind: PatternKind): number {
+  return kind === "double-top" || kind === "double-bottom" ? PATTERN_MIN_SCORE : PATTERN_MIN_SCORE_CUP_HS;
+}
+
+export function confidenceTier(score: number, kind?: PatternKind): PatternConfidence {
+  const floor = kind ? patternMinScore(kind) : PATTERN_MIN_SCORE;
+  if (score >= floor) return "high";
   if (score >= 0.62) return "medium";
   return "low";
+}
+
+function clearsFamilyGate(pattern: Pick<ChartPattern, "kind" | "score" | "confidence">): boolean {
+  return pattern.score >= patternMinScore(pattern.kind) && pattern.confidence === "high";
 }
 
 /** JSON round-trip helper for a later phone-charts sync. Drops anything below the display gate. */
 export function serializeChartPatterns(patterns: readonly ChartPattern[]): ChartPattern[] {
   return patterns
-    .filter((pattern) => pattern.score >= PATTERN_MIN_SCORE && pattern.confidence === "high")
+    .filter((pattern) => clearsFamilyGate(pattern))
     .map((pattern) => JSON.parse(JSON.stringify(pattern)) as ChartPattern);
 }
 
@@ -127,7 +164,7 @@ export function detectChartPatterns(candles: readonly ChartCandle[], interval: C
     ...findDoubles(bars, pivots, atrs, interval, false),
     ...findDoubles(bars, pivots, atrs, interval, true),
   ]
-    .filter((pattern) => pattern.score >= PATTERN_MIN_SCORE && pattern.confidence === "high")
+    .filter((pattern) => clearsFamilyGate(pattern))
     .sort((a, b) => b.score - a.score || b.endIndex - a.endIndex);
 
   return pickNonOverlapping(candidates, PATTERN_MAX_RESULTS);
@@ -221,7 +258,7 @@ function findCupHandles(
     const rim = (left.price + right.price) / 2;
     if (!(rim > 0) || !(cup.price > 0) || cup.price >= rim) continue;
     const depthPct = (rim - cup.price) / rim;
-    if (depthPct < 0.12 || depthPct > 0.35) continue;
+    if (depthPct < 0.12 || depthPct > CUP_MAX_DEPTH) continue;
 
     const rimGap = Math.abs(left.price - right.price) / rim;
     if (rimGap > 0.045) continue;
@@ -248,7 +285,7 @@ function findCupHandles(
     }
 
     const handleDepth = (right.price - handleLow.price) / right.price;
-    if (handleDepth < 0.025 || handleDepth > 0.15) continue;
+    if (handleDepth < 0.025 || handleDepth > CUP_MAX_HANDLE) continue;
     const cupHeight = rim - cup.price;
     const upperHalf = cup.price + cupHeight * 0.5;
     if (handleLow.price < upperHalf) continue;
@@ -273,13 +310,13 @@ function findCupHandles(
     if (!volume.confirmed && status === "forming") continue;
 
     const geometry =
-      0.34 * bandScore(depthPct, 0.12, 0.35, 0.18, 0.3) +
+      0.34 * bandScore(depthPct, 0.12, CUP_MAX_DEPTH, 0.18, 0.32) +
       0.22 * (1 - rimGap / 0.045) +
       0.16 * (1 - Math.abs(troughPos - 0.5) / 0.22) +
-      0.16 * (1 - Math.max(0, handleDepth - 0.12) / 0.03) * (handleDepth <= 0.15 ? 1 : 0) +
+      0.16 * cupHandleScore(handleDepth) +
       0.12 * (handleLow.price >= upperHalf ? 1 : 0);
     const score = composeScore(geometry, volume.score, recencyScore(bars.length, handleEnd, lookback));
-    if (score < PATTERN_MIN_SCORE) continue;
+    if (score < patternMinScore("cup-handle")) continue;
 
     const contour = cupContour(bars, left, cup, right, handleLow);
     found.push(
@@ -337,7 +374,7 @@ function findHeadShoulders(
     if (span < minSpan || span > maxSpan) continue;
 
     const shoulderGap = Math.abs(ls.price - rs.price) / Math.max(ls.price, rs.price);
-    if (shoulderGap > 0.055) continue;
+    if (shoulderGap > HS_MAX_SHOULDER_GAP) continue;
 
     const neckAtHead = interpolatePrice(n1, n2, head.index);
     const atr = atrs[head.index] ?? firstFinite(atrs) ?? 0;
@@ -355,7 +392,7 @@ function findHeadShoulders(
 
     const height = Math.abs(head.price - neckAtHead);
     const neckSlopePct = Math.abs(n2.price - n1.price) / height;
-    if (neckSlopePct > 0.38) continue;
+    if (neckSlopePct > HS_MAX_NECK_SLOPE) continue;
     if (Math.abs(n1.index - ls.index) < 2 || Math.abs(rs.index - n2.index) < 2) continue;
 
     const last = bars[bars.length - 1]!;
@@ -381,12 +418,12 @@ function findHeadShoulders(
       ? (Math.min(ls.price, rs.price) - head.price) / Math.min(ls.price, rs.price)
       : (head.price - Math.max(ls.price, rs.price)) / Math.max(ls.price, rs.price);
     const geometry =
-      0.3 * (1 - shoulderGap / 0.055) +
+      0.3 * Math.max(0.5, 1 - shoulderGap / HS_MAX_SHOULDER_GAP) +
       0.28 * Math.min(1, exceed / 0.08) +
-      0.22 * (1 - neckSlopePct / 0.38) +
+      0.22 * Math.max(0.5, 1 - neckSlopePct / HS_MAX_NECK_SLOPE) +
       0.2 * symmetrySpan(ls.index, head.index, rs.index);
     const score = composeScore(geometry, volume.score, recencyScore(bars.length, rs.index, lookback));
-    if (score < PATTERN_MIN_SCORE) continue;
+    if (score < patternMinScore(inverse ? "inverse-head-shoulders" : "head-shoulders")) continue;
 
     found.push(
       finishPattern({
@@ -522,14 +559,14 @@ function finishPattern(input: {
 }): ChartPattern {
   const start = input.bars[input.startIndex]!;
   const end = input.bars[Math.min(input.endIndex, input.bars.length - 1)]!;
-  const targetPct = input.lastClose === 0 ? 0 : ((input.target - input.lastClose) / input.lastClose) * 100;
+  const targetPct = projectedTargetPct(input.breakout, input.target);
   const score = round4(clamp01(input.score));
   return {
     id: `${input.kind}:${input.startIndex}:${input.pivots[input.pivots.length - 1]!.index}`,
     kind: input.kind,
     status: input.status,
     score,
-    confidence: confidenceTier(score),
+    confidence: confidenceTier(score, input.kind),
     interval: input.interval,
     pivots: input.pivots.map((pivot) => ({ ...pivot })),
     contour: input.contour.map((point) => ({ ...point })),
@@ -542,6 +579,7 @@ function finishPattern(input: {
     invalidation: round4(input.invalidation),
     target: round4(input.target),
     targetPct: round4(targetPct),
+    targetReached: hasReachedTarget(input.kind, input.lastClose, input.target),
     volumeNote: input.volumeNote,
     startIndex: input.startIndex,
     endIndex: input.endIndex,
@@ -684,6 +722,12 @@ function symmetrySpan(left: number, mid: number, right: number): number {
   return clamp01(1 - Math.abs(a - b) / span);
 }
 
+function cupHandleScore(handleDepth: number): number {
+  if (handleDepth > CUP_MAX_HANDLE) return 0;
+  if (handleDepth <= 0.15) return 1;
+  return 1 - 0.3 * ((handleDepth - 0.15) / (CUP_MAX_HANDLE - 0.15));
+}
+
 function bandScore(value: number, min: number, max: number, idealLo: number, idealHi: number): number {
   if (value < min || value > max) return 0;
   if (value >= idealLo && value <= idealHi) return 1;
@@ -783,7 +827,7 @@ function parseOnePattern(raw: unknown): ChartPattern | null {
     return null;
   }
   const score = typeof row.score === "number" ? row.score : Number(row.score);
-  if (!Number.isFinite(score) || score < PATTERN_MIN_SCORE) return null;
+  if (!Number.isFinite(score) || score < patternMinScore(kind)) return null;
   const interval = row.interval === "1wk" ? "1wk" : row.interval === "1d" ? "1d" : null;
   if (!interval) return null;
   const status = row.status === "triggered" ? "triggered" : row.status === "forming" ? "forming" : null;
@@ -803,6 +847,7 @@ function parseOnePattern(raw: unknown): ChartPattern | null {
     invalidation: Number(row.invalidation),
     target: Number(row.target),
     targetPct: Number(row.targetPct),
+    targetReached: row.targetReached === true,
     volumeNote: typeof row.volumeNote === "string" ? row.volumeNote : null,
     startIndex: Number(row.startIndex),
     endIndex: Number(row.endIndex),

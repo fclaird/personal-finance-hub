@@ -1,4 +1,4 @@
-import type { ChartPattern } from "@/lib/charts/patterns";
+import { patternTargetText, type ChartPattern } from "@/lib/charts/patterns";
 import type { Projector } from "@/app/components/tvchart/paintOverlay";
 
 const CONTOUR = "rgba(196, 181, 253, 0.88)";
@@ -88,8 +88,10 @@ export function paintPatterns(ctx: CanvasRenderingContext2D, patterns: readonly 
 
     const left = Math.max(8, contour[0]?.x ?? 8);
     const right = Math.min(p.width - 8, Math.max(left + 48, (p.x(pattern.endTime) ?? p.width - 12) + 28));
-    const pct = `${pattern.targetPct >= 0 ? "+" : ""}${pattern.targetPct.toFixed(1)}%`;
-    drawDashedLevel(ctx, p, pattern.target, left, right, TARGET, `Target $${pattern.target.toFixed(2)} (${pct})`);
+    const targetLabel = pattern.targetReached
+      ? patternTargetText(pattern)
+      : `Target $${pattern.target.toFixed(2)} (${pattern.targetPct >= 0 ? "+" : ""}${pattern.targetPct.toFixed(1)}%)`;
+    drawDashedLevel(ctx, p, pattern.target, left, right, TARGET, targetLabel);
     drawDashedLevel(ctx, p, pattern.invalidation, left, right, INVALIDATION, `Inv $${pattern.invalidation.toFixed(2)}`);
   }
 }

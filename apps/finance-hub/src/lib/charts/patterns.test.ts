@@ -4,9 +4,11 @@ import { describe, it } from "node:test";
 import {
   PATTERN_MAX_RESULTS,
   PATTERN_MIN_SCORE,
+  PATTERN_MIN_SCORE_CUP_HS,
   atrSwingPivots,
   detectChartPatterns,
   parseChartPatterns,
+  patternMinScore,
   patternReadout,
   serializeChartPatterns,
 } from "@/lib/charts/patterns";
@@ -81,7 +83,7 @@ describe("cup and handle", () => {
     const pattern = found[0]!;
     assert.equal(pattern.kind, "cup-handle");
     assert.equal(pattern.status, "forming");
-    assert.ok(pattern.score >= PATTERN_MIN_SCORE);
+    assert.ok(pattern.score >= PATTERN_MIN_SCORE_CUP_HS);
     assert.equal(pattern.confidence, "high");
     const left = pattern.pivots[0]!;
     const cup = pattern.pivots[1]!;
@@ -98,14 +100,24 @@ describe("cup and handle", () => {
     const found = detectChartPatterns(cupHandleFixture({ breakout: true }), "1d");
     assert.equal(found[0]?.kind, "cup-handle");
     assert.equal(found[0]?.status, "triggered");
-    assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE);
+    assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE_CUP_HS);
   });
 
   it("detects a weekly cup using the shorter week-length gate", () => {
     const found = detectChartPatterns(cupHandleFixture({ weekly: true }), "1wk");
     assert.equal(found[0]?.kind, "cup-handle");
     assert.equal(found[0]?.interval, "1wk");
-    assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE);
+    assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE_CUP_HS);
+  });
+
+  it("accepts a high-beta cup with depth near 40% and a handle pullback under 20%", () => {
+    const found = detectChartPatterns(cupHandleFixture({ depth: 40, handlePull: 18 }), "1d");
+    assert.equal(found[0]?.kind, "cup-handle");
+    assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE_CUP_HS);
+    const cup = found[0]!.pivots[1]!;
+    const rim = found[0]!.breakout;
+    assert.ok((rim - cup.price) / rim > 0.35);
+    assert.ok((rim - cup.price) / rim <= 0.45);
   });
 });
 
@@ -114,7 +126,7 @@ describe("head and shoulders", () => {
     const found = detectChartPatterns(headShouldersFixture(), "1d");
     assert.equal(found[0]?.kind, "head-shoulders");
     const pattern = found[0]!;
-    assert.ok(pattern.score >= PATTERN_MIN_SCORE);
+    assert.ok(pattern.score >= PATTERN_MIN_SCORE_CUP_HS);
     assert.equal(pattern.confidence, "high");
     assert.ok(Math.abs(pattern.neckline.slope) < 0.15);
     const head = pattern.pivots[2]!;
@@ -127,7 +139,18 @@ describe("head and shoulders", () => {
     const found = detectChartPatterns(headShouldersFixture({ sloped: true }), "1d");
     assert.equal(found[0]?.kind, "head-shoulders");
     assert.ok(Math.abs(found[0]!.neckline.slope) > 0.01);
-    assert.ok(found[0]!.score >= PATTERN_MIN_SCORE);
+    assert.ok(found[0]!.score >= PATTERN_MIN_SCORE_CUP_HS);
+  });
+
+  it("accepts head and shoulders with about 8% shoulder gap and a steeper neckline", () => {
+    const found = detectChartPatterns(headShouldersFixture({ loose: true }), "1d");
+    assert.equal(found[0]?.kind, "head-shoulders");
+    assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE_CUP_HS);
+    const left = found[0]!.pivots[0]!;
+    const right = found[0]!.pivots[4]!;
+    const gap = Math.abs(left.price - right.price) / Math.max(left.price, right.price);
+    assert.ok(gap > 0.055);
+    assert.ok(gap <= 0.09);
   });
 
   it("detects inverse head and shoulders and a neckline break", () => {
@@ -160,6 +183,27 @@ describe("double top and double bottom", () => {
     assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE);
     assert.ok((found[0]?.target ?? 0) > (found[0]?.breakout ?? 0));
   });
+
+  it("keeps a bearish double-top target percent negative after the measured move is reached", () => {
+    const found = detectChartPatterns(doubleFixture({ reached: true }), "1d");
+    assert.equal(found[0]?.kind, "double-top");
+    const pattern = found[0]!;
+    assert.equal(pattern.status, "triggered");
+    assert.ok(pattern.targetPct < 0);
+    assert.equal(pattern.targetReached, true);
+    assert.match(patternReadout(pattern), /Double Top · Triggered · Target \$[0-9.]+ \(reached\)/);
+    assert.doesNotMatch(patternReadout(pattern), /Target \+/);
+  });
+
+  it("marks a bullish double-bottom target reached without flipping the projected percent", () => {
+    const found = detectChartPatterns(doubleFixture({ bottom: true, reached: true }), "1d");
+    assert.equal(found[0]?.kind, "double-bottom");
+    const pattern = found[0]!;
+    assert.equal(pattern.status, "triggered");
+    assert.ok(pattern.targetPct > 0);
+    assert.equal(pattern.targetReached, true);
+    assert.match(patternReadout(pattern), /Double Bottom · Triggered · Target \$[0-9.]+ \(reached\)/);
+  });
 });
 
 describe("strict noise gate", () => {
@@ -179,7 +223,7 @@ describe("strict noise gate", () => {
     const found = detectChartPatterns(mixed, "1d");
     assert.ok(found.length <= PATTERN_MAX_RESULTS);
     for (const pattern of found) {
-      assert.ok(pattern.score >= PATTERN_MIN_SCORE);
+      assert.ok(pattern.score >= patternMinScore(pattern.kind));
       assert.equal(pattern.confidence, "high");
     }
     for (let i = 0; i < found.length; i++) {

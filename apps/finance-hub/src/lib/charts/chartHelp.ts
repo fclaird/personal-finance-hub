@@ -384,7 +384,7 @@ export const CHART_HELP: Record<ChartHelpId, ChartHelpEntry> = {
     params: "Daily and weekly, high-confidence only",
     what: "Optional Cup & Handle, Head & Shoulders, and Double Top/Bottom marks drawn from swing pivots.",
     how: [
-      "The overlay stays off until you turn Patterns on. Only scores at or above 0.78 are drawn.",
+      "The overlay stays off until you turn Patterns on. Double tops and bottoms need a score of 0.78. Cup and Head & Shoulders need 0.72.",
       "At most two non-overlapping structures appear. Pattern lines never widen the price scale.",
     ],
     practice: [
