@@ -34,6 +34,8 @@ export function ChartLegend({
   onGear,
   onChange,
   showHomily = true,
+  collapsed = false,
+  onCollapsed,
 }: {
   settings: IndicatorSettings;
   values: LegendValues;
@@ -43,10 +45,40 @@ export function ChartLegend({
   onGear: (id: ChartGearId) => void;
   onChange: (next: IndicatorSettings) => void;
   showHomily?: boolean;
+  collapsed?: boolean;
+  onCollapsed?: (collapsed: boolean) => void;
 }) {
   const help = useChartHelp();
+  if (collapsed) {
+    return (
+      <button
+        type="button"
+        aria-expanded={false}
+        aria-label="Expand indicators"
+        title="Show indicators"
+        onClick={() => onCollapsed?.(false)}
+        className="pointer-events-auto absolute left-2 top-2 z-20 h-7 rounded-full border border-zinc-400 bg-[#131722] px-2.5 text-xs font-medium text-zinc-100"
+      >
+        Indicators ▸
+      </button>
+    );
+  }
   return (
     <div className="pointer-events-auto absolute left-2 top-2 z-20 max-h-[58%] w-[340px] overflow-y-auto rounded-md border border-zinc-700 bg-[#131722]/95 p-2 text-xs text-zinc-100">
+      <button
+        type="button"
+        aria-expanded={true}
+        aria-label="Collapse indicators"
+        title="Hide indicators"
+        onClick={() => {
+          onGear(null);
+          onCollapsed?.(true);
+        }}
+        className="mb-1.5 flex h-7 w-full items-center justify-between rounded border border-zinc-400 bg-zinc-900 px-2 text-xs font-medium text-zinc-100"
+      >
+        <span>Indicators</span>
+        <span aria-hidden="true">▾</span>
+      </button>
       <Row
         label="MA ribbon"
         color={settings.ma.find((line) => line.visible)?.color ?? "#FFFFFF"}
