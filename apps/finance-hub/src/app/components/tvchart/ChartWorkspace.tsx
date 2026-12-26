@@ -17,6 +17,9 @@ import { hiddenChartBookSymbols } from "@/lib/charts/chartBookFilter";
 import { COST_BASIS_COLOR, costBasisLabel, type StockCostBasis } from "@/lib/charts/costBasis";
 import { DEFAULT_DRAW_STYLE, type DrawingDocument, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import { applyChartMode, DEFAULT_CHART_MODE, type ChartMode } from "@/lib/charts/chartMode";
+import { chartShortcutAction } from "@/lib/charts/chartShortcuts";
+import { chartModeCycleLabel, CHART_OVERLAY_LABEL, cycleChartMode, cycleChartOverlayView } from "@/lib/charts/chartViewCycle";
+import { pasteDrawingFromClipboard, storeDrawingClipboard, visiblePriceSpan, type DrawingClipboard } from "@/lib/charts/drawingClipboard";
 import { CHART_PREFS_KEY, CHART_PREFS_VERSION, readChartPrefs, writeChartPrefs, type ChartPrefs } from "@/lib/charts/chartPrefs";
 import {
   activePivot,
@@ -54,10 +57,8 @@ import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib
 import {
   dayChange,
   exposureSize,
-  combinedChartSymbols,
   resolveChartSymbol,
   sortByExposure,
-  stepTicker,
   type ChangeMode,
   type DayChange,
 } from "@/lib/charts/symbolList";
@@ -124,8 +125,13 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const prefsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prefsTouched = useRef(false);
   const documentRef = useRef(document);
-  const navRef = useRef({ symbols: [] as readonly string[], symbol: "" });
-  const routerRef = useRef(router);
+  const settingsRef = useRef(settings);
+  const chartModeRef = useRef<ChartMode>(DEFAULT_CHART_MODE);
+  const selectedIdRef = useRef(selectedId);
+  const priceSpanRef = useRef(1);
+  const clipboardRef = useRef<DrawingClipboard | null>(null);
+  const hudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [hud, setHud] = useState<string | null>(null);
   const [settingsReady, setSettingsReady] = useState(false);
   const [chartMode, setChartMode] = useState<ChartMode>(DEFAULT_CHART_MODE);
   const [marketSurge, setMarketSurge] = useState<MarketSurgeSettings>(DEFAULT_MARKET_SURGE);
@@ -139,8 +145,19 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     documentRef.current = document;
   }, [document]);
   useEffect(() => {
-    routerRef.current = router;
-  }, [router]);
+    settingsRef.current = settings;
+  }, [settings]);
+  useEffect(() => {
+    chartModeRef.current = chartMode;
+  }, [chartMode]);
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+  useEffect(() => {
+    return () => {
+      if (hudTimer.current) clearTimeout(hudTimer.current);
+    };
+  }, []);
   useEffect(() => {
     if (ticker.trim()) return;
     router.replace(`/charts/${symbol}`);
@@ -618,11 +635,6 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     extended: extendedBadge(item),
     ...(changes.get(item) ?? { dollars: null, percent: null }),
   }));
-  const visibleSymbols = combinedChartSymbols(orderedBook, watchlist);
-  useEffect(() => {
-    navRef.current = { symbols: visibleSymbols, symbol };
-  }, [visibleSymbols, symbol]);
-
   useEffect(() => {
     setVisibleRange(null);
   }, [symbol, interval]);
@@ -711,6 +723,9 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     if (!visibleRange) return displayCandles.slice(Math.max(0, displayCandles.length - 180));
     return visibleCandleSlice(displayCandles, visibleRange.from, visibleRange.to);
   }, [aligned, displayCandles, visibleRange]);
+  useEffect(() => {
+    priceSpanRef.current = visiblePriceSpan(profileBars);
+  }, [profileBars]);
   const profile = useMemo(() => {
     if (!settings.profile.visible || profileBars.length === 0) return null;
     return volumeProfile(profileBars, visibleProfileBinCount(visibleRange?.height || 640));
@@ -846,19 +861,74 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     setMarketSurge(next);
   }, []);
 
+  const showHud = useCallback((label: string) => {
+    setHud(label);
+    if (hudTimer.current) clearTimeout(hudTimer.current);
+    hudTimer.current = setTimeout(() => {
+      hudTimer.current = null;
+      setHud(null);
+    }, 1400);
+  }, []);
+
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target;
-      if (target instanceof HTMLElement) {
-        const tag = target.tagName;
-        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return;
-        if ((event.key === "ArrowUp" || event.key === "ArrowDown") && target.closest("[data-ma-settings]")) return;
-      }
-      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      const htmlTarget = target instanceof HTMLElement ? target : null;
+      const current = documentRef.current;
+      const shortcut = chartShortcutAction({
+        key: event.key,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        target: htmlTarget
+          ? {
+              tagName: htmlTarget.tagName,
+              isContentEditable: htmlTarget.isContentEditable,
+              inMaSettings: Boolean(htmlTarget.closest("[data-ma-settings]")),
+            }
+          : null,
+        textSelection: window.getSelection()?.toString() ?? "",
+        selectedDrawingId: selectedIdRef.current,
+        clipboardReady: clipboardRef.current != null,
+        drawingsLocked: current.locked,
+      });
+      if (shortcut?.kind === "cycle-mode") {
         event.preventDefault();
-        const next = stepTicker(navRef.current.symbols, navRef.current.symbol, event.key === "ArrowDown" ? 1 : -1);
-        if (next) routerRef.current.push(`/charts/${encodeURIComponent(next)}`);
+        const next = cycleChartMode(chartModeRef.current, shortcut.direction);
+        changeModeView(next);
+        showHud(chartModeCycleLabel(next));
         return;
+      }
+      if (shortcut?.kind === "cycle-overlay") {
+        event.preventDefault();
+        const next = cycleChartOverlayView(settingsRef.current, shortcut.direction);
+        changeSettings(next.settings);
+        showHud(CHART_OVERLAY_LABEL[next.view]);
+        return;
+      }
+      if (shortcut?.kind === "copy-drawing") {
+        const drawing = current.drawings.find((item) => item.id === selectedIdRef.current);
+        if (!drawing) return;
+        event.preventDefault();
+        clipboardRef.current = storeDrawingClipboard(drawing);
+        showHud("Copied line");
+        return;
+      }
+      if (shortcut?.kind === "paste-drawing") {
+        const clipboard = clipboardRef.current;
+        if (!clipboard || current.locked) return;
+        event.preventDefault();
+        const pasted = pasteDrawingFromClipboard(clipboard, priceSpanRef.current, crypto.randomUUID());
+        clipboardRef.current = pasted.clipboard;
+        updateDocument({ ...current, drawings: current.drawings.concat(pasted.drawing) });
+        setSelectedId(pasted.drawing.id);
+        showHud("Pasted line");
+        return;
+      }
+      if (htmlTarget) {
+        const tag = htmlTarget.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || htmlTarget.isContentEditable) return;
+        if ((event.key === "ArrowUp" || event.key === "ArrowDown") && htmlTarget.closest("[data-ma-settings]")) return;
       }
       if (event.key === "/") {
         event.preventDefault();
@@ -869,7 +939,6 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         setTool("crosshair");
         return;
       }
-      const current = documentRef.current;
       if ((event.key === "Delete" || event.key === "Backspace") && selectedId && !current.locked) {
         event.preventDefault();
         updateDocument({ ...current, drawings: current.drawings.filter((drawing) => drawing.id !== selectedId) });
@@ -909,7 +978,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId, updateDocument]);
+  }, [selectedId, updateDocument, changeModeView, changeSettings, showHud]);
 
   function onPen(patch: Partial<DrawStyle>) {
     if (selectedId) {
@@ -1163,6 +1232,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                   colors={stageColors}
                   onHover={setHover}
                   onSelect={onSelect}
+                  selectedId={selectedId}
                   onDrawingsChange={(drawings) => updateDocument({ ...document, drawings })}
                   onVisibleRange={setVisibleRange}
                   sessionShades={sessionShades}
@@ -1180,6 +1250,14 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
               ) : (
                 <div className="flex h-full items-center justify-center text-sm text-zinc-300">{loading ? "Loading candles…" : (error ?? "No candles")}</div>
               )}
+              {hud ? (
+                <div
+                  data-chart-hud
+                  className="pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-full border border-zinc-400 bg-zinc-900/95 px-3 py-1 text-[11px] font-semibold tracking-wide text-zinc-50 shadow"
+                >
+                  {hud}
+                </div>
+              ) : null}
               <ChartLegend
                 settings={settings}
                 values={legend.bar ? legend : model.valuesAt(null)}
