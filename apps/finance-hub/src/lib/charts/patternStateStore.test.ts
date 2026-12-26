@@ -3,10 +3,12 @@ import { describe, it } from "node:test";
 import Database from "better-sqlite3";
 
 import { cupHandleFixture, doubleFixture } from "@/lib/charts/patternFixtures";
-import { detectChartPatterns, type ChartPattern } from "@/lib/charts/patterns";
+import { detectChartPatterns, PATTERN_DETECTOR_VERSION, type ChartPattern } from "@/lib/charts/patterns";
 import {
   applyPatternAlertAction,
+  cachedPatternStateIsCurrent,
   ensureChartPatternSchema,
+  lastBarTimeOf,
   listValidBookPatternAlerts,
   scanChartPatterns,
   todayEt,
@@ -45,6 +47,8 @@ function stubPattern(partial: Partial<ChartPattern> = {}): ChartPattern {
     endIndex: 80,
     startTime: "2024-01-01",
     endTime: "2024-02-01",
+    volatilityScale: 1.2,
+    atrPct: 0.03,
     ...partial,
   };
 }
@@ -77,6 +81,49 @@ describe("incremental chart pattern cache", () => {
     const third = scanChartPatterns(db, "TSLA", "1d", next, { detect });
     assert.equal(third.cached, false);
     assert.equal(detects, 2);
+  });
+
+  it("rescans stale pre-volatility cache rows that omit volatilityScale and atrPct", () => {
+    const db = memoryDb();
+    const bars = cupHandleFixture();
+    const lastBarTime = lastBarTimeOf(bars);
+    assert.ok(lastBarTime);
+    const stale = stubPattern({ volatilityScale: undefined, atrPct: undefined });
+    const staleJson = JSON.stringify([
+      {
+        ...stale,
+        volatilityScale: undefined,
+        atrPct: undefined,
+      },
+    ]);
+    db.prepare(
+      `INSERT INTO chart_pattern_state (symbol, interval, last_bar_time, patterns_json, updated_at, detector_version)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run("PLTR", "1d", lastBarTime, staleJson, "2026-12-01T00:00:00.000Z", null);
+    assert.equal(cachedPatternStateIsCurrent({ detector_version: null, patterns_json: staleJson }), false);
+
+    let detects = 0;
+    const detect = (candles: readonly ChartCandle[], interval: "1d" | "1wk") => {
+      detects += 1;
+      return detectChartPatterns(candles, interval);
+    };
+    const rescanned = scanChartPatterns(db, "PLTR", "1d", bars, { detect });
+    assert.equal(rescanned.cached, false);
+    assert.equal(detects, 1);
+    assert.ok((rescanned.patterns[0]?.volatilityScale ?? 0) >= 1);
+    assert.ok((rescanned.patterns[0]?.atrPct ?? 0) > 0);
+
+    const row = db
+      .prepare(`SELECT detector_version, patterns_json FROM chart_pattern_state WHERE symbol = ? AND interval = ?`)
+      .get("PLTR", "1d") as { detector_version: number; patterns_json: string };
+    assert.equal(row.detector_version, PATTERN_DETECTOR_VERSION);
+    assert.equal(cachedPatternStateIsCurrent(row), true);
+
+    const cached = scanChartPatterns(db, "PLTR", "1d", bars, { detect });
+    assert.equal(cached.cached, true);
+    assert.equal(detects, 1);
+    assert.ok((cached.patterns[0]?.volatilityScale ?? 0) >= 1);
+    assert.ok((cached.patterns[0]?.atrPct ?? 0) > 0);
   });
 });
 

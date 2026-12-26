@@ -42,6 +42,11 @@ export const PATTERN_FIT_RECENCY_WEIGHT = 0.12;
 /** Fresh-signal window: last 5 daily bars, last 2 weekly bars. */
 export const PATTERN_FRESH_BARS_1D = 5;
 export const PATTERN_FRESH_BARS_1WK = 2;
+/**
+ * Cached `chart_pattern_state` rows store this version. Bump when a payload
+ * change (such as stamped `volatilityScale` / `atrPct`) must force a rescan.
+ */
+export const PATTERN_DETECTOR_VERSION = 2;
 
 export type PatternFitParts = {
   geometry: number;

@@ -473,5 +473,11 @@ export function placePatternTooltip(
   if (top + popup.height > viewport.height - edge) top = anchor.y - popup.height - gap;
   if (top < edge) top = edge;
   if (top + popup.height > viewport.height - edge) top = Math.max(edge, viewport.height - popup.height - edge);
-  return { left, top };
+
+  const maxLeft = Math.max(edge, viewport.width - popup.width - edge);
+  const maxTop = Math.max(edge, viewport.height - popup.height - edge);
+  return {
+    left: Math.min(maxLeft, Math.max(edge, left)),
+    top: Math.min(maxTop, Math.max(edge, top)),
+  };
 }

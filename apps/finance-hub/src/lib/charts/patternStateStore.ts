@@ -6,6 +6,7 @@ import {
   atr14PctFromCandles,
   detectChartPatterns,
   parseChartPatterns,
+  PATTERN_DETECTOR_VERSION,
   patternIsHistorical,
   patternLabel,
   serializeChartPatterns,
@@ -48,6 +49,7 @@ export type PatternScanResult = {
 type StateRow = {
   last_bar_time: string;
   patterns_json: string;
+  detector_version: number | null;
 };
 
 type AlertRow = {
@@ -77,6 +79,7 @@ export function ensureChartPatternSchema(db: Database.Database): void {
       last_bar_time TEXT,
       patterns_json TEXT,
       updated_at TEXT,
+      detector_version INTEGER,
       PRIMARY KEY(symbol, interval)
     );
     CREATE TABLE IF NOT EXISTS chart_pattern_alerts (
@@ -96,6 +99,37 @@ export function ensureChartPatternSchema(db: Database.Database): void {
       confirmed_closed_at TEXT
     );
   `);
+  const columns = db.prepare(`PRAGMA table_info(chart_pattern_state)`).all() as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === "detector_version")) {
+    db.exec(`ALTER TABLE chart_pattern_state ADD COLUMN detector_version INTEGER`);
+  }
+}
+
+function cachedPayloadHasVolatility(patternsJson: string): boolean {
+  try {
+    const raw = JSON.parse(patternsJson || "[]") as unknown;
+    if (!Array.isArray(raw)) return false;
+    return raw.every((item) => {
+      if (!item || typeof item !== "object") return false;
+      const row = item as { volatilityScale?: unknown; atrPct?: unknown };
+      return (
+        typeof row.volatilityScale === "number" &&
+        Number.isFinite(row.volatilityScale) &&
+        typeof row.atrPct === "number" &&
+        Number.isFinite(row.atrPct)
+      );
+    });
+  } catch {
+    return false;
+  }
+}
+
+export function cachedPatternStateIsCurrent(row: {
+  detector_version?: number | null;
+  patterns_json: string;
+}): boolean {
+  if (row.detector_version !== PATTERN_DETECTOR_VERSION) return false;
+  return cachedPayloadHasVolatility(row.patterns_json);
 }
 
 export function todayEt(now: Date = new Date()): string {
@@ -147,7 +181,7 @@ export function listBookPatternSymbols(
 
 function readState(db: Database.Database, symbol: string, interval: PatternInterval): StateRow | null {
   const row = db
-    .prepare(`SELECT last_bar_time, patterns_json FROM chart_pattern_state WHERE symbol = ? AND interval = ?`)
+    .prepare(`SELECT last_bar_time, patterns_json, detector_version FROM chart_pattern_state WHERE symbol = ? AND interval = ?`)
     .get(symbol, interval) as StateRow | undefined;
   return row ?? null;
 }
@@ -161,13 +195,21 @@ function writeState(
   updatedAt: string,
 ): void {
   db.prepare(
-    `INSERT INTO chart_pattern_state (symbol, interval, last_bar_time, patterns_json, updated_at)
-     VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO chart_pattern_state (symbol, interval, last_bar_time, patterns_json, updated_at, detector_version)
+     VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(symbol, interval) DO UPDATE SET
        last_bar_time = excluded.last_bar_time,
        patterns_json = excluded.patterns_json,
-       updated_at = excluded.updated_at`,
-  ).run(symbol, interval, lastBarTime, JSON.stringify(serializeChartPatterns(patterns)), updatedAt);
+       updated_at = excluded.updated_at,
+       detector_version = excluded.detector_version`,
+  ).run(
+    symbol,
+    interval,
+    lastBarTime,
+    JSON.stringify(serializeChartPatterns(patterns)),
+    updatedAt,
+    PATTERN_DETECTOR_VERSION,
+  );
 }
 
 function alertIsLive(pattern: ChartPattern): boolean {
@@ -251,7 +293,7 @@ export function scanChartPatterns(
   const ticker = symbol.trim().toUpperCase();
   const lastBarTime = lastBarTimeOf(candles) ?? "";
   const cached = readState(db, ticker, interval);
-  if (cached && cached.last_bar_time === lastBarTime && lastBarTime) {
+  if (cached && cached.last_bar_time === lastBarTime && lastBarTime && cachedPatternStateIsCurrent(cached)) {
     return {
       symbol: ticker,
       interval,

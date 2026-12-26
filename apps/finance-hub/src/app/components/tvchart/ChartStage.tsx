@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { drawingsOnChart, snapToOhlc, type Drawing, type DrawPoint, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import type { IndicatorVisibility, LineWidthSetting } from "@/lib/charts/indicatorSettings";
@@ -26,11 +26,20 @@ import { hitTestPatternLayouts, layoutPatternHits, paintPatterns, type PatternHi
 import { PatternHoverCard } from "@/app/components/tvchart/PatternHoverCard";
 import {
   PATTERN_READOUT_HEIGHT,
-  PATTERN_READOUT_WIDTH,
   applyOverlayOffset,
+  overlayDragOffset,
+  patternReadoutSize,
   placePatternReadout,
   type OverlayOffset,
 } from "@/lib/charts/patternOverlayLayout";
+import {
+  PATTERN_HOVER_HIDE_MS,
+  isPatternOverlayTarget,
+  patternHoverHeld,
+  patternPointerClearsHover,
+  shouldKeepPatternHoverOnLeave,
+  type PatternHoverHold,
+} from "@/lib/charts/patternHoverSession";
 import { PatternSignalCard } from "@/app/components/tvchart/PatternSignalCard";
 import {
   dismissPatternAlert,
@@ -152,7 +161,9 @@ export function ChartStage(props: StageProps) {
   const [patternReadoutOffset, setPatternReadoutOffset] = useState<OverlayOffset>({ dx: 0, dy: 0 });
   const [patternCardOffset, setPatternCardOffset] = useState<OverlayOffset>({ dx: 0, dy: 0 });
   const patternCardHoverRef = useRef(false);
+  const patternCardDragRef = useRef(false);
   const patternReadoutDragRef = useRef<{ startX: number; startY: number; orig: OverlayOffset } | null>(null);
+  const patternHoverHideTimerRef = useRef<number | null>(null);
   const dismissedKey = useSyncExternalStore(
     subscribeDismissedPatternAlerts,
     dismissedPatternAlertsSnapshot,
@@ -163,6 +174,29 @@ export function ChartStage(props: StageProps) {
   const cancelGuideSyncRef = useRef<(() => void) | null>(null);
   propsRef.current = props;
   draftRef.current = draft;
+
+  const patternHold = useCallback((): PatternHoverHold => ({
+    badgeHover: patternBadgeHoverRef.current,
+    cardHover: patternCardHoverRef.current,
+    readoutDrag: patternReadoutDragRef.current != null,
+    cardDrag: patternCardDragRef.current,
+  }), []);
+
+  const cancelPatternHoverHide = useCallback(() => {
+    if (patternHoverHideTimerRef.current != null) {
+      window.clearTimeout(patternHoverHideTimerRef.current);
+      patternHoverHideTimerRef.current = null;
+    }
+  }, []);
+
+  const schedulePatternHoverHide = useCallback(() => {
+    cancelPatternHoverHide();
+    patternHoverHideTimerRef.current = window.setTimeout(() => {
+      patternHoverHideTimerRef.current = null;
+      if (patternHoverHeld(patternHold())) return;
+      setPatternHover((hover) => (hover ? null : hover));
+    }, PATTERN_HOVER_HIDE_MS);
+  }, [cancelPatternHoverHide, patternHold]);
 
   const runGuideSync = () => {
     const bag = bagRef.current;
@@ -723,6 +757,7 @@ export function ChartStage(props: StageProps) {
   useEffect(() => {
     if (!props.patternsVisible) {
       setPatternLayouts([]);
+      cancelPatternHoverHide();
       setPatternHover(null);
       return;
     }
@@ -749,29 +784,39 @@ export function ChartStage(props: StageProps) {
     frame = window.requestAnimationFrame(tick);
     const onPatternPointer = (event: PointerEvent) => {
       paintRef.current();
-      if (patternBadgeHoverRef.current) return;
-      if (event.buttons !== 0) {
+      const hold = patternHold();
+      if (patternHoverHeld(hold) || isPatternOverlayTarget(event.target)) {
+        cancelPatternHoverHide();
+        return;
+      }
+      if (patternPointerClearsHover(event.buttons, hold)) {
+        cancelPatternHoverHide();
         setPatternHover((current) => (current ? null : current));
         return;
       }
       const current = propsRef.current;
       const p = projector();
       if (!p || !current.patternsVisible || current.patterns.length === 0) {
-        setPatternHover((hover) => (hover ? null : hover));
+        schedulePatternHoverHide();
         return;
       }
       const rect = host.getBoundingClientRect();
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
       const hit = hitTestPatternLayouts(layoutPatternHits(current.patterns, p), x, y);
+      if (!hit) {
+        schedulePatternHoverHide();
+        return;
+      }
+      cancelPatternHoverHide();
       setPatternHover((hover) => {
-        if (!hit) return hover ? null : hover;
         if (hover && hover.id === hit.pattern.id && hover.x === x && hover.y === y) return hover;
         return { id: hit.pattern.id, x, y };
       });
     };
     const onPatternLeave = () => {
-      if (!patternBadgeHoverRef.current) setPatternHover((hover) => (hover ? null : hover));
+      if (patternHoverHeld(patternHold())) return;
+      schedulePatternHoverHide();
     };
     const repaint = () => paintRef.current();
     host.addEventListener("pointermove", onPatternPointer);
@@ -779,16 +824,17 @@ export function ChartStage(props: StageProps) {
     host.addEventListener("wheel", repaint, { passive: true });
     return () => {
       window.cancelAnimationFrame(frame);
+      cancelPatternHoverHide();
       host.removeEventListener("pointermove", onPatternPointer);
       host.removeEventListener("pointerleave", onPatternLeave);
       host.removeEventListener("wheel", repaint);
     };
-  }, [ready, props.patternsVisible, props.patterns]);
+  }, [ready, props.patternsVisible, props.patterns, cancelPatternHoverHide, schedulePatternHoverHide, patternHold]);
 
   return (
     <div
       ref={hostRef}
-      className="absolute inset-0"
+      className="absolute inset-0 overflow-hidden"
       data-chart-stage
       style={{ background: CHART_BG, containerType: "inline-size" }}
     >
@@ -823,6 +869,7 @@ export function ChartStage(props: StageProps) {
                 className="pointer-events-auto absolute z-20 cursor-help rounded border border-transparent bg-transparent"
                 style={{ left: layout.badge.x, top: layout.badge.y, width: layout.badge.width, height: layout.badge.height }}
                 onMouseEnter={(event) => {
+                  cancelPatternHoverHide();
                   patternBadgeHoverRef.current = true;
                   const host = hostRef.current;
                   const rect = host?.getBoundingClientRect();
@@ -830,9 +877,17 @@ export function ChartStage(props: StageProps) {
                   const y = rect ? event.clientY - rect.top : layout.badge!.y;
                   setPatternHover({ id: layout.id, x, y });
                 }}
-                onMouseLeave={() => {
+                onMouseLeave={(event) => {
                   patternBadgeHoverRef.current = false;
-                  if (!patternCardHoverRef.current) setPatternHover(null);
+                  if (
+                    shouldKeepPatternHoverOnLeave({
+                      relatedTarget: event.relatedTarget,
+                      hold: patternHold(),
+                    })
+                  ) {
+                    return;
+                  }
+                  schedulePatternHoverHide();
                 }}
               />
             ) : null,
@@ -844,27 +899,19 @@ export function ChartStage(props: StageProps) {
             const pattern = props.patterns[0]!;
             const layout = patternLayouts.find((item) => item.id === pattern.id) ?? patternLayouts[0];
             const viewport = { width: host?.clientWidth ?? 800, height: host?.clientHeight ?? 480 };
+            const readoutSize = patternReadoutSize(viewport);
             const plotRight = projector()?.plotWidth;
-            const origin = placePatternReadout(
-              layout?.badge ?? null,
-              { width: PATTERN_READOUT_WIDTH, height: PATTERN_READOUT_HEIGHT },
-              viewport,
-              plotRight,
-            );
-            const placed = applyOverlayOffset(
-              origin,
-              patternReadoutOffset,
-              { width: PATTERN_READOUT_WIDTH, height: PATTERN_READOUT_HEIGHT },
-              viewport,
-            );
+            const origin = placePatternReadout(layout?.badge ?? null, readoutSize, viewport, plotRight);
+            const placed = applyOverlayOffset(origin, patternReadoutOffset, readoutSize, viewport);
             return (
               <div
                 data-pattern-readout
                 className="pointer-events-auto absolute z-20 max-w-[min(420px,70%)] cursor-grab truncate rounded border border-zinc-400 bg-[#131722]/95 px-2.5 py-1.5 text-sm text-zinc-100 active:cursor-grabbing"
-                style={{ left: placed.left, top: placed.top }}
+                style={{ left: placed.left, top: placed.top, maxWidth: readoutSize.width }}
                 onPointerDown={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
+                  cancelPatternHoverHide();
                   event.currentTarget.setPointerCapture(event.pointerId);
                   patternReadoutDragRef.current = {
                     startX: event.clientX,
@@ -879,23 +926,31 @@ export function ChartStage(props: StageProps) {
                   if (!drag) return;
                   event.preventDefault();
                   event.stopPropagation();
-                  setPatternReadoutOffset({
-                    dx: drag.orig.dx + (event.clientX - drag.startX),
-                    dy: drag.orig.dy + (event.clientY - drag.startY),
-                  });
+                  setPatternReadoutOffset(
+                    overlayDragOffset(drag.orig, { x: drag.startX, y: drag.startY }, { x: event.clientX, y: event.clientY }),
+                  );
                 }}
                 onPointerUp={(event) => {
                   patternReadoutDragRef.current = null;
                   event.currentTarget.releasePointerCapture(event.pointerId);
                 }}
                 onMouseEnter={() => {
+                  cancelPatternHoverHide();
                   patternBadgeHoverRef.current = true;
                   setPatternHover({ id: pattern.id, x: placed.left, y: placed.top + PATTERN_READOUT_HEIGHT });
                 }}
-                onMouseLeave={() => {
+                onMouseLeave={(event) => {
                   if (patternReadoutDragRef.current) return;
                   patternBadgeHoverRef.current = false;
-                  if (!patternCardHoverRef.current) setPatternHover(null);
+                  if (
+                    shouldKeepPatternHoverOnLeave({
+                      relatedTarget: event.relatedTarget,
+                      hold: patternHold(),
+                    })
+                  ) {
+                    return;
+                  }
+                  schedulePatternHoverHide();
                 }}
               >
                 {patternReadout(pattern)}
@@ -921,7 +976,21 @@ export function ChartStage(props: StageProps) {
                 onOffsetChange={setPatternCardOffset}
                 onHoverChange={(hovering) => {
                   patternCardHoverRef.current = hovering;
-                  if (!hovering && !patternBadgeHoverRef.current && !patternReadoutDragRef.current) setPatternHover(null);
+                  if (hovering) {
+                    cancelPatternHoverHide();
+                    return;
+                  }
+                  if (patternCardDragRef.current || patternHoverHeld(patternHold())) return;
+                  schedulePatternHoverHide();
+                }}
+                onDragChange={(dragging) => {
+                  patternCardDragRef.current = dragging;
+                  if (dragging) {
+                    cancelPatternHoverHide();
+                    patternCardHoverRef.current = true;
+                    return;
+                  }
+                  if (!patternHoverHeld(patternHold())) schedulePatternHoverHide();
                 }}
               />
             );
