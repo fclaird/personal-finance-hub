@@ -32,7 +32,7 @@ export type PatternHelpSection = {
 export type PatternHelpCard = {
   title: string;
   bias: PatternBias;
-  status: "Forming" | "Triggered";
+  status: "Developing" | "Forming" | "Triggered";
   score: string;
   fit: string;
   why: string;
@@ -83,8 +83,10 @@ export function patternHelpTitle(
   return `${patternLabel(kind)} · ${patternBias(kind, pattern)}`;
 }
 
-export function patternStatusLabel(status: PatternStatus): "Forming" | "Triggered" {
-  return status === "triggered" ? "Triggered" : "Forming";
+export function patternStatusLabel(status: PatternStatus): "Developing" | "Forming" | "Triggered" {
+  if (status === "triggered") return "Triggered";
+  if (status === "developing") return "Developing";
+  return "Forming";
 }
 
 export function patternScoreText(score: number): string {
@@ -273,6 +275,12 @@ export function patternExpects(pattern: ChartPattern): string {
   const target = patternTargetHelpText(pattern);
   const fail = px(pattern.invalidation);
   const line = breakoutLineName(pattern.kind);
+  if (pattern.status === "developing") {
+    const next = pattern.nextHint?.trim();
+    return next
+      ? `${next} The measured-move target is ${target} if the setup completes and confirms.`
+      : `This setup is still developing. A candle closing past the yellow dashed ${line} at ${trigger} is what confirms it. The measured-move target is ${target}. The setup fails at ${fail}.`;
+  }
   if (bias === "neutral") {
     return `This coil is still forming and has no direction yet. A candle closing above the yellow dashed ${line} at ${trigger} confirms a bullish breakout; a close below ${fail} confirms a bearish breakout. Either close is what flips Forming to Triggered. Acting before that close is anticipating a Forming setup. Standard confirmation waits for a close past the breakout line, or a retest of it afterward. The measured-move target is ${target} if the upside break comes first. The setup fails back through the opposite side of the range.`;
   }

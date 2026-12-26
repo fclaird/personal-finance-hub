@@ -48,7 +48,8 @@ export type PatternKind =
   | "bull-flag"
   | "bear-flag"
   | "flat-base";
-export type PatternStatus = "forming" | "triggered";
+export type PatternStatus = "developing" | "forming" | "triggered";
+export type PatternStage = PatternStatus;
 export type PatternConfidence = "high" | "medium" | "low";
 export type PatternPivotKind = "high" | "low";
 export type PatternDirection = "bullish" | "bearish" | "neutral";
@@ -116,6 +117,10 @@ export type ChartPattern = {
   boundaries?: PatternPoint[][];
   /** Optional log-space contraction arc, used on VCP / symmetrical coils. */
   contractionArc?: PatternPoint[];
+  /** Same lifecycle as `status`. Present so later readers can key off stage. */
+  stage?: PatternStage;
+  /** Plain-English next step while a developing setup is still incomplete. */
+  nextHint?: string | null;
 };
 
 const KIND_LABEL: Record<PatternKind, string> = {
@@ -221,7 +226,7 @@ export function patternIsHistorical(pattern: Pick<ChartPattern, "invalidatedAfte
 export function patternBadgeLabel(pattern: ChartPattern): string {
   if (pattern.invalidatedAfter) return `${patternLabel(pattern.kind)} · Broke Inv (Historical)`;
   if (pattern.targetReached) return `${patternLabel(pattern.kind)} · Target Hit (Historical)`;
-  const status = pattern.status === "triggered" ? "Triggered" : "Forming";
+  const status = pattern.status === "triggered" ? "Triggered" : pattern.status === "developing" ? "Developing" : "Forming";
   return `${patternLabel(pattern.kind)} · ${status}`;
 }
 
@@ -285,9 +290,15 @@ export function detectChartPatterns(candles: readonly ChartCandle[], interval: C
           ...findDoubles(bars, pivots, atrs, interval, false),
           ...findDoubles(bars, pivots, atrs, interval, true),
         ];
-  const candidates = [...v1, ...findV2Patterns(bars, pivots, atrs, interval, patternV2Engine())]
-    .filter((pattern) => clearsFamilyGate(pattern))
-    .sort((a, b) => patternKeepRank(b) - patternKeepRank(a) || b.score - a.score || b.endIndex - a.endIndex);
+  const complete = [...v1, ...findV2Patterns(bars, pivots, atrs, interval, patternV2Engine())].filter((pattern) =>
+    clearsFamilyGate(pattern),
+  );
+  const developing = findDevelopingPatterns(bars, pivots, atrs, interval).filter(
+    (pattern) => clearsFamilyGate(pattern) && !complete.some((other) => overlaps(pattern, other)),
+  );
+  const candidates = [...complete, ...developing].sort(
+    (a, b) => patternKeepRank(b) - patternKeepRank(a) || b.score - a.score || b.endIndex - a.endIndex,
+  );
 
   return pickNonOverlapping(candidates, PATTERN_MAX_RESULTS);
 }
@@ -676,6 +687,415 @@ function findDoubles(
   return found;
 }
 
+function findDevelopingPatterns(
+  bars: readonly ChartCandle[],
+  pivots: readonly PatternPivot[],
+  atrs: readonly (number | null)[],
+  interval: PatternInterval,
+): ChartPattern[] {
+  if (pivots.length < 2) return [];
+  return [
+    ...findDevelopingCups(bars, pivots, atrs, interval),
+    ...findDevelopingShoulders(bars, pivots, atrs, interval, false),
+    ...findDevelopingShoulders(bars, pivots, atrs, interval, true),
+    ...findDevelopingDoubles(bars, pivots, atrs, interval, false),
+    ...findDevelopingDoubles(bars, pivots, atrs, interval, true),
+    ...findDevelopingCoils(bars, pivots, atrs, interval),
+  ];
+}
+
+function findDevelopingCups(
+  bars: readonly ChartCandle[],
+  pivots: readonly PatternPivot[],
+  atrs: readonly (number | null)[],
+  interval: PatternInterval,
+): ChartPattern[] {
+  const minCup = interval === "1wk" ? 7 : 35;
+  const maxCup = interval === "1wk" ? 65 : 220;
+  const minHandle = interval === "1wk" ? 1 : 4;
+  const maxHandle = interval === "1wk" ? 8 : 30;
+  const lookback = interval === "1wk" ? 80 : 260;
+  const found: ChartPattern[] = [];
+  const highs = pivots.filter((pivot) => pivot.kind === "high");
+  const last = bars[bars.length - 1]!;
+
+  for (let i = 0; i < highs.length; i++) {
+    const left = highs[i]!;
+    if (bars.length - 1 - left.index > lookback) continue;
+    for (let j = i + 1; j < highs.length; j++) {
+      const right = highs[j]!;
+      const cupBars = right.index - left.index;
+      if (cupBars < minCup) continue;
+      if (cupBars > maxCup) break;
+      const rim = (left.price + right.price) / 2;
+      if (!(rim > 0)) continue;
+      if (barsExceedRim(bars, left.index, right.index, rim, 0.035)) continue;
+      const cup = lowestBarBetween(bars, left.index, right.index);
+      if (!cup || !(cup.price > 0) || cup.price >= rim) continue;
+      const depthPct = (rim - cup.price) / rim;
+      if (depthPct < 0.12 || depthPct > CUP_MAX_DEPTH) continue;
+      const rimGap = Math.abs(left.price - right.price) / rim;
+      if (rimGap > CUP_MAX_RIM_GAP) continue;
+      const troughPos = (cup.index - left.index) / cupBars;
+      if (troughPos < 0.28 || troughPos > 0.72) continue;
+      if (!cupIsRounded(bars, left.index, cup.index, right.index, rim, cup.price)) continue;
+
+      const barsAfter = bars.length - 1 - right.index;
+      if (barsAfter < 1 || barsAfter > maxHandle) continue;
+      const handleLow = lowestCloseBetween(bars, right.index, bars.length - 1);
+      if (!handleLow) continue;
+      const handleDepth = (right.price - handleLow.price) / right.price;
+      const handleReady = barsAfter >= minHandle && handleDepth >= 0.025 && handleDepth <= CUP_MAX_HANDLE;
+      if (handleReady) continue;
+      if (handleDepth > CUP_MAX_HANDLE) continue;
+      if (handleLow.price >= right.price) continue;
+      const logUpperHalf = (safeLog(cup.price) + safeLog(rim)) / 2;
+      if (safeLog(handleLow.price) < logUpperHalf) continue;
+      if (last.close > Math.max(left.price, right.price)) continue;
+
+      const breakout = Math.max(left.price, right.price);
+      const invalidation = handleLow.price;
+      const depth = breakout - cup.price;
+      const target = breakout + depth;
+      const volume = volumeCheck(bars, {
+        dryFrom: right.index,
+        dryTo: bars.length - 1,
+        baseFrom: left.index,
+        baseTo: right.index,
+        breakoutIndex: null,
+      });
+      if (!volume.confirmed) continue;
+      const geometry =
+        0.34 * bandScore(depthPct, 0.12, CUP_MAX_DEPTH, 0.18, 0.75) +
+        0.22 * (1 - rimGap / CUP_MAX_RIM_GAP) +
+        0.16 * (1 - Math.abs(troughPos - 0.5) / 0.22) +
+        0.16 * (handleDepth > 0 ? cupHandleScore(Math.max(handleDepth, 0.04)) : 0.7) +
+        0.12;
+      const recency = recencyScore(bars.length, right.index, lookback);
+      const score = composeScore(geometry, volume.score, recency);
+      if (score < patternMinScore()) continue;
+      const atr = atrs[right.index] ?? firstFinite(atrs) ?? 0;
+      if (atr > 0 && right.price - last.close > atr * 4 && handleDepth > 0.2) continue;
+
+      found.push(
+        finishPattern({
+          kind: "cup-handle",
+          status: "developing",
+          score,
+          fit: { geometry, volume: Math.max(volume.score, 0.72), recency },
+          interval,
+          pivots: [left, cup, right, handleLow],
+          contour: cupContour(bars, left, cup, right, handleLow),
+          neckline: {
+            start: { time: left.time, price: breakout },
+            end: { time: last.time, price: breakout },
+            slope: 0,
+          },
+          breakout,
+          invalidation,
+          target,
+          lastClose: last.close,
+          volumeNote: volume.note,
+          startIndex: left.index,
+          endIndex: bars.length - 1,
+          completeIndex: bars.length - 1,
+          bars,
+          nextHint: `The cup is in place and a handle is starting to form. Confirmation needs a quiet handle that holds the upper half of the cup, then a close above the rim at $${breakout.toFixed(2)}. The setup fails if price closes below the handle low at $${invalidation.toFixed(2)}.`,
+        }),
+      );
+    }
+  }
+  return found;
+}
+
+function findDevelopingShoulders(
+  bars: readonly ChartCandle[],
+  pivots: readonly PatternPivot[],
+  atrs: readonly (number | null)[],
+  interval: PatternInterval,
+  inverse: boolean,
+): ChartPattern[] {
+  const lookback = interval === "1wk" ? 70 : 220;
+  const minSpan = interval === "1wk" ? 6 : 20;
+  const found: ChartPattern[] = [];
+  const peakKind: PatternPivotKind = inverse ? "low" : "high";
+  const neckKind: PatternPivotKind = inverse ? "high" : "low";
+  const last = bars[bars.length - 1]!;
+
+  for (let i = 0; i < pivots.length - 3; i++) {
+    const ls = pivots[i]!;
+    const n1 = pivots[i + 1]!;
+    const head = pivots[i + 2]!;
+    const n2 = pivots[i + 3]!;
+    if (ls.kind !== peakKind || n1.kind !== neckKind || head.kind !== peakKind || n2.kind !== neckKind) continue;
+    if (pivots[i + 4]?.kind === peakKind) continue;
+    if (bars.length - 1 - ls.index > lookback) continue;
+    if (n2.index - ls.index < minSpan) continue;
+    if (inverse) {
+      if (!(head.price < ls.price)) continue;
+    } else if (!(head.price > ls.price)) continue;
+    const neckAtHead = interpolatePrice(n1, n2, head.index);
+    const atr = atrs[head.index] ?? firstFinite(atrs) ?? 0;
+    if (inverse) {
+      if (neckAtHead - head.price < Math.max(atr * 1.4, head.price * 0.04)) continue;
+    } else if (head.price - neckAtHead < Math.max(atr * 1.4, head.price * 0.04)) continue;
+    const height = Math.abs(head.price - neckAtHead);
+    const logHeight = Math.abs(safeLog(head.price) - safeLog(neckAtHead));
+    const neckSlopePct = logHeight > 0 ? logGap(n2.price, n1.price) / logHeight : Number.POSITIVE_INFINITY;
+    if (neckSlopePct > HS_MAX_NECK_SLOPE) continue;
+    const neckNow = necklineAt(n1, n2, bars.length - 1);
+    if (inverse ? last.close > neckNow : last.close < neckNow) continue;
+    if (inverse ? last.close < head.price : last.close > head.price) continue;
+    const pullingTowardShoulder = inverse ? last.close > n2.price : last.close < n2.price;
+    if (!pullingTowardShoulder && bars.length - 1 - n2.index < 2) continue;
+    const volume = volumeCheck(bars, {
+      dryFrom: n2.index,
+      dryTo: bars.length - 1,
+      baseFrom: ls.index,
+      baseTo: n2.index,
+      breakoutIndex: null,
+    });
+    if (!volume.confirmed) continue;
+    if (bars.length - 1 - n2.index > (interval === "1wk" ? 8 : 28)) continue;
+
+    const breakout = neckNow;
+    const invalidation = inverse ? Math.min(ls.price, last.low) : Math.max(ls.price, last.high);
+    const target = inverse ? neckNow + height : neckNow - height;
+    const geometry =
+      0.34 * Math.min(1, (inverse ? logGap(ls.price, head.price) : logGap(head.price, ls.price)) / Math.log(1.08)) +
+      0.33 * (1 - neckSlopePct / HS_MAX_NECK_SLOPE) +
+      0.33 * recencyScore(bars.length, n2.index, lookback);
+    const recency = recencyScore(bars.length, n2.index, lookback);
+    const score = composeScore(geometry, volume.score, recency);
+    if (score < patternMinScore()) continue;
+    const shoulderHint = inverse
+      ? `Left shoulder and head are in, and the right neckline is drawn. Watch for a right-shoulder low near $${ls.price.toFixed(2)} that holds above the head. Confirmation is a close above the neckline at $${breakout.toFixed(2)}. The setup fails if price closes back through the head at $${head.price.toFixed(2)}.`
+      : `Left shoulder and head are in, and the right neckline is drawn. Watch for a right-shoulder high near $${ls.price.toFixed(2)} that stays below the head. Confirmation is a close below the neckline at $${breakout.toFixed(2)}. The setup fails if price closes back through the head at $${head.price.toFixed(2)}.`;
+
+    found.push(
+      finishPattern({
+        kind: inverse ? "inverse-head-shoulders" : "head-shoulders",
+        status: "developing",
+        score,
+        fit: { geometry, volume: volume.score, recency },
+        interval,
+        pivots: [ls, n1, head, n2],
+        contour: shoulderContour(bars, [ls, n1, head, n2]),
+        neckline: {
+          start: { time: n1.time, price: n1.price },
+          end: { time: n2.time, price: n2.price },
+          slope: (n2.price - n1.price) / Math.max(1, n2.index - n1.index),
+        },
+        breakout,
+        invalidation,
+        target,
+        lastClose: last.close,
+        volumeNote: volume.note,
+        startIndex: ls.index,
+        endIndex: bars.length - 1,
+        completeIndex: bars.length - 1,
+        bars,
+        nextHint: shoulderHint,
+      }),
+    );
+  }
+  return found;
+}
+
+function findDevelopingDoubles(
+  bars: readonly ChartCandle[],
+  pivots: readonly PatternPivot[],
+  atrs: readonly (number | null)[],
+  interval: PatternInterval,
+  bottom: boolean,
+): ChartPattern[] {
+  const lookback = interval === "1wk" ? 60 : 200;
+  const minSep = interval === "1wk" ? 4 : 12;
+  const maxSep = interval === "1wk" ? 36 : 120;
+  const found: ChartPattern[] = [];
+  const peakKind: PatternPivotKind = bottom ? "low" : "high";
+  const neckKind: PatternPivotKind = bottom ? "high" : "low";
+  const last = bars[bars.length - 1]!;
+
+  for (let i = 0; i < pivots.length - 1; i++) {
+    const a = pivots[i]!;
+    const neck = pivots[i + 1]!;
+    if (a.kind !== peakKind || neck.kind !== neckKind) continue;
+    if (pivots[i + 2]?.kind === peakKind) continue;
+    if (bars.length - 1 - a.index > lookback) continue;
+    const sep = bars.length - 1 - a.index;
+    if (sep < minSep || sep > maxSep) continue;
+    const height = Math.abs(a.price - neck.price);
+    const logHeight = logGap(a.price, neck.price);
+    if (logHeight < Math.log(1.06) || logHeight > Math.log(1.5)) continue;
+    const atr = atrs[neck.index] ?? firstFinite(atrs) ?? 0;
+    if (height < atr * 1.6) continue;
+    const pulledBack = bottom ? last.close < neck.price && last.close > a.price : last.close > neck.price && last.close < a.price;
+    if (!pulledBack) continue;
+    const towardSecond = bottom
+      ? (neck.price - last.close) / Math.max(1e-9, neck.price - a.price)
+      : (last.close - neck.price) / Math.max(1e-9, a.price - neck.price);
+    if (towardSecond < 0.72) continue;
+    if (logGap(last.close, a.price) > Math.log(1.04)) continue;
+    if (bars.length - 1 - neck.index > (interval === "1wk" ? 10 : 36)) continue;
+    const volume = volumeCheck(bars, {
+      dryFrom: neck.index,
+      dryTo: bars.length - 1,
+      baseFrom: a.index,
+      baseTo: neck.index,
+      breakoutIndex: null,
+    });
+    if (!volume.confirmed) continue;
+
+    const invalidation = a.price;
+    const target = bottom ? neck.price + height : neck.price - height;
+    const geometry =
+      0.4 * bandScore(logHeight, Math.log(1.06), Math.log(1.5), Math.log(1.09), Math.log(1.38)) +
+      0.35 * clamp01(towardSecond) +
+      0.25 * Math.min(1, height / Math.max(atr * 2.4, a.price * 0.08));
+    const recency = recencyScore(bars.length, neck.index, lookback);
+    const score = composeScore(geometry, volume.score, recency);
+    if (score < patternMinScore()) continue;
+    const nextHint = bottom
+      ? `The first bottom and center peak are in. Price is pulling back toward a second bottom near $${a.price.toFixed(2)}. Confirmation needs that second low to hold, then a close above the neckline at $${neck.price.toFixed(2)}. The setup fails if price closes below $${invalidation.toFixed(2)}.`
+      : `The first top and center dip are in. Price is bouncing toward a second top near $${a.price.toFixed(2)}. Confirmation needs that second high to stall, then a close below the neckline at $${neck.price.toFixed(2)}. The setup fails if price closes above $${invalidation.toFixed(2)}.`;
+
+    found.push(
+      finishPattern({
+        kind: bottom ? "double-bottom" : "double-top",
+        status: "developing",
+        score,
+        fit: { geometry, volume: volume.score, recency },
+        interval,
+        pivots: [a, neck],
+        contour: uniqueTimes([
+          ...sampleLogArc(bars, a.index, a.price, neck.index, neck.price, 8),
+          ...sampleLogArc(bars, neck.index, neck.price, bars.length - 1, last.close, 6),
+        ]),
+        neckline: {
+          start: { time: neck.time, price: neck.price },
+          end: { time: last.time, price: neck.price },
+          slope: 0,
+        },
+        breakout: neck.price,
+        invalidation,
+        target,
+        lastClose: last.close,
+        volumeNote: volume.note,
+        startIndex: a.index,
+        endIndex: bars.length - 1,
+        completeIndex: bars.length - 1,
+        bars,
+        nextHint,
+      }),
+    );
+  }
+  return found;
+}
+
+function findDevelopingCoils(
+  bars: readonly ChartCandle[],
+  pivots: readonly PatternPivot[],
+  atrs: readonly (number | null)[],
+  interval: PatternInterval,
+): ChartPattern[] {
+  const lookback = interval === "1wk" ? 40 : 120;
+  const minSpan = interval === "1wk" ? 8 : 24;
+  const found: ChartPattern[] = [];
+  const last = bars[bars.length - 1]!;
+  const windowStart = Math.max(0, bars.length - 1 - lookback);
+  const highs = pivots.filter((pivot) => pivot.kind === "high" && pivot.index >= windowStart);
+  const lows = pivots.filter((pivot) => pivot.kind === "low" && pivot.index >= windowStart);
+  if (highs.length < 3 || lows.length < 3) return [];
+  const firstHigh = highs[0]!;
+  const lastHigh = highs[highs.length - 1]!;
+  const firstLow = lows[0]!;
+  const lastLow = lows[lows.length - 1]!;
+  const start = Math.min(firstHigh.index, firstLow.index);
+  if (bars.length - 1 - start < minSpan) return [];
+  const fallingHighs = lastHigh.price < firstHigh.price * 0.995;
+  const risingLows = lastLow.price > firstLow.price * 1.005;
+  if (!fallingHighs && !risingLows) return [];
+  const earlyRange = Math.abs(firstHigh.price - firstLow.price);
+  const lateRange = Math.abs(lastHigh.price - lastLow.price);
+  if (!(earlyRange > 0) || lateRange / earlyRange > 0.82) return [];
+  const atr = atrs[bars.length - 1] ?? firstFinite(atrs) ?? 0;
+  if (atr > 0 && lateRange < atr * 0.6) return [];
+  const volume = volumeCheck(bars, {
+    dryFrom: Math.max(start, bars.length - 16),
+    dryTo: bars.length - 1,
+    baseFrom: start,
+    baseTo: Math.max(start, bars.length - 17),
+    breakoutIndex: null,
+  });
+  if (!volume.confirmed) return [];
+
+  let kind: PatternKind = "symmetrical-triangle";
+  if (!fallingHighs && risingLows) kind = "ascending-triangle";
+  else if (fallingHighs && !risingLows) kind = "descending-triangle";
+  const breakout = kind === "descending-triangle" ? lastLow.price : lastHigh.price;
+  const invalidation = kind === "descending-triangle" ? lastHigh.price : lastLow.price;
+  const height = Math.abs(firstHigh.price - firstLow.price);
+  const target = kind === "descending-triangle" ? breakout - height : breakout + height;
+  if (kind !== "descending-triangle" && last.close > breakout) return [];
+  if (kind === "descending-triangle" && last.close < breakout) return [];
+  const geometry = 0.45 * clamp01(1 - lateRange / earlyRange) + 0.3 * (fallingHighs && risingLows ? 1 : 0.82) + 0.25;
+  const recency = recencyScore(bars.length, lastHigh.index, lookback);
+  const score = composeScore(geometry, volume.score, recency);
+  if (score < patternMinScore()) return [];
+  const nextHint =
+    kind === "ascending-triangle"
+      ? `The coil is tightening into the apex with rising lows under flat resistance. Confirmation is a close above $${breakout.toFixed(2)}. The setup fails on a close below $${invalidation.toFixed(2)}.`
+      : kind === "descending-triangle"
+        ? `The coil is tightening into the apex with falling highs over flat support. Confirmation is a close below $${breakout.toFixed(2)}. The setup fails on a close above $${invalidation.toFixed(2)}.`
+        : `The triangle / VCP coil is contracting into the apex. A close above $${lastHigh.price.toFixed(2)} confirms the upside path; a close below $${lastLow.price.toFixed(2)} confirms the downside path.`;
+
+  found.push(
+    finishPattern({
+      kind,
+      status: "developing",
+      score,
+      fit: { geometry, volume: volume.score, recency },
+      interval,
+      pivots: [firstHigh, firstLow, lastHigh, lastLow],
+      contour: [
+        { time: firstHigh.time, price: firstHigh.price },
+        { time: lastHigh.time, price: lastHigh.price },
+        { time: lastLow.time, price: lastLow.price },
+        { time: firstLow.time, price: firstLow.price },
+      ],
+      neckline: {
+        start: { time: bars[start]!.time, price: breakout },
+        end: { time: last.time, price: breakout },
+        slope: 0,
+      },
+      breakout,
+      invalidation,
+      target,
+      lastClose: last.close,
+      volumeNote: volume.note,
+      startIndex: start,
+      endIndex: bars.length - 1,
+      completeIndex: bars.length - 1,
+      bars,
+      direction: kind === "symmetrical-triangle" ? "neutral" : kind === "descending-triangle" ? "bearish" : "bullish",
+      drawStyle: "straight",
+      boundaries: [
+        [
+          { time: firstHigh.time, price: firstHigh.price },
+          { time: last.time, price: lastHigh.price },
+        ],
+        [
+          { time: firstLow.time, price: firstLow.price },
+          { time: last.time, price: lastLow.price },
+        ],
+      ],
+      nextHint,
+    }),
+  );
+  return found;
+}
+
 export function finishPattern(input: {
   kind: PatternKind;
   status: PatternStatus;
@@ -698,6 +1118,7 @@ export function finishPattern(input: {
   drawStyle?: PatternDrawStyle;
   boundaries?: PatternPoint[][];
   contractionArc?: PatternPoint[];
+  nextHint?: string | null;
 }): ChartPattern {
   const start = input.bars[input.startIndex]!;
   const end = input.bars[Math.min(input.endIndex, input.bars.length - 1)]!;
@@ -766,13 +1187,17 @@ export function finishPattern(input: {
     drawStyle: input.drawStyle ?? (isStraightEdgedPattern(input.kind) ? "straight" : "smooth"),
     boundaries: input.boundaries?.map((line) => line.map((point) => ({ ...point }))),
     contractionArc: input.contractionArc?.map((point) => ({ ...point })),
+    stage: input.status,
+    nextHint: input.nextHint ?? null,
   };
 }
 
 function patternKeepRank(pattern: ChartPattern): number {
-  if (pattern.freshSignal) return 3;
-  if (!patternIsHistorical(pattern)) return 2;
-  return 1;
+  if (pattern.freshSignal) return 4;
+  if (patternIsHistorical(pattern)) return 1;
+  if (pattern.status === "triggered") return 3;
+  if (pattern.status === "forming") return 2;
+  return 1.5;
 }
 
 function pickNonOverlapping(patterns: readonly ChartPattern[], max: number): ChartPattern[] {
@@ -1285,7 +1710,8 @@ function parseOnePattern(raw: unknown): ChartPattern | null {
   if (!Number.isFinite(score) || score < patternMinScore()) return null;
   const interval = row.interval === "1wk" ? "1wk" : row.interval === "1d" ? "1d" : null;
   if (!interval) return null;
-  const status = row.status === "triggered" ? "triggered" : row.status === "forming" ? "forming" : null;
+  const status =
+    row.status === "triggered" ? "triggered" : row.status === "forming" ? "forming" : row.status === "developing" ? "developing" : null;
   if (!status) return null;
   if (!Array.isArray(row.pivots) || !Array.isArray(row.contour) || !row.neckline || typeof row.neckline !== "object") return null;
   return {
@@ -1319,6 +1745,8 @@ function parseOnePattern(raw: unknown): ChartPattern | null {
     drawStyle: row.drawStyle === "straight" || row.drawStyle === "smooth" ? row.drawStyle : undefined,
     boundaries: parseBoundaries(row.boundaries),
     contractionArc: parsePoints(row.contractionArc),
+    stage: status,
+    nextHint: typeof row.nextHint === "string" ? row.nextHint : null,
   };
 }
 

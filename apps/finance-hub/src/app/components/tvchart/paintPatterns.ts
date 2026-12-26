@@ -1,4 +1,5 @@
 import { distToSegment } from "@/lib/charts/drawings";
+import { timeBarsAhead } from "@/lib/charts/futureDraw";
 import {
   isStraightEdgedPattern,
   patternBadgeLabel,
@@ -6,6 +7,7 @@ import {
   patternTargetText,
   type ChartPattern,
 } from "@/lib/charts/patterns";
+import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 import type { Projector } from "@/app/components/tvchart/paintOverlay";
 
 const CONTOUR = "rgba(196, 181, 253, 0.88)";
@@ -15,6 +17,8 @@ const INVALIDATION = "rgba(252, 165, 165, 0.9)";
 const LABEL = "#f4f4f5";
 const BADGE_FILL = "rgba(19, 23, 34, 0.92)";
 const BADGE_STROKE = "rgba(196, 181, 253, 0.85)";
+const CONFIRM_PATH = "rgba(103, 232, 249, 0.92)";
+const FUTURE_BARS = 12;
 
 export const PATTERN_HIT_PX = 8;
 export const PATTERN_BADGE_HEIGHT = 18;
@@ -217,8 +221,97 @@ function strokeSmoothContour(ctx: CanvasRenderingContext2D, contour: readonly { 
   ctx.stroke();
 }
 
+export type PatternProjection = {
+  confirm: Array<{ time: ChartTime; price: number }>;
+  invalidation: { from: ChartTime; to: ChartTime; price: number };
+};
+
+/** Future confirmation path and invalidation rail. Canvas-only, so price autoscale stays on the candles. */
+export function patternFutureProjection(
+  pattern: ChartPattern,
+  lastTime: ChartTime,
+  lastClose: number,
+  interval: ChartInterval,
+): PatternProjection | null {
+  if (patternIsHistorical(pattern)) return null;
+  if (pattern.status !== "developing" && pattern.status !== "forming" && pattern.status !== "triggered") return null;
+  const future = timeBarsAhead(lastTime, interval, FUTURE_BARS);
+  if (future == null) return null;
+  const mid = timeBarsAhead(lastTime, interval, Math.max(3, Math.round(FUTURE_BARS / 2))) ?? future;
+  const confirm: Array<{ time: ChartTime; price: number }> = [{ time: lastTime, price: lastClose }];
+  if (pattern.status !== "triggered") {
+    confirm.push({ time: mid, price: pattern.breakout });
+  }
+  confirm.push({ time: future, price: pattern.target });
+  return {
+    confirm,
+    invalidation: { from: lastTime, to: future, price: pattern.invalidation },
+  };
+}
+
+function clipPoint(
+  point: { x: number; y: number } | null,
+  plotRight: number,
+  height: number,
+): { x: number; y: number } | null {
+  if (!point) return null;
+  return {
+    x: Math.max(0, Math.min(plotRight, point.x)),
+    y: Math.max(0, Math.min(height, point.y)),
+  };
+}
+
+function drawFutureProjections(
+  ctx: CanvasRenderingContext2D,
+  pattern: ChartPattern,
+  p: Projector,
+  lastTime: ChartTime | undefined,
+  lastClose: number | undefined,
+  interval: ChartInterval | undefined,
+) {
+  if (lastTime == null || lastClose == null || !interval) return;
+  const projection = patternFutureProjection(pattern, lastTime, lastClose, interval);
+  if (!projection) return;
+  const plotRight = (p.plotWidth ?? p.width) - 4;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, plotRight, p.height);
+  ctx.clip();
+  ctx.strokeStyle = CONFIRM_PATH;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([5, 5]);
+  ctx.beginPath();
+  let started = false;
+  for (const point of projection.confirm) {
+    const xyPoint = clipPoint(xy(p, point.time, point.price), plotRight, p.height);
+    if (!xyPoint) continue;
+    if (!started) {
+      ctx.moveTo(xyPoint.x, xyPoint.y);
+      started = true;
+    } else {
+      ctx.lineTo(xyPoint.x, xyPoint.y);
+    }
+  }
+  if (started) ctx.stroke();
+  const invFrom = clipPoint(xy(p, projection.invalidation.from, projection.invalidation.price), plotRight, p.height);
+  const invTo = clipPoint(xy(p, projection.invalidation.to, projection.invalidation.price), plotRight, p.height);
+  if (invFrom && invTo) {
+    ctx.strokeStyle = INVALIDATION;
+    ctx.beginPath();
+    ctx.moveTo(invFrom.x, invFrom.y);
+    ctx.lineTo(invTo.x, invTo.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /** Canvas overlay. Uses price/time coordinates only, so Lightweight Charts autoscale stays on the candles. */
-export function paintPatterns(ctx: CanvasRenderingContext2D, patterns: readonly ChartPattern[], p: Projector) {
+export function paintPatterns(
+  ctx: CanvasRenderingContext2D,
+  patterns: readonly ChartPattern[],
+  p: Projector,
+  opts: { lastTime?: ChartTime; lastClose?: number; interval?: ChartInterval } = {},
+) {
   if (!patterns.length) return;
   const layouts = layoutPatternHits(patterns, p);
   for (const layout of layouts) {
@@ -279,6 +372,7 @@ export function paintPatterns(ctx: CanvasRenderingContext2D, patterns: readonly 
       : `Target $${pattern.target.toFixed(2)} (${pattern.targetPct >= 0 ? "+" : ""}${pattern.targetPct.toFixed(1)}%)`;
     drawDashedLevel(ctx, p, pattern.target, left, right, TARGET, targetLabel);
     drawDashedLevel(ctx, p, pattern.invalidation, left, right, INVALIDATION, `Inv $${pattern.invalidation.toFixed(2)}`);
+    if (!historical) drawFutureProjections(ctx, pattern, p, opts.lastTime, opts.lastClose, opts.interval);
     ctx.restore();
     if (layout.badge) drawBadge(ctx, layout.badge);
   }

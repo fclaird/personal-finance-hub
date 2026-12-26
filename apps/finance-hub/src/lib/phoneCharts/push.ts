@@ -17,7 +17,8 @@ import { toPhoneMaRibbon } from "@/lib/phoneCharts/ma";
 import { loadPhonePerformance } from "@/lib/phoneCharts/performance";
 import { fetchPhoneQuotes } from "@/lib/phoneCharts/quotes";
 import { phoneCandleSymbols, loadPhoneSnapshot } from "@/lib/phoneCharts/snapshot";
-import type { PhonePerformance, PhonePush, PhoneQuote, PhoneSnapshot } from "@/lib/phoneCharts/protocol";
+import type { PhonePatternAlert, PhonePerformance, PhonePush, PhoneQuote, PhoneSnapshot } from "@/lib/phoneCharts/protocol";
+import { listBookPatternSymbols, listValidBookPatternAlerts, toPhonePatternAlerts } from "@/lib/charts/patternStateStore";
 
 export type PhonePushEnv = {
   PHONE_CHARTS_URL?: string;
@@ -90,6 +91,14 @@ export async function buildPhonePush(
   } catch (error) {
     logError("phone_charts_performance", error);
   }
+  let alerts: PhonePatternAlert[] | undefined;
+  try {
+    const book = listBookPatternSymbols(db, { flavor: opts.flavor, dataMode: opts.dataMode, asOf: opts.asOf });
+    const live = toPhonePatternAlerts(listValidBookPatternAlerts(db, { symbols: book }));
+    if (live.length > 0) alerts = live;
+  } catch (error) {
+    logError("phone_charts_pattern_alerts", error);
+  }
   return {
     snapshot: { ...snapshot, quotes },
     candles,
@@ -97,6 +106,7 @@ export async function buildPhonePush(
     ...(ma ? { ma } : {}),
     ...(ichimoku ? { ichimoku } : {}),
     ...(performance ? { performance } : {}),
+    ...(alerts ? { alerts } : {}),
   };
 }
 
