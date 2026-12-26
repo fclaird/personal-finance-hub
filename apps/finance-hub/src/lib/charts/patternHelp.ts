@@ -296,13 +296,57 @@ export function patternExpects(pattern: ChartPattern): string {
   return `Price already closed ${closeSide} the ${line} at ${trigger}, so this setup is Triggered and still looks for ${direction}. A retest of that ${line} afterward is the usual follow-through check. The measured-move target is ${target}. The setup fails at ${fail}.`;
 }
 
+export type PatternAlertTone = "bullish" | "bearish" | "neutral";
+
+export function patternAlertTone(
+  direction: string | null | undefined,
+  target?: number,
+  breakout?: number,
+): PatternAlertTone {
+  if (direction === "neutral") return "neutral";
+  if (direction === "bearish") return "bearish";
+  if (direction === "bullish") return "bullish";
+  if (typeof target === "number" && typeof breakout === "number" && Number.isFinite(target) && Number.isFinite(breakout)) {
+    if (target < breakout) return "bearish";
+    if (target > breakout) return "bullish";
+  }
+  return "neutral";
+}
+
+export function patternAlertsForSymbol<T extends { symbol: string }>(alerts: readonly T[], symbol: string | null | undefined): T[] {
+  const key = (symbol ?? "").trim().toUpperCase();
+  if (!key) return [];
+  return alerts.filter((alert) => alert.symbol.trim().toUpperCase() === key);
+}
+
+export function patternAlertFlashBySymbol(
+  alerts: readonly { symbol: string; direction?: string; target?: number; breakout?: number }[],
+): Record<string, PatternAlertTone> {
+  const out: Record<string, PatternAlertTone> = {};
+  for (const alert of alerts) {
+    const symbol = alert.symbol.trim().toUpperCase();
+    if (!symbol || out[symbol]) continue;
+    out[symbol] = patternAlertTone(alert.direction, alert.target, alert.breakout);
+  }
+  return out;
+}
+
+export function patternVolatilityLine(pattern: Pick<ChartPattern, "volatilityScale" | "atrPct">): string | null {
+  const k = pattern.volatilityScale;
+  const atr = pattern.atrPct;
+  if (typeof k !== "number" || !Number.isFinite(k) || typeof atr !== "number" || !Number.isFinite(atr)) return null;
+  return `Volatility scale ${k.toFixed(1)}× (${(atr * 100).toFixed(1)}% ATR)`;
+}
+
 export function patternReliability(pattern: ChartPattern): string {
   const fit = patternFitScore(pattern.score);
   const mix = `This Fit Score mixes ${Math.round(PATTERN_FIT_GEOMETRY_WEIGHT * 100)}% geometry, ${Math.round(PATTERN_FIT_VOLUME_WEIGHT * 100)}% volume, and ${Math.round(PATTERN_FIT_RECENCY_WEIGHT * 100)}% recency. It is a shape-fit score, not a guessed win rate.`;
+  const vol = patternVolatilityLine(pattern);
+  const volBit = vol ? ` ${vol}.` : "";
   if (!pattern.fit) {
-    return `Pattern Fit ${fit}. ${mix}`;
+    return `Pattern Fit ${fit}. ${mix}${volBit}`;
   }
-  return `Pattern Fit ${fit}. Geometry ${patternFitScore(pattern.fit.geometry)}, volume ${patternFitScore(pattern.fit.volume)}, recency ${patternFitScore(pattern.fit.recency)}. ${mix}`;
+  return `Pattern Fit ${fit}. Geometry ${patternFitScore(pattern.fit.geometry)}, volume ${patternFitScore(pattern.fit.volume)}, recency ${patternFitScore(pattern.fit.recency)}. ${mix}${volBit}`;
 }
 
 export function patternHistoricalNote(pattern: ChartPattern): string | null {

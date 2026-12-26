@@ -67,3 +67,24 @@ export function closePhonePatternAlert(storage: StorageLike, patternId: string):
   if (!closed.includes(patternId)) closed.push(patternId);
   storage.setItem(PHONE_PATTERN_CLOSED_KEY, JSON.stringify(closed));
 }
+
+export function phoneAlertsForSymbol(alerts: readonly PhonePatternAlert[], symbol: string | null | undefined): PhonePatternAlert[] {
+  const key = (symbol ?? "").trim().toUpperCase();
+  if (!key) return [];
+  return alerts.filter((alert) => alert.symbol.trim().toUpperCase() === key);
+}
+
+export function phoneAlertFlashBySymbol(
+  alerts: readonly PhonePatternAlert[],
+): Record<string, "bullish" | "bearish" | "neutral"> {
+  const out: Record<string, "bullish" | "bearish" | "neutral"> = {};
+  for (const alert of alerts) {
+    const symbol = alert.symbol.trim().toUpperCase();
+    if (!symbol || out[symbol]) continue;
+    if (alert.direction === "neutral") out[symbol] = "neutral";
+    else if (alert.direction === "bearish" || alert.target < alert.breakout) out[symbol] = "bearish";
+    else if (alert.direction === "bullish" || alert.target > alert.breakout) out[symbol] = "bullish";
+    else out[symbol] = "neutral";
+  }
+  return out;
+}

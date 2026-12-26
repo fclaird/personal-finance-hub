@@ -11,7 +11,7 @@ import { ChartStage } from "@/app/components/tvchart/ChartStage";
 import { ChartToolbar } from "@/app/components/tvchart/ChartToolbar";
 import { HomilyPanes } from "@/app/components/tvchart/HomilyPanes";
 import { MarketSurgeSettings as MarketSurgeSettingsBar, MarketSurgeStats } from "@/app/components/tvchart/MarketSurgeChrome";
-import { latestSessionBars, regularSessionKey, sessionDate } from "@/lib/charts/bars";
+import { aggregateCandles, latestSessionBars, regularSessionKey, sessionDate } from "@/lib/charts/bars";
 import { bookTickers, type BookOverlay } from "@/lib/charts/bookOverlay";
 import { hiddenChartBookSymbols } from "@/lib/charts/chartBookFilter";
 import { COST_BASIS_COLOR, costBasisLabel, type StockCostBasis } from "@/lib/charts/costBasis";
@@ -63,8 +63,9 @@ import {
 } from "@/lib/charts/symbolList";
 import type { ListExtendedBadge, PanelRow } from "@/app/components/tvchart/ChartSidePanel";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
-import { detectChartPatterns, parseChartPatterns, type ChartPattern } from "@/lib/charts/patterns";
+import { atr14PctFromCandles, detectChartPatterns, parseChartPatterns, type ChartPattern } from "@/lib/charts/patterns";
 import { PatternBookAlertCard, type PatternBookAlertView } from "@/app/components/tvchart/PatternBookAlertCard";
+import { patternAlertsForSymbol } from "@/lib/charts/patternHelp";
 import { resolveChartInterval } from "@/lib/charts/intervals";
 
 const RECENT_KEY = "fh.chart.recent.v1";
@@ -461,7 +462,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }, [symbol, needsDailyMa, interval]);
 
   useEffect(() => {
-    if (chartMode !== "marketsurge" || !marketSurge.rs || !symbol || symbol === "SPY") {
+    const needSpy = (chartMode === "marketsurge" && marketSurge.rs) || settings.patterns.visible;
+    if (!needSpy || !symbol || symbol === "SPY") {
       setSpyCandles([]);
       return;
     }
@@ -477,7 +479,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     return () => {
       cancel = true;
     };
-  }, [chartMode, marketSurge.rs, symbol]);
+  }, [chartMode, marketSurge.rs, settings.patterns.visible, symbol]);
 
   useEffect(() => {
     if (chartMode !== "marketsurge" || !marketSurge.earnings || !symbol) {
@@ -679,8 +681,10 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const chartPatterns = useMemo(() => {
     if (!settings.patterns.visible) return [];
     if (cachedPatterns) return cachedPatterns;
-    return detectChartPatterns(displayCandles, interval);
-  }, [cachedPatterns, displayCandles, interval, settings.patterns.visible]);
+    const spyBars = interval === "1wk" ? aggregateCandles(spyCandles, "1wk") : spyCandles;
+    const marketAtrPct = spyBars.length >= 15 ? atr14PctFromCandles(spyBars) : undefined;
+    return detectChartPatterns(displayCandles, interval, marketAtrPct && marketAtrPct > 0 ? { marketAtrPct } : undefined);
+  }, [cachedPatterns, displayCandles, interval, settings.patterns.visible, spyCandles]);
   const expiryGuides = useMemo(() => {
     if (!settings.book.visible || !book) return [];
     const seen = new Set<string>();
@@ -1068,35 +1072,34 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         onHoverKeep={help.keepHover}
         onHoverLeave={help.leaveHover}
       />
-      {bookAlerts[0] ? (
-        <PatternBookAlertCard
-          alert={bookAlerts[0]}
-          remaining={bookAlerts.length}
-          onViewChart={() => {
-            const alert = bookAlerts[0];
-            if (!alert) return;
-            router.push(`/charts/${encodeURIComponent(alert.symbol)}?interval=${encodeURIComponent(alert.interval)}&patterns=1`);
-          }}
-          onDismissToday={() => {
-            const alert = bookAlerts[0];
-            if (!alert) return;
-            void fetch("/api/charts/patterns/alerts", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ patternId: alert.patternId, action: "dismiss-today" }),
-            }).then(() => setBookAlerts((current) => current.filter((item) => item.patternId !== alert.patternId)));
-          }}
-          onConfirmClose={() => {
-            const alert = bookAlerts[0];
-            if (!alert) return;
-            void fetch("/api/charts/patterns/alerts", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ patternId: alert.patternId, action: "confirm-close" }),
-            }).then(() => setBookAlerts((current) => current.filter((item) => item.patternId !== alert.patternId)));
-          }}
-        />
-      ) : null}
+      {(() => {
+        const scoped = patternAlertsForSymbol(bookAlerts, symbol);
+        const alert = scoped[0];
+        if (!alert) return null;
+        return (
+          <PatternBookAlertCard
+            alert={alert}
+            remaining={scoped.length}
+            onViewChart={() => {
+              router.push(`/charts/${encodeURIComponent(alert.symbol)}?interval=${encodeURIComponent(alert.interval)}&patterns=1`);
+            }}
+            onDismissToday={() => {
+              void fetch("/api/charts/patterns/alerts", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ patternId: alert.patternId, action: "dismiss-today" }),
+              }).then(() => setBookAlerts((current) => current.filter((item) => item.patternId !== alert.patternId)));
+            }}
+            onConfirmClose={() => {
+              void fetch("/api/charts/patterns/alerts", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ patternId: alert.patternId, action: "confirm-close" }),
+              }).then(() => setBookAlerts((current) => current.filter((item) => item.patternId !== alert.patternId)));
+            }}
+          />
+        );
+      })()}
       {!symbol ? (
         <SearchLanding recent={recent} onPick={(next) => router.push(`/charts/${encodeURIComponent(next)}`)} />
       ) : (
@@ -1217,8 +1220,12 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
             book={bookRows}
             watchlist={watchRows}
             mode={changeMode}
+            alerts={bookAlerts}
             onToggleMode={() => setChangeMode((current) => (current === "percent" ? "dollars" : "percent"))}
             onPick={(next) => router.push(`/charts/${encodeURIComponent(next)}`)}
+            onPickAlert={(alert) =>
+              router.push(`/charts/${encodeURIComponent(alert.symbol)}?interval=${encodeURIComponent(alert.interval)}&patterns=1`)
+            }
             onAdd={(next) => {
               void fetch("/api/charts/watchlist", {
                 method: "POST",

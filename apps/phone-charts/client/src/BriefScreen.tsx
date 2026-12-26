@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 
 import { formatPx } from "@/lib/charts/format";
 import { CHANGE_TONE_COLOR, changeTone, formatListChange, sortBookBySize } from "@/lib/charts/symbolList";
-import type { PhoneBookRow, PhonePerformance, PhonePerfPeriod, PhoneSnapshot } from "@/lib/phoneCharts/protocol";
+import type { PhoneBookRow, PhonePatternAlert, PhonePerformance, PhonePerfPeriod, PhoneSnapshot } from "@/lib/phoneCharts/protocol";
 import { phoneReadout } from "@/lib/phoneCharts/readout";
 
 import {
@@ -47,8 +47,11 @@ export function BriefScreen({
   now,
   drawerOpen,
   refreshKey = 0,
+  alerts = [],
+  alertFlash = {},
   onDrawerOpen,
   onPickSymbol,
+  onPickAlert,
   onOpenChart,
 }: {
   snapshot: PhoneSnapshot | null;
@@ -58,8 +61,11 @@ export function BriefScreen({
   now: Date;
   drawerOpen: boolean;
   refreshKey?: number;
+  alerts?: readonly PhonePatternAlert[];
+  alertFlash?: Record<string, "bullish" | "bearish" | "neutral">;
   onDrawerOpen: (open: boolean) => void;
   onPickSymbol: (symbol: string) => void;
+  onPickAlert?: (alert: PhonePatternAlert) => void;
   onOpenChart: () => void;
 }) {
   const [period, setPeriod] = useState<PhonePerfPeriod>("1D");
@@ -228,27 +234,71 @@ export function BriefScreen({
             <p className="brief-empty">No book or watchlist names yet.</p>
           ) : (
             <div className="tape-list">
-              {hybrid.map((row) => (
+              {hybrid.map((row) => {
+                const flash = alertFlash[row.symbol.trim().toUpperCase()];
+                return (
                 <button
                   key={`${row.kind}-${row.symbol}`}
                   type="button"
-                  className={row.symbol === symbol ? "tape-row on" : "tape-row"}
+                  className={`${row.symbol === symbol ? "tape-row on" : "tape-row"}${flash ? ` alert-flash-row ${flash}` : ""}`}
                   data-testid={`mover-${row.symbol}`}
                   onClick={() => {
                     onPickSymbol(row.symbol);
                     onDrawerOpen(true);
                   }}
                 >
-                  <span className="tape-sym">{row.symbol}</span>
+                  <span className="tape-sym">
+                    {flash ? <span className={`pattern-alert-flash alert-dot ${flash}`} aria-hidden="true" /> : null}
+                    {row.symbol}
+                  </span>
                   <span className="tape-bucket">{row.kind === "watch" ? "Watch" : row.bucket}</span>
                   <span className="tape-chg" style={{ color: CHANGE_TONE_COLOR[row.tone] }}>
                     {formatPerfPct(row.changePct)}
                   </span>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
+
+        {alerts.length > 0 ? (
+          <section className="tape" data-testid="pattern-alerts">
+            <h2>Alerts</h2>
+            <div className="tape-list">
+              {alerts.map((alert) => {
+                const tone =
+                  alert.direction === "neutral"
+                    ? "neutral"
+                    : alert.direction === "bearish" || alert.target < alert.breakout
+                      ? "bearish"
+                      : "bullish";
+                return (
+                  <button
+                    key={alert.patternId}
+                    type="button"
+                    className={`tape-row alert-row ${tone}`}
+                    data-testid={`alert-${alert.symbol}`}
+                    onClick={() => {
+                      if (onPickAlert) onPickAlert(alert);
+                      else {
+                        onPickSymbol(alert.symbol);
+                        onOpenChart();
+                      }
+                    }}
+                  >
+                    <span className="tape-sym">
+                      <span className={`pattern-alert-flash alert-dot ${tone}`} aria-hidden="true" />
+                      {alert.symbol}
+                    </span>
+                    <span className="tape-bucket">{alert.formation}</span>
+                    <span className="tape-chg">{alert.interval === "1wk" ? "Weekly" : "Daily"}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
       </div>
 
       {drawerOpen && symbol ? (

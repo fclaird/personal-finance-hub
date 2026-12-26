@@ -42,6 +42,8 @@ import { PatternAlertCard } from "./PatternAlertCard";
 import {
   closePhonePatternAlert,
   dismissPhonePatternAlertToday,
+  phoneAlertFlashBySymbol,
+  phoneAlertsForSymbol,
   visiblePhonePatternAlerts,
 } from "./patternAlerts";
 import { phoneReadout } from "@/lib/phoneCharts/readout";
@@ -174,6 +176,8 @@ export function App() {
     () => visiblePhonePatternAlerts(patternAlerts, storage),
     [patternAlerts, storage, alertTick],
   );
+  const chartAlerts = useMemo(() => phoneAlertsForSymbol(liveAlerts, symbol), [liveAlerts, symbol]);
+  const alertFlash = useMemo(() => phoneAlertFlashBySymbol(liveAlerts), [liveAlerts]);
   const names = tab === "book" ? book.map((row) => row.symbol) : (snapshot?.watchlist ?? []);
 
   useEffect(() => {
@@ -583,12 +587,12 @@ export function App() {
           ) : null}
         </div>
       </header>
-      {liveAlerts[0] ? (
+      {screen === "chart" && chartAlerts[0] ? (
         <PatternAlertCard
-          alert={liveAlerts[0]}
-          remaining={liveAlerts.length}
+          alert={chartAlerts[0]}
+          remaining={chartAlerts.length}
           onViewChart={() => {
-            const alert = liveAlerts[0];
+            const alert = chartAlerts[0];
             if (!alert) return;
             pickSymbol(alert.symbol, "book", false);
             pickInterval(alert.interval);
@@ -598,13 +602,13 @@ export function App() {
             setAlertTick((tick) => tick + 1);
           }}
           onDismissToday={() => {
-            const alert = liveAlerts[0];
+            const alert = chartAlerts[0];
             if (!alert) return;
             dismissPhonePatternAlertToday(storage, alert.patternId);
             setAlertTick((tick) => tick + 1);
           }}
           onConfirmClose={() => {
-            const alert = liveAlerts[0];
+            const alert = chartAlerts[0];
             if (!alert) return;
             closePhonePatternAlert(storage, alert.patternId);
             setAlertTick((tick) => tick + 1);
@@ -621,7 +625,16 @@ export function App() {
           drawerOpen={drawerOpen}
           refreshKey={liveGen}
           onDrawerOpen={setDrawerOpen}
+          alerts={liveAlerts}
+          alertFlash={alertFlash}
           onPickSymbol={(next) => pickSymbol(next)}
+          onPickAlert={(alert) => {
+            pickSymbol(alert.symbol, "book", false);
+            pickInterval(alert.interval);
+            setPatternsOn(true);
+            writePhonePatterns(storage, true);
+            pickScreen("chart");
+          }}
           onOpenChart={() => pickScreen("chart")}
         />
       ) : (
@@ -712,8 +725,18 @@ export function App() {
           quotes={snapshot?.quotes}
           now={now}
           tab={tab}
+          alerts={liveAlerts}
+          alertFlash={alertFlash}
           onTab={pickTab}
           onPick={pickSymbol}
+          onPickAlert={(alert) => {
+            pickSymbol(alert.symbol, "book", false);
+            pickInterval(alert.interval);
+            setPatternsOn(true);
+            writePhonePatterns(storage, true);
+            pickScreen("chart");
+            setPicker(null);
+          }}
           onClose={() => setPicker(null)}
         />
       ) : null}
@@ -731,8 +754,11 @@ function TickerSheet({
   quotes,
   now,
   tab,
+  alerts,
+  alertFlash,
   onTab,
   onPick,
+  onPickAlert,
   onClose,
 }: {
   book: string[];
@@ -741,8 +767,11 @@ function TickerSheet({
   quotes: PhoneSnapshot["quotes"];
   now: Date;
   tab: ListTab;
+  alerts: PhonePatternAlert[];
+  alertFlash: Record<string, "bullish" | "bearish" | "neutral">;
   onTab: (next: ListTab) => void;
   onPick: (symbol: string, list: ListTab) => void;
+  onPickAlert: (alert: PhonePatternAlert) => void;
   onClose: () => void;
 }) {
   return (
@@ -771,8 +800,31 @@ function TickerSheet({
           </div>
         </div>
         <div className="picker-list">
-          <TickerGroup title="Book" names={book} list="book" symbol={symbol} quotes={quotes} now={now} onPick={onPick} />
-          <TickerGroup title="Watchlist" names={watchlist} list="watchlist" symbol={symbol} quotes={quotes} now={now} onPick={onPick} />
+          <TickerGroup title="Book" names={book} list="book" symbol={symbol} quotes={quotes} now={now} alertFlash={alertFlash} onPick={onPick} />
+          <TickerGroup title="Watchlist" names={watchlist} list="watchlist" symbol={symbol} quotes={quotes} now={now} alertFlash={alertFlash} onPick={onPick} />
+          {alerts.length > 0 ? (
+            <section className="picker-group" data-testid="pattern-alerts">
+              <h2>Alerts</h2>
+              {alerts.map((alert) => {
+                const tone = alertFlash[alert.symbol.trim().toUpperCase()] ?? "neutral";
+                return (
+                  <button
+                    key={alert.patternId}
+                    type="button"
+                    className={`picker-row alert-row ${tone}`}
+                    data-testid={`alert-${alert.symbol}`}
+                    onClick={() => onPickAlert(alert)}
+                  >
+                    <span className="alert-label">
+                      <span className={`pattern-alert-flash alert-dot ${tone}`} aria-hidden="true" />
+                      {alert.symbol} · {alert.formation}
+                    </span>
+                    <span className="meta">{alert.interval === "1wk" ? "Weekly" : "Daily"}</span>
+                  </button>
+                );
+              })}
+            </section>
+          ) : null}
           {book.length === 0 && watchlist.length === 0 ? <p className="picker-empty">No tickers yet.</p> : null}
         </div>
       </div>
@@ -787,6 +839,7 @@ function TickerGroup({
   symbol,
   quotes,
   now,
+  alertFlash,
   onPick,
 }: {
   title: string;
@@ -795,6 +848,7 @@ function TickerGroup({
   symbol: string | null;
   quotes: PhoneSnapshot["quotes"];
   now: Date;
+  alertFlash: Record<string, "bullish" | "bearish" | "neutral">;
   onPick: (symbol: string, list: ListTab) => void;
 }) {
   if (names.length === 0) return null;
@@ -804,15 +858,19 @@ function TickerGroup({
       {names.map((name) => {
         const item = phoneReadout({ quote: quotes?.[name], now });
         const itemTone = changeTone(item.change.percent);
+        const flash = alertFlash[name.trim().toUpperCase()];
         return (
           <button
             key={`${list}-${name}`}
             type="button"
-            className={name === symbol ? "picker-row on" : "picker-row"}
+            className={`${name === symbol ? "picker-row on" : "picker-row"}${flash ? ` alert-flash-row ${flash}` : ""}`}
             data-testid={`symbol-${name}`}
             onClick={() => onPick(name, list)}
           >
-            <span>{name}</span>
+            <span className="alert-label">
+              {flash ? <span className={`pattern-alert-flash alert-dot ${flash}`} aria-hidden="true" /> : null}
+              {name}
+            </span>
             <span className="picker-px">
               {item.price != null ? formatPx(item.price) : ""}
               {item.change.percent != null ? (
