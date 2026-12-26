@@ -27,6 +27,8 @@ describe("phone picker bubbles", () => {
     assert.equal(nextPhonePicker(null, "ticker"), "ticker");
     assert.equal(nextPhonePicker("ticker", "ticker"), null);
     assert.equal(nextPhonePicker("ticker", "timeframe"), "timeframe");
+    assert.equal(nextPhonePicker(null, "views"), "views");
+    assert.equal(nextPhonePicker("views", "views"), null);
     assert.equal(pickerClosesOnKey("Escape"), true);
     assert.equal(pickerClosesOnKey("Enter"), false);
     assert.deepEqual(pickerSelect("1d"), { value: "1d", open: null });

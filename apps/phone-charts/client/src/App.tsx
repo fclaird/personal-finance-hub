@@ -7,9 +7,7 @@ import type { ChartCandle } from "@/lib/charts/types";
 import { drawingsForSymbol } from "@/lib/phoneCharts/drawings";
 import { resolvePhoneIchimoku } from "@/lib/phoneCharts/ichimoku";
 import {
-  phoneIchimokuStored,
   readPhoneDesktopLines,
-  readPhoneIchimoku,
   readPhoneInterval,
   readPhoneList,
   readPhonePatterns,
@@ -19,7 +17,6 @@ import {
   readPhoneSymbol,
   readPhoneVolume,
   writePhoneDesktopLines,
-  writePhoneIchimoku,
   writePhonePatterns,
   writePhoneStrikes,
   writePhoneVolume,
@@ -63,6 +60,15 @@ import {
 } from "./resumeRefresh";
 import { ChartPane } from "./ChartPane";
 import {
+  nextPhoneCloudMode,
+  phoneCloudModeLabel,
+  phoneCloudModeOn,
+  phoneCloudModeStored,
+  readPhoneCloudMode,
+  writePhoneCloudMode,
+  type PhoneCloudMode,
+} from "./cloudMode";
+import {
   PHONE_PICKER_INTERVALS,
   nextPhonePicker,
   phoneIntervalLabel,
@@ -71,6 +77,7 @@ import {
   type PhonePickerId,
 } from "./picker";
 import { Tap } from "./Tap";
+import { phoneViewOn, phoneViewOptions, type PhoneViewOption } from "./views";
 
 type ListTab = "book" | "watchlist";
 type ChartLoad = { source: string; asOf: string | null; bars: ChartCandle[] };
@@ -131,7 +138,9 @@ export function App() {
   const [alertTick, setAlertTick] = useState(0);
   const [screen, setScreen] = useState<PhoneScreen>(() => readPhoneScreen(storage));
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [cloudOn, setCloudOn] = useState(() => readPhoneIchimoku(storage, DEFAULT_INDICATORS.ichimoku.visible));
+  const [cloudMode, setCloudMode] = useState<PhoneCloudMode>(() =>
+    readPhoneCloudMode(storage, DEFAULT_INDICATORS.ichimoku.visible),
+  );
   const [picker, setPicker] = useState<PhonePickerId>(null);
   const [showDesktop, setShowDesktop] = useState(() => readPhoneDesktopLines(storage));
   const [volOn, setVolOn] = useState(() => readPhoneVolume(storage));
@@ -370,10 +379,13 @@ export function App() {
   const ribbon = ma && ma.lines.length > 0 ? ma.lines : DEFAULT_INDICATORS.ma;
   const ribbonOn = ma ? ma.visible : true;
   const ichimokuSettings = resolvePhoneIchimoku(ichimoku);
+  const viewOptions = phoneViewOptions(
+    ribbon.flatMap((setting, index) => (ribbonOn && setting.visible ? [{ index, label: maLineLabel(setting) }] : [])),
+  );
 
   useEffect(() => {
-    if (phoneIchimokuStored(storage)) return;
-    setCloudOn(ichimokuSettings.visible);
+    if (phoneCloudModeStored(storage)) return;
+    setCloudMode(ichimokuSettings.visible ? "basic" : "off");
   }, [ichimokuSettings.visible, storage]);
 
   useEffect(() => {
@@ -429,6 +441,30 @@ export function App() {
     writePhoneList(storage, next);
   }
 
+  function cycleCloud() {
+    setCloudMode((mode) => {
+      const next = nextPhoneCloudMode(mode);
+      writePhoneCloudMode(storage, next);
+      return next;
+    });
+    requestAnimationFrame(() => {
+      const tray = document.querySelector("[data-testid='bottom-bar']");
+      const cloud = document.querySelector("[data-testid='ichimoku-cloud']");
+      if (!(tray instanceof HTMLElement) || !(cloud instanceof HTMLElement)) return;
+      const trayBox = tray.getBoundingClientRect();
+      const cloudBox = cloud.getBoundingClientRect();
+      if (cloudBox.right > trayBox.right - 4) tray.scrollLeft += cloudBox.right - trayBox.right + 6;
+      if (cloudBox.left < trayBox.left + 4) tray.scrollLeft -= trayBox.left - cloudBox.left + 6;
+    });
+  }
+
+  function togglePatterns() {
+    setPatternsOn((on) => {
+      writePhonePatterns(storage, !on);
+      return !on;
+    });
+  }
+
   function toggleSma(index: number) {
     const next = Array.from({ length: ribbon.length }, (_, i) => smaOn[i] !== false);
     next[index] = !next[index];
@@ -439,13 +475,6 @@ export function App() {
   function toggleDesktop() {
     setShowDesktop((on) => {
       writePhoneDesktopLines(storage, !on);
-      return !on;
-    });
-  }
-
-  function toggleCloud() {
-    setCloudOn((on) => {
-      writePhoneIchimoku(storage, !on);
       return !on;
     });
   }
@@ -464,11 +493,25 @@ export function App() {
     });
   }
 
-  function togglePatterns() {
-    setPatternsOn((on) => {
-      writePhonePatterns(storage, !on);
-      return !on;
-    });
+  function toggleView(id: PhoneViewOption["id"]) {
+    if (id === "patterns") {
+      togglePatterns();
+      return;
+    }
+    if (id === "volume") {
+      toggleVolume();
+      return;
+    }
+    if (id === "strikes") {
+      toggleStrikes();
+      return;
+    }
+    if (id === "lines") {
+      toggleDesktop();
+      return;
+    }
+    const index = Number(id.slice(4));
+    if (Number.isInteger(index) && index >= 0) toggleSma(index);
   }
 
   return (
@@ -492,61 +535,9 @@ export function App() {
             if (next && next !== symbol) pickSymbol(next);
           }}
         >
-          <span
-            onPointerDown={(event) => event.stopPropagation()}
-            onPointerUp={(event) => event.stopPropagation()}
-          >
-            <ScrubPill
-              label={pickerBubbleLabel(symbol ?? "Ticker")}
-              testId="ticker-bubble"
-              value={symbol ?? ""}
-              options={hybridPhoneList(book, snapshot?.watchlist ?? [], snapshot?.quotes).map((row) => ({
-                id: row.symbol,
-                label: row.symbol,
-                detail: row.kind === "watch" ? "Watch" : row.bucket ?? undefined,
-              }))}
-              onCommit={(next) => pickSymbol(next)}
-              onTap={() => setPicker((current) => nextPhonePicker(current, "ticker"))}
-              onHorizontalStep={stepTicker}
-            />
-          </span>
-          {screen === "chart" ? (
-            <span
-              onPointerDown={(event) => event.stopPropagation()}
-              onPointerUp={(event) => event.stopPropagation()}
-            >
-              <ScrubPill
-                label={pickerBubbleLabel(phoneIntervalLabel(interval))}
-                testId="timeframe-bubble"
-                value={interval}
-                options={PHONE_PICKER_INTERVALS.map((item) => ({ id: item.id, label: item.label, detail: item.title.replace(/ \(.*\)$/, "") }))}
-                onCommit={(next) => pickInterval(next as PhoneInterval)}
-                onTap={() => setPicker((current) => nextPhonePicker(current, "timeframe"))}
-              />
-            </span>
-          ) : null}
-          <div className="screen-pills" role="tablist" aria-label="Phone screen">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={screen === "chart"}
-              className={screen === "chart" ? "bubble on" : "bubble"}
-              data-testid="screen-chart"
-              onClick={() => pickScreen("chart")}
-            >
-              Chart
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={screen === "brief"}
-              className={screen === "brief" ? "bubble on" : "bubble"}
-              data-testid="screen-brief"
-              onClick={() => pickScreen("brief")}
-            >
-              Brief
-            </button>
-          </div>
+          <strong className="sym" data-testid="header-symbol">
+            {symbol ?? "Ticker"}
+          </strong>
           {readout.price != null ? (
             <span className="px" data-testid="header-price">
               {formatPx(readout.price)}
@@ -672,7 +663,7 @@ export function App() {
             desktopDrawings={showDesktop ? desktopDrawings : []}
             ma={ma}
             ichimoku={ichimoku}
-            cloudOn={cloudOn}
+            cloudMode={cloudMode}
             volOn={volOn}
             strikesOn={strikesOn}
             patternsOn={patternsOn}
@@ -682,41 +673,74 @@ export function App() {
         )}
       </main>
       )}
-      {screen === "chart" ? (
       <footer className="tools">
-        <div className="tray">
-          <Tap pressed={cloudOn} testId="ichimoku-cloud" onClick={toggleCloud}>
-            Cloud
-          </Tap>
-          <span className="gap" />
-          {ribbon.map((setting, index) =>
-            ribbonOn && setting.visible ? (
-              <Tap
-                key={`${setting.type}-${setting.period}-${index}`}
-                pressed={smaOn[index] !== false}
-                testId={`sma-${setting.period}`}
-                onClick={() => toggleSma(index)}
+        <div className="tray" data-testid="bottom-bar">
+          <ScrubPill
+            label={pickerBubbleLabel(symbol ?? "Ticker")}
+            testId="ticker-bubble"
+            value={symbol ?? ""}
+            wheelPlacement="up"
+            options={hybridPhoneList(book, snapshot?.watchlist ?? [], snapshot?.quotes).map((row) => ({
+              id: row.symbol,
+              label: row.symbol,
+              detail: row.kind === "watch" ? "Watch" : row.bucket ?? undefined,
+            }))}
+            onCommit={(next) => pickSymbol(next)}
+            onTap={() => setPicker((current) => nextPhonePicker(current, "ticker"))}
+            onHorizontalStep={stepTicker}
+          />
+          {screen === "chart" ? (
+            <ScrubPill
+              label={pickerBubbleLabel(phoneIntervalLabel(interval))}
+              testId="timeframe-bubble"
+              value={interval}
+              wheelPlacement="up"
+              options={PHONE_PICKER_INTERVALS.map((item) => ({ id: item.id, label: item.label, detail: item.title.replace(/ \(.*\)$/, "") }))}
+              onCommit={(next) => pickInterval(next as PhoneInterval)}
+              onTap={() => setPicker((current) => nextPhonePicker(current, "timeframe"))}
+            />
+          ) : null}
+          <div className="screen-pills" role="tablist" aria-label="Phone screen">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={screen === "chart"}
+              className={screen === "chart" ? "bubble on" : "bubble"}
+              data-testid="screen-chart"
+              onClick={() => pickScreen("chart")}
+            >
+              Chart
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={screen === "brief"}
+              className={screen === "brief" ? "bubble on" : "bubble"}
+              data-testid="screen-brief"
+              onClick={() => pickScreen("brief")}
+            >
+              Brief
+            </button>
+          </div>
+          {screen === "chart" ? (
+            <>
+              <button
+                type="button"
+                className={picker === "views" ? "bubble on" : "bubble"}
+                data-testid="views-bubble"
+                aria-haspopup="dialog"
+                aria-expanded={picker === "views"}
+                onClick={() => setPicker((current) => nextPhonePicker(current, "views"))}
               >
-                {maLineLabel(setting)}
+                Views
+              </button>
+              <Tap pressed={phoneCloudModeOn(cloudMode)} testId="ichimoku-cloud" onClick={cycleCloud}>
+                {phoneCloudModeLabel(cloudMode)}
               </Tap>
-            ) : null,
-          )}
-          <span className="gap" />
-          <Tap pressed={volOn} testId="volume-profile" onClick={toggleVolume}>
-            Vol
-          </Tap>
-          <Tap pressed={strikesOn} testId="strikes-lines" onClick={toggleStrikes}>
-            Strikes
-          </Tap>
-          <Tap pressed={showDesktop} testId="desktop-lines" onClick={toggleDesktop}>
-            Lines
-          </Tap>
-          <Tap pressed={patternsOn} testId="chart-patterns" onClick={togglePatterns}>
-            Patterns
-          </Tap>
+            </>
+          ) : null}
         </div>
       </footer>
-      ) : null}
       {picker === "ticker" ? (
         <TickerSheet
           book={book.map((row) => row.symbol)}
@@ -742,6 +766,14 @@ export function App() {
       ) : null}
       {picker === "timeframe" ? (
         <TimeframeSheet interval={interval} onPick={pickInterval} onClose={() => setPicker(null)} />
+      ) : null}
+      {picker === "views" ? (
+        <ViewsSheet
+          options={viewOptions}
+          state={{ patternsOn, smaOn, volOn, strikesOn, showDesktop }}
+          onToggle={toggleView}
+          onClose={() => setPicker(null)}
+        />
       ) : null}
     </div>
   );
@@ -883,6 +915,66 @@ function TickerGroup({
         );
       })}
     </section>
+  );
+}
+
+function ViewsSheet({
+  options,
+  state,
+  onToggle,
+  onClose,
+}: {
+  options: readonly PhoneViewOption[];
+  state: {
+    patternsOn: boolean;
+    smaOn: readonly boolean[];
+    volOn: boolean;
+    strikesOn: boolean;
+    showDesktop: boolean;
+  };
+  onToggle: (id: PhoneViewOption["id"]) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div
+      className="picker-back"
+      data-testid="views-sheet"
+      onPointerDown={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <div
+        className="picker-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Views"
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="picker-head">
+          <strong>Views</strong>
+        </div>
+        <div className="picker-list">
+          {options.map((item) => {
+            const on = phoneViewOn(item.id, state);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={on ? "picker-row on" : "picker-row"}
+                data-testid={item.id === "patterns" ? "chart-patterns" : `view-${item.id}`}
+                aria-pressed={on}
+                onClick={() => onToggle(item.id)}
+              >
+                <span>{item.label}</span>
+                <span className="meta">{on ? "On" : "Off"} · {item.detail}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
   );
 }
 

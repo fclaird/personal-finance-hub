@@ -64,7 +64,7 @@ button[aria-selected="true"] {
   flex: 0 0 auto;
   background: #0a0a0a;
   border-top: 1px solid #3f3f46;
-  padding: 6px 0 calc(6px + env(safe-area-inset-bottom));
+  padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
 }
 
 .title-row, .chips, .tray {
@@ -84,7 +84,8 @@ button[aria-selected="true"] {
   white-space: nowrap;
 }
 
-h1 {
+h1,
+.sym {
   margin: 0;
   font-size: 17px;
   font-weight: 600;
@@ -151,7 +152,25 @@ h1 {
 .chips { margin-top: 4px; padding-bottom: 2px; gap: 4px; }
 .chips::-webkit-scrollbar, .tray::-webkit-scrollbar { display: none; }
 
-.tray { padding: 0 12px; }
+.tray {
+  padding: 0 6px;
+  justify-content: flex-start;
+  gap: 3px;
+}
+
+.tray > *,
+.tray .scrub-anchor,
+.tray .screen-pills {
+  flex: 0 0 auto;
+}
+
+.tools .bubble,
+.tools .tap {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 7px;
+  font-size: 12px;
+}
 
 .chip {
   flex: 0 0 auto;
@@ -374,6 +393,7 @@ h1 {
 
 .screen-pills {
   display: inline-flex;
+  flex: 0 0 auto;
   gap: 4px;
 }
 
@@ -417,6 +437,10 @@ h1 {
   background: #27272a;
   color: #fafafa;
   border: 1px solid #f4f4f5;
+}
+
+.scrub-wheel.up {
+  top: auto;
 }
 
 .brief {
