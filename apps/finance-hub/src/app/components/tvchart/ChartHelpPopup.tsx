@@ -31,18 +31,62 @@ export function placeChartHelpPopup(
 
 export function useChartHelp() {
   const [anchor, setAnchor] = useState<ChartHelpAnchor | null>(null);
+  const pinnedRef = useRef(false);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimer.current) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  }, []);
 
   const closeNow = useCallback(() => {
+    clearCloseTimer();
+    pinnedRef.current = false;
     setAnchor(null);
-  }, []);
+  }, [clearCloseTimer]);
 
   const openFrom = useCallback((id: ChartHelpId, target: HTMLElement) => {
+    clearCloseTimer();
+    pinnedRef.current = true;
     setAnchor({ id, rect: target.getBoundingClientRect() });
-  }, []);
+  }, [clearCloseTimer]);
 
   const toggleFrom = useCallback((id: ChartHelpId, target: HTMLElement) => {
-    setAnchor((current) => (current?.id === id ? null : { id, rect: target.getBoundingClientRect() }));
-  }, []);
+    clearCloseTimer();
+    setAnchor((current) => {
+      if (current?.id === id && pinnedRef.current) {
+        pinnedRef.current = false;
+        return null;
+      }
+      pinnedRef.current = true;
+      return { id, rect: target.getBoundingClientRect() };
+    });
+  }, [clearCloseTimer]);
+
+  const hoverFrom = useCallback((id: ChartHelpId, target: HTMLElement) => {
+    clearCloseTimer();
+    if (pinnedRef.current) return;
+    setAnchor({ id, rect: target.getBoundingClientRect() });
+  }, [clearCloseTimer]);
+
+  const keepHover = useCallback(() => {
+    clearCloseTimer();
+  }, [clearCloseTimer]);
+
+  const leaveHover = useCallback(() => {
+    if (pinnedRef.current) return;
+    clearCloseTimer();
+    closeTimer.current = setTimeout(() => {
+      closeTimer.current = null;
+      if (!pinnedRef.current) setAnchor(null);
+    }, 160);
+  }, [clearCloseTimer]);
+
+  useEffect(() => {
+    return () => clearCloseTimer();
+  }, [clearCloseTimer]);
 
   useEffect(() => {
     if (!anchor) return;
@@ -54,7 +98,7 @@ export function useChartHelp() {
       if (!(target instanceof Node)) return;
       const popup = document.querySelector("[data-chart-help-popup]");
       if (popup?.contains(target)) return;
-      if (target instanceof Element && target.closest("[data-chart-help]")) return;
+      if (target instanceof Element && (target.closest("[data-chart-help]") || target.closest("[data-chart-help-hover]"))) return;
       closeNow();
     };
     window.addEventListener("keydown", onKey);
@@ -65,7 +109,7 @@ export function useChartHelp() {
     };
   }, [anchor, closeNow]);
 
-  return { anchor, openFrom, toggleFrom, closeNow };
+  return { anchor, openFrom, toggleFrom, hoverFrom, keepHover, leaveHover, closeNow };
 }
 
 export function ChartHelpButton({
@@ -98,9 +142,13 @@ export function ChartHelpButton({
 export function ChartHelpPopup({
   anchor,
   onClose,
+  onHoverKeep,
+  onHoverLeave,
 }: {
   anchor: ChartHelpAnchor | null;
   onClose: () => void;
+  onHoverKeep?: () => void;
+  onHoverLeave?: () => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -129,6 +177,8 @@ export function ChartHelpPopup({
       aria-modal="false"
       aria-label={help.title}
       data-chart-help-popup={help.id}
+      onMouseEnter={onHoverKeep}
+      onMouseLeave={onHoverLeave}
       className="pointer-events-auto fixed z-[80] w-[340px] rounded-md border border-zinc-500 bg-zinc-950/95 p-3 text-xs text-zinc-100 shadow-lg"
       style={{
         left: pos?.left ?? Math.max(EDGE, anchor.rect.right + GAP),

@@ -34,9 +34,16 @@ import {
   type PhoneIchimoku,
   type PhoneInterval,
   type PhoneMaRibbon,
+  type PhonePatternAlert,
   type PhonePerformance,
   type PhoneSnapshot,
 } from "@/lib/phoneCharts/protocol";
+import { PatternAlertCard } from "./PatternAlertCard";
+import {
+  closePhonePatternAlert,
+  dismissPhonePatternAlertToday,
+  visiblePhonePatternAlerts,
+} from "./patternAlerts";
 import { phoneReadout } from "@/lib/phoneCharts/readout";
 import { snapshotNeedsSync } from "@/lib/phoneCharts/syncRequest";
 
@@ -71,6 +78,7 @@ type SnapshotBody = {
   ma?: PhoneMaRibbon | null;
   ichimoku?: PhoneIchimoku | null;
   performance?: PhonePerformance | null;
+  alerts?: PhonePatternAlert[] | null;
 };
 type PhoneScreen = "chart" | "brief";
 
@@ -117,6 +125,8 @@ export function App() {
   const [ma, setMa] = useState<PhoneMaRibbon | null>(null);
   const [ichimoku, setIchimoku] = useState<PhoneIchimoku | null>(null);
   const [performance, setPerformance] = useState<PhonePerformance | null>(null);
+  const [patternAlerts, setPatternAlerts] = useState<PhonePatternAlert[]>([]);
+  const [alertTick, setAlertTick] = useState(0);
   const [screen, setScreen] = useState<PhoneScreen>(() => readPhoneScreen(storage));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [cloudOn, setCloudOn] = useState(() => readPhoneIchimoku(storage, DEFAULT_INDICATORS.ichimoku.visible));
@@ -146,6 +156,7 @@ export function App() {
         setMa(body.ma ?? null);
         setIchimoku(body.ichimoku ?? null);
         setPerformance(body.performance ?? null);
+        setPatternAlerts(body.alerts ?? []);
       })
       .catch(() => {
         if (!dead) setSnapshot(null);
@@ -159,6 +170,10 @@ export function App() {
   }, []);
 
   const book = useMemo(() => sortBookBySize(snapshot?.book ?? []), [snapshot]);
+  const liveAlerts = useMemo(
+    () => visiblePhonePatternAlerts(patternAlerts, storage),
+    [patternAlerts, storage, alertTick],
+  );
   const names = tab === "book" ? book.map((row) => row.symbol) : (snapshot?.watchlist ?? []);
 
   useEffect(() => {
@@ -246,6 +261,7 @@ export function App() {
           setMa(body.ma ?? null);
           setIchimoku(body.ichimoku ?? null);
           setPerformance(body.performance ?? null);
+          setPatternAlerts(body.alerts ?? []);
           setRefreshing(false);
           return;
         }
@@ -269,6 +285,7 @@ export function App() {
     setMa(body.ma ?? null);
     setIchimoku(body.ichimoku ?? null);
     setPerformance(body.performance ?? null);
+    setPatternAlerts(body.alerts ?? []);
   }, []);
 
   const refreshLiveData = useCallback(async () => {
@@ -566,6 +583,34 @@ export function App() {
           ) : null}
         </div>
       </header>
+      {liveAlerts[0] ? (
+        <PatternAlertCard
+          alert={liveAlerts[0]}
+          remaining={liveAlerts.length}
+          onViewChart={() => {
+            const alert = liveAlerts[0];
+            if (!alert) return;
+            pickSymbol(alert.symbol, "book", false);
+            pickInterval(alert.interval);
+            setPatternsOn(true);
+            writePhonePatterns(storage, true);
+            pickScreen("chart");
+            setAlertTick((tick) => tick + 1);
+          }}
+          onDismissToday={() => {
+            const alert = liveAlerts[0];
+            if (!alert) return;
+            dismissPhonePatternAlertToday(storage, alert.patternId);
+            setAlertTick((tick) => tick + 1);
+          }}
+          onConfirmClose={() => {
+            const alert = liveAlerts[0];
+            if (!alert) return;
+            closePhonePatternAlert(storage, alert.patternId);
+            setAlertTick((tick) => tick + 1);
+          }}
+        />
+      ) : null}
       {screen === "brief" ? (
         <BriefScreen
           snapshot={snapshot}

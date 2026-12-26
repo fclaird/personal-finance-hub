@@ -140,6 +140,21 @@ export type PhonePerformance = {
   periods: Partial<Record<PhonePerfPeriod, PhonePerfSlice>>;
 };
 
+/** Compact Book pattern alert. Prices and percents only — no balances, share counts, or account ids. */
+export type PhonePatternAlert = {
+  patternId: string;
+  symbol: string;
+  interval: "1d" | "1wk";
+  kind: string;
+  formation: string;
+  status: string;
+  direction: string;
+  breakout: number;
+  target: number;
+  targetPct: number;
+  invalidation: number;
+};
+
 export type PhonePush = {
   snapshot: PhoneSnapshot;
   candles: PhoneCandleBook;
@@ -147,6 +162,7 @@ export type PhonePush = {
   ma?: PhoneMaRibbon;
   ichimoku?: PhoneIchimoku;
   performance?: PhonePerformance;
+  alerts?: PhonePatternAlert[];
 };
 
 const PERF_PERIOD_SET = new Set<string>(PHONE_PERF_PERIODS);

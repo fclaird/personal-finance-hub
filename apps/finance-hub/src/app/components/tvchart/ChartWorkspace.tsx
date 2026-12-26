@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 
 import { ChartHelpPopup, useChartHelp } from "@/app/components/tvchart/ChartHelpPopup";
 import { ChartLegend, type ChartGearId } from "@/app/components/tvchart/ChartLegend";
@@ -63,7 +63,9 @@ import {
 } from "@/lib/charts/symbolList";
 import type { ListExtendedBadge, PanelRow } from "@/app/components/tvchart/ChartSidePanel";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
-import { detectChartPatterns } from "@/lib/charts/patterns";
+import { detectChartPatterns, parseChartPatterns, type ChartPattern } from "@/lib/charts/patterns";
+import { PatternBookAlertCard, type PatternBookAlertView } from "@/app/components/tvchart/PatternBookAlertCard";
+import { resolveChartInterval } from "@/lib/charts/intervals";
 
 const RECENT_KEY = "fh.chart.recent.v1";
 
@@ -79,6 +81,7 @@ type CandleResponse = {
 
 export function ChartWorkspace({ ticker }: { ticker: string }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const symbol = resolveChartSymbol(ticker);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState(symbol);
@@ -128,6 +131,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [legendCollapsed, setLegendCollapsed] = useState(false);
   const [spyCandles, setSpyCandles] = useState<ChartCandle[]>([]);
   const [earningsDates, setEarningsDates] = useState<string[]>([]);
+  const [bookAlerts, setBookAlerts] = useState<PatternBookAlertView[]>([]);
+  const [cachedPatterns, setCachedPatterns] = useState<ChartPattern[] | null>(null);
   const help = useChartHelp();
   useEffect(() => {
     documentRef.current = document;
@@ -198,6 +203,14 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   }, []);
 
   useEffect(() => {
+    const intervalParam = resolveChartInterval(searchParams.get("interval") ?? "");
+    if (intervalParam) setInterval(intervalParam);
+    if (searchParams.get("patterns") === "1") {
+      setSettings((current) => ({ ...current, patterns: { visible: true } }));
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
     if (!settingsReady) return;
     const prefs: ChartPrefs = {
       version: CHART_PREFS_VERSION,
@@ -232,6 +245,47 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       })
       .catch(() => setWatchlist([]));
   }, []);
+
+  useEffect(() => {
+    let cancel = false;
+    void fetch("/api/charts/patterns/alerts", { cache: "no-store" })
+      .then((response) => response.json() as Promise<{ ok?: boolean; alerts?: PatternBookAlertView[] }>)
+      .then((body) => {
+        if (!cancel && body.ok) setBookAlerts(body.alerts ?? []);
+      })
+      .catch(() => {
+        if (!cancel) setBookAlerts([]);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!symbol || (interval !== "1d" && interval !== "1wk")) {
+      setCachedPatterns(null);
+      return;
+    }
+    let cancel = false;
+    const query = new URLSearchParams({ symbol, interval });
+    void fetch(`/api/charts/patterns/alerts?${query.toString()}`, { cache: "no-store" })
+      .then((response) => response.json() as Promise<{ ok?: boolean; patterns?: unknown }>)
+      .then((body) => {
+        if (cancel) return;
+        if (!body.ok) {
+          setCachedPatterns(null);
+          return;
+        }
+        const parsed = parseChartPatterns(body.patterns);
+        setCachedPatterns(parsed.length > 0 ? parsed : null);
+      })
+      .catch(() => {
+        if (!cancel) setCachedPatterns(null);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [symbol, interval, candles]);
 
   useEffect(() => {
     if (!symbol) return;
@@ -624,8 +678,9 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   );
   const chartPatterns = useMemo(() => {
     if (!settings.patterns.visible) return [];
+    if (cachedPatterns) return cachedPatterns;
     return detectChartPatterns(displayCandles, interval);
-  }, [displayCandles, interval, settings.patterns.visible]);
+  }, [cachedPatterns, displayCandles, interval, settings.patterns.visible]);
   const expiryGuides = useMemo(() => {
     if (!settings.book.visible || !book) return [];
     const seen = new Set<string>();
@@ -1007,7 +1062,41 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         />
       ) : null}
       {surgeOn ? <MarketSurgeSettingsBar settings={marketSurge} onChange={changeMarketSurge} onHelp={help.toggleFrom} /> : null}
-      <ChartHelpPopup anchor={help.anchor} onClose={help.closeNow} />
+      <ChartHelpPopup
+        anchor={help.anchor}
+        onClose={help.closeNow}
+        onHoverKeep={help.keepHover}
+        onHoverLeave={help.leaveHover}
+      />
+      {bookAlerts[0] ? (
+        <PatternBookAlertCard
+          alert={bookAlerts[0]}
+          remaining={bookAlerts.length}
+          onViewChart={() => {
+            const alert = bookAlerts[0];
+            if (!alert) return;
+            router.push(`/charts/${encodeURIComponent(alert.symbol)}?interval=${encodeURIComponent(alert.interval)}&patterns=1`);
+          }}
+          onDismissToday={() => {
+            const alert = bookAlerts[0];
+            if (!alert) return;
+            void fetch("/api/charts/patterns/alerts", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ patternId: alert.patternId, action: "dismiss-today" }),
+            }).then(() => setBookAlerts((current) => current.filter((item) => item.patternId !== alert.patternId)));
+          }}
+          onConfirmClose={() => {
+            const alert = bookAlerts[0];
+            if (!alert) return;
+            void fetch("/api/charts/patterns/alerts", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ patternId: alert.patternId, action: "confirm-close" }),
+            }).then(() => setBookAlerts((current) => current.filter((item) => item.patternId !== alert.patternId)));
+          }}
+        />
+      ) : null}
       {!symbol ? (
         <SearchLanding recent={recent} onPick={(next) => router.push(`/charts/${encodeURIComponent(next)}`)} />
       ) : (
