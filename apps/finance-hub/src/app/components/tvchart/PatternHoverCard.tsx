@@ -7,6 +7,8 @@ import {
   PATTERN_CARD_HEIGHT,
   PATTERN_CARD_WIDTH,
   applyOverlayOffset,
+  clampOverlayPoint,
+  overlayDragOffset,
   type OverlayOffset,
 } from "@/lib/charts/patternOverlayLayout";
 import type { ChartPattern } from "@/lib/charts/patterns";
@@ -18,6 +20,7 @@ export function PatternHoverCard({
   offset,
   onOffsetChange,
   onHoverChange,
+  onDragChange,
 }: {
   pattern: ChartPattern;
   anchor: { x: number; y: number };
@@ -25,23 +28,32 @@ export function PatternHoverCard({
   offset: OverlayOffset;
   onOffsetChange: (next: OverlayOffset) => void;
   onHoverChange?: (hovering: boolean) => void;
+  onDragChange?: (dragging: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; orig: OverlayOffset } | null>(null);
-  const [pos, setPos] = useState(() =>
-    applyOverlayOffset(
-      placePatternTooltip(anchor, { width: PATTERN_CARD_WIDTH, height: PATTERN_CARD_HEIGHT }, viewport),
+  const [pos, setPos] = useState(() => {
+    const size = { width: PATTERN_CARD_WIDTH, height: PATTERN_CARD_HEIGHT };
+    return applyOverlayOffset(
+      clampOverlayPoint(placePatternTooltip(anchor, size, viewport), size, viewport),
       offset,
-      { width: PATTERN_CARD_WIDTH, height: PATTERN_CARD_HEIGHT },
+      size,
       viewport,
-    ),
-  );
+    );
+  });
   const card = patternHelpCard(pattern);
 
   useEffect(() => {
     const box = ref.current?.getBoundingClientRect();
     const size = { width: box?.width || PATTERN_CARD_WIDTH, height: box?.height || PATTERN_CARD_HEIGHT };
-    setPos(applyOverlayOffset(placePatternTooltip(anchor, size, viewport), offset, size, viewport));
+    setPos(
+      applyOverlayOffset(
+        clampOverlayPoint(placePatternTooltip(anchor, size, viewport), size, viewport),
+        offset,
+        size,
+        viewport,
+      ),
+    );
   }, [anchor, offset, pattern, viewport]);
 
   const forming = card.status !== "Triggered";
@@ -50,10 +62,19 @@ export function PatternHoverCard({
       ref={ref}
       role="tooltip"
       data-pattern-hover-card={pattern.id}
-      className="pointer-events-auto absolute z-40 w-[360px] rounded-md border border-zinc-500 bg-zinc-950/95 p-3.5 text-sm text-zinc-100 shadow-lg"
-      style={{ left: pos.left, top: pos.top, colorScheme: "dark" }}
+      className="pointer-events-auto absolute z-40 w-[360px] overflow-y-auto rounded-md border border-zinc-500 bg-zinc-950/95 p-3.5 text-sm text-zinc-100 shadow-lg"
+      style={{
+        left: pos.left,
+        top: pos.top,
+        maxHeight: Math.max(120, viewport.height - 16),
+        maxWidth: Math.max(160, viewport.width - 16),
+        colorScheme: "dark",
+      }}
       onMouseEnter={() => onHoverChange?.(true)}
-      onMouseLeave={() => onHoverChange?.(false)}
+      onMouseLeave={() => {
+        if (dragRef.current) return;
+        onHoverChange?.(false);
+      }}
       onPointerDown={(event) => event.stopPropagation()}
     >
       <div
@@ -65,20 +86,27 @@ export function PatternHoverCard({
           const handle = event.currentTarget;
           handle.setPointerCapture(event.pointerId);
           dragRef.current = { startX: event.clientX, startY: event.clientY, orig: offset };
+          onHoverChange?.(true);
+          onDragChange?.(true);
         }}
         onPointerMove={(event) => {
           const drag = dragRef.current;
           if (!drag) return;
           event.preventDefault();
           event.stopPropagation();
-          onOffsetChange({
-            dx: drag.orig.dx + (event.clientX - drag.startX),
-            dy: drag.orig.dy + (event.clientY - drag.startY),
-          });
+          onOffsetChange(overlayDragOffset(drag.orig, { x: drag.startX, y: drag.startY }, { x: event.clientX, y: event.clientY }));
         }}
         onPointerUp={(event) => {
           dragRef.current = null;
+          onDragChange?.(false);
           event.currentTarget.releasePointerCapture(event.pointerId);
+        }}
+        onPointerCancel={(event) => {
+          dragRef.current = null;
+          onDragChange?.(false);
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
         }}
       >
         <div className="text-base font-semibold leading-6 text-zinc-50">{card.title}</div>
