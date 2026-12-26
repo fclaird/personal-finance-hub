@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { stableDrawingBook } from "@/lib/phoneCharts/drawings";
-import type { PhoneIchimoku, PhoneMaRibbon, PhonePerformance, PhonePush } from "@/lib/phoneCharts/protocol";
+import type { PhoneIchimoku, PhoneMaRibbon, PhonePatternAlert, PhonePerformance, PhonePush } from "@/lib/phoneCharts/protocol";
 
 /**
  * At most one push per five minutes while the cash session is open.
@@ -46,7 +46,14 @@ export function phoneContentHash(push: PhonePush): string {
   if (ichimoku) payload.ichimoku = ichimoku;
   const performance = stablePerformance(push.performance);
   if (performance) payload.performance = performance;
+  const alerts = stableAlerts(push.alerts);
+  if (alerts) payload.alerts = alerts;
   return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+}
+
+function stableAlerts(alerts: PhonePatternAlert[] | undefined): PhonePatternAlert[] | null {
+  if (!alerts || alerts.length === 0) return null;
+  return alerts;
 }
 
 function stablePerformance(performance: PhonePerformance | undefined): PhonePerformance | null {

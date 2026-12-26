@@ -1,7 +1,7 @@
 "use client";
 
 import { patternSignalCard } from "@/lib/charts/patternHelp";
-import { isBearishPattern, type ChartPattern } from "@/lib/charts/patterns";
+import { patternIsBearish, type ChartPattern } from "@/lib/charts/patterns";
 
 export function PatternSignalCard({
   pattern,
@@ -11,7 +11,7 @@ export function PatternSignalCard({
   onDismiss: () => void;
 }) {
   const card = patternSignalCard(pattern);
-  const bearish = isBearishPattern(pattern.kind);
+  const bearish = patternIsBearish(pattern);
   return (
     <div
       role="alertdialog"

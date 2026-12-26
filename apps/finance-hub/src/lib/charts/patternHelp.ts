@@ -1,11 +1,12 @@
 import { formatPx } from "@/lib/charts/format";
 import {
-  isBearishPattern,
   PATTERN_FIT_GEOMETRY_WEIGHT,
   PATTERN_FIT_RECENCY_WEIGHT,
   PATTERN_FIT_VOLUME_WEIGHT,
   patternBadgeLabel,
+  patternDirection,
   patternFitScore,
+  patternIsBearish,
   patternLabel,
   type ChartPattern,
   type PatternKind,
@@ -17,7 +18,11 @@ import type { ChartTime } from "@/lib/charts/types";
 export type PatternBias =
   | "Bullish continuation"
   | "Bullish reversal"
-  | "Bearish reversal";
+  | "Bearish reversal"
+  | "Bearish continuation"
+  | "Neutral while forming"
+  | "Bullish breakout"
+  | "Bearish breakout";
 
 export type PatternHelpSection = {
   title: string;
@@ -27,7 +32,7 @@ export type PatternHelpSection = {
 export type PatternHelpCard = {
   title: string;
   bias: PatternBias;
-  status: "Forming" | "Triggered";
+  status: "Developing" | "Forming" | "Triggered";
   score: string;
   fit: string;
   why: string;
@@ -44,6 +49,12 @@ const BIAS: Record<PatternKind, PatternBias> = {
   "inverse-head-shoulders": "Bullish reversal",
   "double-top": "Bearish reversal",
   "double-bottom": "Bullish reversal",
+  "ascending-triangle": "Bullish continuation",
+  "descending-triangle": "Bearish continuation",
+  "symmetrical-triangle": "Neutral while forming",
+  "bull-flag": "Bullish continuation",
+  "bear-flag": "Bearish continuation",
+  "flat-base": "Neutral while forming",
 };
 
 const VOLUME_PLAIN: Record<string, string> = {
@@ -55,16 +66,27 @@ const VOLUME_PLAIN: Record<string, string> = {
 
 export const PATTERN_FIT_DISCLAIMER = "This is a shape-fit score, not a guaranteed win rate.";
 
-export function patternBias(kind: PatternKind): PatternBias {
+export function patternBias(kind: PatternKind, pattern?: Pick<ChartPattern, "kind" | "direction" | "status" | "target" | "breakout">): PatternBias {
+  if (pattern && (kind === "symmetrical-triangle" || kind === "flat-base")) {
+    const direction = patternDirection({ ...pattern, kind });
+    if (direction === "bullish") return "Bullish breakout";
+    if (direction === "bearish") return "Bearish breakout";
+    return "Neutral while forming";
+  }
   return BIAS[kind];
 }
 
-export function patternHelpTitle(kind: PatternKind): string {
-  return `${patternLabel(kind)} · ${patternBias(kind)}`;
+export function patternHelpTitle(
+  kind: PatternKind,
+  pattern?: Pick<ChartPattern, "kind" | "direction" | "status" | "target" | "breakout">,
+): string {
+  return `${patternLabel(kind)} · ${patternBias(kind, pattern)}`;
 }
 
-export function patternStatusLabel(status: PatternStatus): "Forming" | "Triggered" {
-  return status === "triggered" ? "Triggered" : "Forming";
+export function patternStatusLabel(status: PatternStatus): "Developing" | "Forming" | "Triggered" {
+  if (status === "triggered") return "Triggered";
+  if (status === "developing") return "Developing";
+  return "Forming";
 }
 
 export function patternScoreText(score: number): string {
@@ -156,6 +178,55 @@ export function patternWhyDrawn(pattern: ChartPattern): string {
     ];
     return bits.filter(Boolean).join(" ");
   }
+  if (
+    pattern.kind === "ascending-triangle" ||
+    pattern.kind === "descending-triangle" ||
+    pattern.kind === "symmetrical-triangle"
+  ) {
+    const highs = pattern.pivots.filter((pivot) => pivot.kind === "high");
+    const lows = pattern.pivots.filter((pivot) => pivot.kind === "low");
+    const firstHigh = highs[0];
+    const lastHigh = highs[highs.length - 1];
+    const firstLow = lows[0];
+    const lastLow = lows[lows.length - 1];
+    const bits = [
+      pattern.kind === "ascending-triangle"
+        ? `Flat resistance near ${pivotText(firstHigh)} with later tests around ${pivotText(lastHigh)}. Rising support runs from ${pivotText(firstLow)} to ${pivotText(lastLow)}.`
+        : pattern.kind === "descending-triangle"
+          ? `Flat support near ${pivotText(firstLow)} with later tests around ${pivotText(lastLow)}. Falling resistance runs from ${pivotText(firstHigh)} to ${pivotText(lastHigh)}.`
+          : `Falling resistance from ${pivotText(firstHigh)} to ${pivotText(lastHigh)} and rising support from ${pivotText(firstLow)} to ${pivotText(lastLow)} converge as the coil tightens.`,
+      `The range contracted in log-price space into the apex, with ${highs.length} resistance touch${highs.length === 1 ? "" : "es"} and ${lows.length} support touch${lows.length === 1 ? "" : "es"}.`,
+      volume,
+    ];
+    return bits.filter(Boolean).join(" ");
+  }
+  if (pattern.kind === "bull-flag" || pattern.kind === "bear-flag") {
+    const poleStart = pattern.pivots[0];
+    const poleEnd = pattern.pivots[1];
+    const flagHigh = pattern.pivots[2];
+    const flagLow = pattern.pivots[3];
+    const pole =
+      poleStart && poleEnd ? pct(Math.abs(poleEnd.price - poleStart.price), poleStart.price) : null;
+    const bits = [
+      pattern.kind === "bull-flag"
+        ? `Flagpole ran from ${pivotText(poleStart)} to ${pivotText(poleEnd)}. The flag then drifted in a tight channel between ${pivotText(flagHigh)} and ${pivotText(flagLow)}.`
+        : `Flagpole dropped from ${pivotText(poleStart)} to ${pivotText(poleEnd)}. The flag then drifted in a tight channel between ${pivotText(flagLow)} and ${pivotText(flagHigh)}.`,
+      pole ? `The pole measured ${pole} in price.` : null,
+      volume,
+    ];
+    return bits.filter(Boolean).join(" ");
+  }
+  if (pattern.kind === "flat-base") {
+    const high = pattern.pivots.find((pivot) => pivot.kind === "high") ?? pattern.pivots[0];
+    const low = pattern.pivots.find((pivot) => pivot.kind === "low") ?? pattern.pivots[1];
+    const depth = high && low && high.price > 0 ? pct(high.price - low.price, high.price) : null;
+    const bits = [
+      `Horizontal box with resistance near ${pivotText(high)} and support near ${pivotText(low)}.`,
+      depth ? `The base depth is ${depth} of the ceiling, inside the 15–20% log-price cap.` : null,
+      volume,
+    ];
+    return bits.filter(Boolean).join(" ");
+  }
   const first = pattern.pivots[0];
   const neck = pattern.pivots[1];
   const second = pattern.pivots[2];
@@ -188,15 +259,34 @@ export function patternWhyDrawn(pattern: ChartPattern): string {
     .join(" ");
 }
 
+function breakoutLineName(kind: PatternKind): string {
+  if (kind === "cup-handle") return "rim";
+  if (kind === "ascending-triangle" || kind === "flat-base" || kind === "bull-flag" || kind === "symmetrical-triangle") {
+    return "breakout line";
+  }
+  if (kind === "descending-triangle" || kind === "bear-flag") return "breakout line";
+  return "neckline";
+}
+
 export function patternExpects(pattern: ChartPattern): string {
-  const bearish = isBearishPattern(pattern.kind);
+  const bias = patternDirection(pattern);
   const forming = pattern.status !== "triggered";
   const trigger = px(pattern.breakout);
   const target = patternTargetHelpText(pattern);
   const fail = px(pattern.invalidation);
+  const line = breakoutLineName(pattern.kind);
+  if (pattern.status === "developing") {
+    const next = pattern.nextHint?.trim();
+    return next
+      ? `${next} The measured-move target is ${target} if the setup completes and confirms.`
+      : `This setup is still developing. A candle closing past the yellow dashed ${line} at ${trigger} is what confirms it. The measured-move target is ${target}. The setup fails at ${fail}.`;
+  }
+  if (bias === "neutral") {
+    return `This coil is still forming and has no direction yet. A candle closing above the yellow dashed ${line} at ${trigger} confirms a bullish breakout; a close below ${fail} confirms a bearish breakout. Either close is what flips Forming to Triggered. Acting before that close is anticipating a Forming setup. Standard confirmation waits for a close past the breakout line, or a retest of it afterward. The measured-move target is ${target} if the upside break comes first. The setup fails back through the opposite side of the range.`;
+  }
+  const bearish = patternIsBearish(pattern);
   const direction = bearish ? "a downside move" : "an upside move";
   const closeSide = bearish ? "below" : "above";
-  const line = pattern.kind === "cup-handle" ? "rim" : "neckline";
   const confirm = `A candle closing ${closeSide} the yellow dashed ${line} at ${trigger} is what confirms the breakout and flips Forming to Triggered.`;
   const timing =
     "Acting before that close is anticipating a Forming setup. Standard confirmation waits for a close past the neckline, or a retest of it afterward.";
@@ -248,7 +338,7 @@ export function patternSignalCard(pattern: ChartPattern): PatternSignalCard {
   return {
     kicker: "NEW SIGNAL",
     formation: patternLabel(pattern.kind),
-    direction: patternBias(pattern.kind),
+    direction: patternBias(pattern.kind, pattern),
     breakoutLabel: pattern.kind === "cup-handle" ? "Rim / breakout" : "Breakout",
     breakout: px(pattern.breakout),
     target: patternTargetHelpText(pattern),
@@ -308,8 +398,8 @@ export function dismissPatternAlert(id: string): void {
 
 export function patternHelpCard(pattern: ChartPattern): PatternHelpCard {
   return {
-    title: patternHelpTitle(pattern.kind),
-    bias: patternBias(pattern.kind),
+    title: patternHelpTitle(pattern.kind, pattern),
+    bias: patternBias(pattern.kind, pattern),
     status: patternStatusLabel(pattern.status),
     score: patternScoreText(pattern.score),
     fit: patternFitScore(pattern.score),

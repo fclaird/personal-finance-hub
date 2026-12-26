@@ -34,7 +34,7 @@ export function PatternHoverCard({
     );
   }, [anchor, pattern, viewport]);
 
-  const forming = card.status === "Forming";
+  const forming = card.status !== "Triggered";
   return (
     <div
       ref={ref}

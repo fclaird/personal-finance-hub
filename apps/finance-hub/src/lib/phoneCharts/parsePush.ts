@@ -18,6 +18,7 @@ import {
   type PhonePerfPeriod,
   type PhonePerfPoint,
   type PhonePerfSlice,
+  type PhonePatternAlert,
   type PhonePerformance,
   type PhonePush,
   type PhoneQuote,
@@ -195,6 +196,7 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
   const ma = parseMa(body.ma);
   const ichimoku = parsePhoneIchimoku(body.ichimoku);
   const performance = parsePhonePerformance(body.performance);
+  const alerts = parsePhonePatternAlerts(body.alerts);
   return {
     snapshot,
     candles,
@@ -202,7 +204,41 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
     ...(ma ? { ma } : {}),
     ...(ichimoku ? { ichimoku } : {}),
     ...(performance ? { performance } : {}),
+    ...(alerts ? { alerts } : {}),
   };
+}
+
+export function parsePhonePatternAlerts(raw: unknown): PhonePatternAlert[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: PhonePatternAlert[] = [];
+  for (const item of raw.slice(0, 20)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    const symbol = typeof row.symbol === "string" ? phoneSymbol(row.symbol) : null;
+    const interval = row.interval === "1wk" ? "1wk" : row.interval === "1d" ? "1d" : null;
+    const patternId = typeof row.patternId === "string" && row.patternId.trim() ? row.patternId.trim() : null;
+    const breakout = num(row.breakout);
+    const target = num(row.target);
+    const targetPct = num(row.targetPct);
+    const invalidation = num(row.invalidation);
+    if (!symbol || !interval || !patternId || breakout == null || target == null || targetPct == null || invalidation == null) {
+      continue;
+    }
+    out.push({
+      patternId,
+      symbol,
+      interval,
+      kind: typeof row.kind === "string" ? row.kind : "",
+      formation: typeof row.formation === "string" ? row.formation : "",
+      status: typeof row.status === "string" ? row.status : "",
+      direction: typeof row.direction === "string" ? row.direction : "",
+      breakout,
+      target,
+      targetPct,
+      invalidation,
+    });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 function parsePerfPoint(raw: unknown): PhonePerfPoint | null {

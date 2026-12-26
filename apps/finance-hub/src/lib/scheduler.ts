@@ -15,6 +15,7 @@ import { maybeSyncBookForwardSnapsOnSchedulerTick } from "@/lib/dividends/bookFo
 import { maybeSyncRealEstateMonthly } from "@/lib/realEstate/monthly";
 import { abortGlanceWarm, glanceWarmIsRunning, warmGlanceCache } from "@/lib/terminal/glanceCache";
 import { runPhoneChartsTick } from "@/lib/phoneCharts/tick";
+import { maybeScanBookChartPatternsOnSchedulerTick } from "@/lib/charts/patternScanScheduler";
 
 type SchedulerState = {
   started: boolean;
@@ -214,6 +215,7 @@ async function productionTick(s: SchedulerState): Promise<void> {
       logError("scheduler_real_estate_failed", e),
     );
     void runPhoneChartsTick().catch((e) => logError("scheduler_phone_sync_failed", e));
+    void maybeScanBookChartPatternsOnSchedulerTick().catch((e) => logError("scheduler_chart_pattern_scan_failed", e));
     const now = Date.now();
     const walBytes = readWalFileBytes(getDbPath());
     if (shouldCheckpointWal(now, s.lastCheckpointAt ?? 0, WAL_CHECKPOINT_INTERVAL_MS, walBytes)) {

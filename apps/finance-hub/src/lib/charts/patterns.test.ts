@@ -17,7 +17,14 @@ import {
   patternReadout,
   serializeChartPatterns,
 } from "@/lib/charts/patterns";
-import { cupHandleFixture, doubleFixture, headShouldersFixture } from "@/lib/charts/patternFixtures";
+import {
+  cupHandleFixture,
+  doubleFixture,
+  flagFixture,
+  flatBaseFixture,
+  headShouldersFixture,
+  triangleFixture,
+} from "@/lib/charts/patternFixtures";
 import type { ChartCandle } from "@/lib/charts/types";
 
 function isoDay(day: number): string {
@@ -133,7 +140,7 @@ describe("cup and handle", () => {
 
   it("keeps textbook score and rim gates while allowing a deep high-beta rounded cup", () => {
     assert.equal(CUP_MAX_DEPTH, 0.8);
-    assert.equal(CUP_MAX_HANDLE, 0.25);
+    assert.equal(CUP_MAX_HANDLE, 0.35);
     assert.equal(CUP_MAX_RIM_GAP, 0.05);
     assert.equal(PATTERN_MIN_SCORE, 0.78);
     assert.equal(PATTERN_MIN_SCORE_CUP_HS, 0.78);
@@ -141,7 +148,11 @@ describe("cup and handle", () => {
     assert.equal(found[0]?.kind, "cup-handle");
     assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE);
     assert.equal(detectChartPatterns(cupHandleFixture({ depth: 85 }), "1d").some((pattern) => pattern.kind === "cup-handle"), false);
-    assert.equal(detectChartPatterns(cupHandleFixture({ handlePull: 28 }), "1d").some((pattern) => pattern.kind === "cup-handle"), false);
+    assert.equal(detectChartPatterns(cupHandleFixture({ handlePull: 40 }), "1d").some((pattern) => pattern.kind === "cup-handle"), false);
+    const highBetaHandle = detectChartPatterns(cupHandleFixture({ depth: 55, handlePull: 30 }), "1d");
+    assert.equal(highBetaHandle[0]?.kind, "cup-handle");
+    assert.ok((highBetaHandle[0]?.score ?? 0) >= PATTERN_MIN_SCORE);
+    assert.ok(Math.abs((highBetaHandle[0]?.invalidation ?? 0) - (highBetaHandle[0]?.pivots[3]?.price ?? 0)) < 0.05);
   });
 
   it("detects a PLTR-style deep rounded base with a tight handle", () => {
@@ -243,7 +254,10 @@ describe("head and shoulders", () => {
   it("rejects head and shoulders whose shoulders or neckline exceed the textbook caps", () => {
     assert.equal(HS_MAX_SHOULDER_GAP, 0.055);
     assert.equal(HS_MAX_NECK_SLOPE, 0.38);
-    assert.deepEqual(detectChartPatterns(headShouldersFixture({ loose: true }), "1d"), []);
+    assert.equal(
+      detectChartPatterns(headShouldersFixture({ loose: true }), "1d").some((pattern) => pattern.kind === "head-shoulders"),
+      false,
+    );
   });
 
   it("detects inverse head and shoulders and a neckline break", () => {
@@ -388,6 +402,106 @@ describe("double top and double bottom", () => {
   });
 });
 
+describe("triangles, flags, and flat bases", () => {
+  it("detects an ascending triangle with flat resistance and rising lows", () => {
+    const found = detectChartPatterns(triangleFixture(), "1d");
+    assert.equal(found[0]?.kind, "ascending-triangle");
+    const pattern = found[0]!;
+    assert.ok(pattern.score >= PATTERN_MIN_SCORE);
+    assert.equal(pattern.confidence, "high");
+    assert.equal(pattern.direction, "bullish");
+    assert.equal(pattern.drawStyle, "straight");
+    assert.ok((pattern.boundaries?.length ?? 0) >= 2);
+    assert.ok(pattern.target > pattern.breakout);
+    assert.match(patternReadout(pattern), /Ascending Triangle · Forming · Target/);
+  });
+
+  it("detects a descending triangle and a downside trigger", () => {
+    const forming = detectChartPatterns(triangleFixture({ kind: "descending" }), "1d");
+    assert.equal(forming[0]?.kind, "descending-triangle");
+    assert.equal(forming[0]?.status, "forming");
+    const triggered = detectChartPatterns(triangleFixture({ kind: "descending", breakout: true }), "1d");
+    assert.equal(triggered[0]?.kind, "descending-triangle");
+    assert.equal(triggered[0]?.status, "triggered");
+    assert.ok((triggered[0]?.target ?? 0) < (triggered[0]?.breakout ?? 0));
+  });
+
+  it("detects a symmetrical VCP coil that stays neutral until a breakout close", () => {
+    const forming = detectChartPatterns(triangleFixture({ kind: "symmetrical" }), "1d");
+    assert.equal(forming[0]?.kind, "symmetrical-triangle");
+    assert.equal(forming[0]?.direction, "neutral");
+    assert.ok((forming[0]?.contractionArc?.length ?? 0) >= 6);
+    const triggered = detectChartPatterns(triangleFixture({ kind: "symmetrical", breakout: true }), "1d");
+    assert.equal(triggered[0]?.kind, "symmetrical-triangle");
+    assert.equal(triggered[0]?.status, "triggered");
+    assert.equal(triggered[0]?.direction, "bullish");
+  });
+
+  it("detects a weekly ascending triangle using the shorter week-length gate", () => {
+    const found = detectChartPatterns(triangleFixture({ weekly: true }), "1wk");
+    assert.equal(found[0]?.kind, "ascending-triangle");
+    assert.equal(found[0]?.interval, "1wk");
+    assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE);
+  });
+
+  it("detects bull and bear flags after a sharp log-price pole", () => {
+    const bull = detectChartPatterns(flagFixture(), "1d");
+    assert.equal(bull[0]?.kind, "bull-flag");
+    assert.ok((bull[0]?.score ?? 0) >= PATTERN_MIN_SCORE);
+    assert.equal(bull[0]?.direction, "bullish");
+    const bear = detectChartPatterns(flagFixture({ bear: true, breakout: true }), "1d");
+    assert.equal(bear[0]?.kind, "bear-flag");
+    assert.equal(bear[0]?.status, "triggered");
+    assert.ok((bear[0]?.target ?? 0) < (bear[0]?.breakout ?? 0));
+  });
+
+  it("detects a flat base / horizontal box with dry-up volume", () => {
+    const found = detectChartPatterns(flatBaseFixture(), "1d");
+    assert.equal(found[0]?.kind, "flat-base");
+    assert.equal(found[0]?.direction, "neutral");
+    assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE);
+    const depth = Math.log(found[0]!.breakout / found[0]!.invalidation);
+    assert.ok(depth <= Math.log(1.2) + 0.01);
+    const triggered = detectChartPatterns(flatBaseFixture({ breakout: true }), "1d");
+    assert.equal(triggered[0]?.kind, "flat-base");
+    assert.equal(triggered[0]?.status, "triggered");
+    assert.equal(triggered[0]?.direction, "bullish");
+  });
+
+  it("keeps a v2 triangle that later closed through invalidation, tagged historical", () => {
+    const bars = triangleFixture({ breakout: true });
+    const live = detectChartPatterns(bars, "1d");
+    assert.equal(live[0]?.kind, "ascending-triangle");
+    const invalidation = live[0]!.invalidation;
+    const crashed = bars.concat([
+      candle(bars.length, invalidation - 3.2, { high: invalidation - 2.4, low: invalidation - 3.6, volume: 1_900_000 }),
+      candle(bars.length + 1, live[0]!.breakout + 0.6, { volume: 1_100_000 }),
+    ]);
+    const found = detectChartPatterns(crashed, "1d");
+    const historical = found.find((pattern) => pattern.kind === "ascending-triangle");
+    assert.ok(historical);
+    assert.equal(historical!.invalidatedAfter, true);
+    assert.equal(historical!.freshSignal, false);
+    assert.match(patternReadout(historical!), /Broke Inv \(Historical\)/);
+  });
+
+  it("marks a fresh v2 flag trigger inside five daily bars", () => {
+    const fresh = detectChartPatterns(flagFixture({ breakout: true }), "1d")[0]!;
+    assert.equal(fresh.kind, "bull-flag");
+    assert.equal(fresh.status, "triggered");
+    assert.equal(fresh.freshSignal, true);
+    assert.ok((fresh.barsSinceTrigger ?? 99) < 5);
+  });
+
+  it("marks a v2 measured-move target as reached without flipping the projected percent", () => {
+    const found = detectChartPatterns(triangleFixture({ reached: true }), "1d");
+    assert.equal(found[0]?.kind, "ascending-triangle");
+    assert.equal(found[0]?.targetReached, true);
+    assert.ok((found[0]?.targetPct ?? 0) > 0);
+    assert.match(patternReadout(found[0]!), /Target Hit \(Historical\)/);
+  });
+});
+
 describe("strict noise gate", () => {
   it("returns no patterns on flat, choppy, or random series", () => {
     assert.deepEqual(detectChartPatterns(flatSeries(180), "1d"), []);
@@ -424,6 +538,24 @@ describe("strict noise gate", () => {
   });
 });
 
+describe("developing forward-looking formations", () => {
+  it("marks a cup with a nascent handle as developing and explains the next close", () => {
+    const bars = cupHandleFixture();
+    const cut = bars.slice(0, bars.length - 10);
+    const found = detectChartPatterns(cut, "1d");
+    const developing = found.find((pattern) => pattern.status === "developing");
+    assert.ok(developing, "truncated cup path should surface a developing setup");
+    assert.equal(developing!.stage, "developing");
+    assert.match(developing!.nextHint ?? "", /close|confirm|fail|handle|bottom|neckline/i);
+  });
+
+  it("keeps a completed forming cup ahead of a developing partial", () => {
+    const found = detectChartPatterns(cupHandleFixture(), "1d");
+    assert.equal(found[0]?.kind, "cup-handle");
+    assert.notEqual(found[0]?.status, "developing");
+  });
+});
+
 describe("serializable pattern model", () => {
   it("round-trips a detected pattern through JSON and drops a low score", () => {
     const found = detectChartPatterns(cupHandleFixture(), "1d");
@@ -432,6 +564,9 @@ describe("serializable pattern model", () => {
     assert.equal(restored.length, found.length);
     assert.equal(restored[0]?.kind, found[0]?.kind);
     assert.equal(restored[0]?.target, found[0]?.target);
+    const developing = parseChartPatterns([{ ...found[0], status: "developing", nextHint: "Wait for the handle." }]);
+    assert.equal(developing[0]?.status, "developing");
+    assert.equal(developing[0]?.nextHint, "Wait for the handle.");
     assert.deepEqual(parseChartPatterns([{ ...found[0], score: 0.5, confidence: "low" }]), []);
   });
 });
