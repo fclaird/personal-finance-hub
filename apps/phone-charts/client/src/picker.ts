@@ -1,7 +1,7 @@
 import { PICKER_INTERVALS } from "@/lib/charts/intervals";
 import { isPhoneInterval, type PhoneInterval } from "@/lib/phoneCharts/protocol";
 
-export type PhonePickerId = "ticker" | "timeframe" | null;
+export type PhonePickerId = "ticker" | "timeframe" | "views" | null;
 
 export const PHONE_PICKER_INTERVALS = PICKER_INTERVALS.filter(
   (item): item is (typeof PICKER_INTERVALS)[number] & { id: PhoneInterval } => isPhoneInterval(item.id),

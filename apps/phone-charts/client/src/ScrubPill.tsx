@@ -13,6 +13,7 @@ export function ScrubPill({
   onCommit,
   onTap,
   onHorizontalStep,
+  wheelPlacement = "down",
 }: {
   label: string;
   options: readonly ScrubOption[];
@@ -21,9 +22,12 @@ export function ScrubPill({
   onCommit: (id: string) => void;
   onTap: () => void;
   onHorizontalStep?: (step: -1 | 1) => void;
+  wheelPlacement?: "down" | "up";
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const [wheelBox, setWheelBox] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
   const activeRef = useRef(0);
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipTap = useRef(false);
@@ -53,6 +57,14 @@ export function ScrubPill({
     current.scrubbing = true;
     activeRef.current = current.index;
     setActive(current.index);
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (rect) {
+      setWheelBox(
+        wheelPlacement === "up"
+          ? { left: rect.left, bottom: window.innerHeight - rect.top + 6 }
+          : { left: rect.left, top: rect.bottom + 6 },
+      );
+    }
     setOpen(true);
   }
 
@@ -125,6 +137,7 @@ export function ScrubPill({
   return (
     <span className="scrub-anchor">
       <button
+        ref={buttonRef}
         type="button"
         className="bubble"
         data-testid={testId}
@@ -146,7 +159,22 @@ export function ScrubPill({
         {label}
       </button>
       {open ? (
-        <div className="scrub-wheel" role="listbox" data-testid={`${testId}-wheel`} aria-label={label}>
+        <div
+          className={wheelPlacement === "up" ? "scrub-wheel up" : "scrub-wheel"}
+          role="listbox"
+          data-testid={`${testId}-wheel`}
+          aria-label={label}
+          style={
+            wheelBox
+              ? {
+                  position: "fixed",
+                  left: wheelBox.left,
+                  top: wheelBox.top,
+                  bottom: wheelBox.bottom,
+                }
+              : undefined
+          }
+        >
           {options.map((item, index) => (
             <div key={item.id} className={index === active ? "scrub-option on" : "scrub-option"} role="option" aria-selected={index === active}>
               <span>{item.label}</span>

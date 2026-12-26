@@ -15,6 +15,8 @@ import {
   phoneOverlayAutoscale,
   type PhoneIchimokuView,
 } from "./ichimokuView";
+import { phoneBasicCloudOn, phoneHomilySuiteOn, phoneVolHoleOn, type PhoneCloudMode } from "./cloudMode";
+import { buildPhoneHomilyView } from "./homilyView";
 import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT } from "@/lib/charts/palette";
 import { COST_BASIS_COLOR } from "@/lib/charts/costBasis";
 import { extendedHoursLine } from "@/lib/charts/extendedHoursLine";
@@ -29,7 +31,16 @@ import {
   volumeProfile,
 } from "@/lib/charts/volumeProfile";
 import { paintCloud, paintDrawings, paintProfile, type Projector } from "@/app/components/tvchart/paintOverlay";
+import { paintBbeRibbon, paintChipDistribution, paintHvnRays, paintSqueezeZones } from "@/app/components/tvchart/paintHomily";
 import { paintPatterns } from "@/app/components/tvchart/paintPatterns";
+import {
+  HOMILY_GCAND_BEAR,
+  HOMILY_GCAND_BULL,
+  HOMILY_GCAND_TURN_DOWN,
+  HOMILY_GCAND_TURN_UP,
+} from "@/lib/charts/homily/palette";
+import type { GcandColor } from "@/lib/charts/homily/bbe";
+import type { HomilySuite } from "@/lib/charts/homily/suite";
 import { detectChartPatterns, patternReadout } from "@/lib/charts/patterns";
 import { ChartWatermark } from "@/app/components/tvchart/ChartWatermark";
 import type { PhoneCost, PhoneLine, PhoneQuote } from "@/lib/phoneCharts/protocol";
@@ -58,7 +69,7 @@ export function ChartPane({
   desktopDrawings,
   ma,
   ichimoku,
-  cloudOn,
+  cloudMode,
   volOn,
   strikesOn,
   patternsOn,
@@ -76,7 +87,7 @@ export function ChartPane({
   desktopDrawings: readonly Drawing[];
   ma: PhoneMaRibbon | null;
   ichimoku: PhoneIchimoku | null;
-  cloudOn: boolean;
+  cloudMode: PhoneCloudMode;
   volOn: boolean;
   strikesOn: boolean;
   patternsOn: boolean;
@@ -98,7 +109,8 @@ export function ChartPane({
   const axisTouchRef = useRef<{ resetSeries(): void } | null>(null);
   const profileRef = useRef<ReturnType<typeof volumeProfile>>([]);
   const ichimokuRef = useRef<PhoneIchimokuView | null>(null);
-  const cloudOnRef = useRef(cloudOn);
+  const homilyRef = useRef<HomilySuite | null>(null);
+  const cloudModeRef = useRef(cloudMode);
   const patternsOnRef = useRef(patternsOn);
   const ichimokuSettingsRef = useRef(resolvePhoneIchimoku(ichimoku));
   const patterns = useMemo(() => {
@@ -117,7 +129,7 @@ export function ChartPane({
   desktopRef.current = desktopDrawings;
   volOnRef.current = volOn;
   strikesOnRef.current = strikesOn;
-  cloudOnRef.current = cloudOn;
+  cloudModeRef.current = cloudMode;
   patternsOnRef.current = patternsOn;
   patternsRef.current = patterns;
   ichimokuSettingsRef.current = resolvePhoneIchimoku(ichimoku);
@@ -255,7 +267,12 @@ export function ChartPane({
     }
     const ichi = buildPhoneIchimokuView(bars, interval, ichimoku);
     ichimokuRef.current = ichi;
-    bag.series.setData(ichi.candleData as never);
+    const homily = buildPhoneHomilyView(bars, cloudMode);
+    homilyRef.current = homily;
+    const basicCloud = phoneBasicCloudOn(cloudMode);
+    bag.series.setData(
+      (phoneHomilySuiteOn(cloudMode) ? gcandCandleData(ichi.candleData, homily?.gcand ?? null) : ichi.candleData) as never,
+    );
     const closes = bars.map((bar) => bar.close);
     const ribbon = ma && ma.lines.length > 0 ? ma.lines : DEFAULT_INDICATORS.ma;
     const master = ma ? ma.visible : true;
@@ -286,20 +303,23 @@ export function ChartPane({
         autoscaleInfoProvider: phoneOverlayAutoscale,
       });
     }
-    applyIchimokuLines(bag, ichi, cloudOn);
+    applyIchimokuLines(bag, ichi, basicCloud);
     placePhoneLines(bag, strikesOn ? lines : [], hostRef.current?.clientHeight ?? 0);
     syncPhoneGuides(bag, strikesOn ? cost : null, quote, interval, hostRef.current?.clientHeight ?? 0);
     const count = bars.length;
-    const key = `${count}:${String(bars[0]?.time)}:${String(bars[count - 1]?.time)}:${cloudOn ? ichi.settings.displacement : 0}:${volOn ? 1 : 0}`;
+    const key = `${count}:${String(bars[0]?.time)}:${String(bars[count - 1]?.time)}:${basicCloud ? ichi.settings.displacement : 0}:${volOn ? 1 : 0}:${cloudMode}:${patternsOn ? 1 : 0}`;
     const host = hostRef.current;
     const chartWidth = host?.clientWidth ?? 0;
     const plotWidth = bag.chart.timeScale().width();
     const spacing = bag.chart.timeScale().options().barSpacing;
     const paddingPx = volOn ? profilePlotPaddingPx(chartWidth, plotWidth) : 0;
-    bag.chart.timeScale().applyOptions({ rightOffsetPixels: paddingPx });
+    bag.chart.timeScale().applyOptions({
+      rightOffset: patternsOn ? 12 : 4,
+      rightOffsetPixels: paddingPx,
+    });
     if (fitKey.current !== key) {
       fitKey.current = key;
-      const ahead = cloudOn ? Math.max(4, ichi.settings.displacement) : 4;
+      const ahead = basicCloud ? Math.max(4, ichi.settings.displacement) : 4;
       bag.chart.timeScale().setVisibleLogicalRange(
         initialChartVisibleRange({
           barCount: count,
@@ -320,7 +340,7 @@ export function ChartPane({
       if (range) setProfile(volumeProfile(visibleCandleSlice(bars, range.from, range.to), visibleProfileBinCount(host?.clientHeight ?? 0)));
     }
     paintRef.current();
-  }, [ready, bars, dailyBars, interval, seriesKey, smaOn, lines, ma, ichimoku, cloudOn, cost, quote, volOn, strikesOn]);
+  }, [ready, bars, dailyBars, interval, seriesKey, smaOn, lines, ma, ichimoku, cloudMode, cost, quote, volOn, strikesOn, patternsOn]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -350,8 +370,19 @@ export function ChartPane({
     const projector = makeProjector(bag, width, height, barsRef.current, intervalRef.current);
     if (volOnRef.current) paintProfile(ctx, profileRef.current, CANDLE_UP, CANDLE_DOWN, projector, { up: true, down: true });
     const ichi = ichimokuRef.current;
-    if (ichi && phoneIchimokuCloudOn(ichimokuSettingsRef.current, cloudOnRef.current)) {
-      paintCloud(ctx, ichi.cloud, makeTimeProjector(bag, width, height));
+    const mode = cloudModeRef.current;
+    const timeProjector = makeTimeProjector(bag, width, height);
+    if (ichi && phoneBasicCloudOn(mode) && phoneIchimokuCloudOn(ichimokuSettingsRef.current, true)) {
+      paintCloud(ctx, ichi.cloud, timeProjector);
+    }
+    const homily = homilyRef.current;
+    if (homily && phoneVolHoleOn(mode)) {
+      if (homily.ribbon) paintBbeRibbon(ctx, homily.ribbon, barsRef.current.map((bar) => bar.time), timeProjector);
+      if (homily.squeeze.length > 0) paintSqueezeZones(ctx, homily.squeeze, timeProjector);
+    }
+    if (homily && phoneHomilySuiteOn(mode)) {
+      if (homily.hvn.length > 0) paintHvnRays(ctx, homily.hvn, timeProjector);
+      if (homily.cyq) paintChipDistribution(ctx, homily.cyq, timeProjector);
     }
     if (desktopRef.current.length > 0) paintDrawings(ctx, drawingsOnChart(desktopRef.current), null, projector);
     if (patternsOnRef.current && patternsRef.current.length > 0) {
@@ -443,7 +474,7 @@ export function ChartPane({
   }, [ready]);
 
   return (
-    <div ref={hostRef} className="stage" data-testid="chart">
+    <div ref={hostRef} className="stage" data-testid="chart" data-cloud-mode={cloudMode}>
       <ChartWatermark symbol={symbol} />
       <canvas ref={canvasRef} className="overlay" />
       {patternsOn && patterns[0] ? (
@@ -560,6 +591,30 @@ function syncPhoneGuides(bag: Bag, cost: PhoneCost | null, quote: PhoneQuote | n
 
 function lineWidth(value: number): 1 | 2 | 3 | 4 {
   return value === 1 || value === 2 || value === 3 || value === 4 ? value : 2;
+}
+
+function gcandColor(kind: GcandColor): string {
+  if (kind === "turnUp") return HOMILY_GCAND_TURN_UP;
+  if (kind === "turnDown") return HOMILY_GCAND_TURN_DOWN;
+  if (kind === "bull") return HOMILY_GCAND_BULL;
+  return HOMILY_GCAND_BEAR;
+}
+
+/** Recolor candles in place. OHLC values stay the same, so the price scale does not move. */
+function gcandCandleData(
+  rows: PhoneIchimokuView["candleData"],
+  colors: ReadonlyArray<GcandColor | null> | null,
+): PhoneIchimokuView["candleData"] | Array<PhoneIchimokuView["candleData"][number] & { color?: string; borderColor?: string; wickColor?: string }> {
+  if (!colors) return rows;
+  let bar = 0;
+  return rows.map((row) => {
+    if (row.open == null) return row;
+    const kind = colors[bar];
+    bar += 1;
+    if (!kind) return row;
+    const color = gcandColor(kind);
+    return { ...row, color, borderColor: color, wickColor: color };
+  });
 }
 
 function applyIchimokuLines(bag: Bag, view: PhoneIchimokuView, masterOn: boolean) {
