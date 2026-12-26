@@ -9,6 +9,7 @@ import { ensureForwardConsensusSchema } from "@/lib/companyOverview/forwardConse
 import { ensureSecXbrlSchema } from "@/lib/companyOverview/secXbrlStore";
 import { ensureValuationCheckSchema } from "@/lib/companyOverview/valuationCheckStore";
 import { ensureScreenerSchema } from "@/lib/screener/store";
+import { ensureChartPatternSchema } from "@/lib/charts/patternStateStore";
 
 import { ensureDirSync } from "@/lib/fs";
 import { getAppDataDir, getDbPath } from "@/lib/paths";
@@ -257,6 +258,7 @@ function migrate(db: Database.Database) {
   ensureSecXbrlSchema(db);
   ensureForwardConsensusSchema(db);
   ensureValuationCheckSchema(db);
+  ensureChartPatternSchema(db);
   seedScreener(db);
   const latest = db
     .prepare(`SELECT name, applied_at FROM schema_migrations ORDER BY applied_at DESC LIMIT 1`)

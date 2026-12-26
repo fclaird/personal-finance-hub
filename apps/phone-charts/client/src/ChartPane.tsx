@@ -149,7 +149,7 @@ export function ChartPane({
           borderColor: CHART_BORDER,
           timeVisible: intraday,
           secondsVisible: false,
-          rightOffset: 4,
+          rightOffset: patternsOnRef.current ? 12 : 4,
           rightOffsetPixels: 0,
           tickMarkFormatter: formatPhoneTick,
         },
@@ -355,7 +355,12 @@ export function ChartPane({
     }
     if (desktopRef.current.length > 0) paintDrawings(ctx, drawingsOnChart(desktopRef.current), null, projector);
     if (patternsOnRef.current && patternsRef.current.length > 0) {
-      paintPatterns(ctx, patternsRef.current, projector);
+      const lastBar = barsRef.current[barsRef.current.length - 1];
+      paintPatterns(ctx, patternsRef.current, projector, {
+        lastTime: lastBar?.time,
+        lastClose: lastBar?.close,
+        interval: intervalRef.current,
+      });
     }
   }
 
@@ -425,10 +430,11 @@ export function ChartPane({
       if (!bag) return;
       const chartWidth = host.clientWidth;
       const plotWidth = bag.chart.timeScale().width();
-      const padKey = `${chartWidth}:${plotWidth}:${barsRef.current.length}:${volOnRef.current ? 1 : 0}`;
+      const padKey = `${chartWidth}:${plotWidth}:${barsRef.current.length}:${volOnRef.current ? 1 : 0}:${patternsOnRef.current ? 1 : 0}`;
       if (bag.padKey === padKey) return;
       bag.padKey = padKey;
       bag.chart.timeScale().applyOptions({
+        rightOffset: patternsOnRef.current ? 12 : 4,
         rightOffsetPixels: volOnRef.current ? profilePlotPaddingPx(chartWidth, plotWidth) : 0,
       });
     });

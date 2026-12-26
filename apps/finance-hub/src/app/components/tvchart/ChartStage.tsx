@@ -379,6 +379,7 @@ export function ChartStage(props: StageProps) {
           model.candles.length,
           overlayContentEnd(model, props.settingsVisible),
           !bag.fitted,
+          props.patternsVisible,
         );
       }, runGuideSync);
     });
@@ -461,7 +462,12 @@ export function ChartStage(props: StageProps) {
       if (current.marketSurge.earnings.length > 0) paintEarningsMarkers(ctx, current.marketSurge.earnings, p);
     }
     if (current.patternsVisible && current.patterns.length > 0) {
-      paintPatterns(ctx, current.patterns, p);
+      const lastBar = current.model.candles[current.model.candles.length - 1];
+      paintPatterns(ctx, current.patterns, p, {
+        lastTime: lastBar?.time,
+        lastClose: lastBar?.close,
+        interval: current.interval,
+      });
     }
     if (current.profileVisible && current.profile) {
       paintProfile(
@@ -676,6 +682,7 @@ export function ChartStage(props: StageProps) {
         propsRef.current.model.candles.length,
         overlayContentEnd(propsRef.current.model, propsRef.current.settingsVisible),
         false,
+        propsRef.current.patternsVisible,
       );
     });
     observer.observe(host);
@@ -981,16 +988,20 @@ function applyDesktopProfilePadding(
   barCount: number,
   contentEnd: number,
   fit: boolean,
+  patternsVisible = false,
 ) {
   if (!host || barCount <= 1) return;
   const chartWidth = host.clientWidth;
   const plotWidth = bag.chart.timeScale().width();
   const spacing = bag.chart.timeScale().options().barSpacing;
-  const padKey = `${profileVisible ? 1 : 0}:${chartWidth}:${plotWidth}:${barCount}:${contentEnd}`;
+  const padKey = `${profileVisible ? 1 : 0}:${patternsVisible ? 1 : 0}:${chartWidth}:${plotWidth}:${barCount}:${contentEnd}`;
   if (!fit && bag.fitted && bag.padKey === padKey) return;
   const paddingPx = profileVisible ? profilePlotPaddingPx(chartWidth, plotWidth) : undefined;
+  const futureBars = patternsVisible ? 12 : 0;
   bag.chart.timeScale().applyOptions(
-    paddingPx == null ? { rightOffset: 0, rightOffsetPixels: 0 } : { rightOffsetPixels: paddingPx },
+    paddingPx == null
+      ? { rightOffset: futureBars, rightOffsetPixels: 0 }
+      : { rightOffset: futureBars, rightOffsetPixels: paddingPx },
   );
   const range = bag.chart.timeScale().getVisibleLogicalRange();
   const last = barCount - 1;

@@ -95,6 +95,39 @@ describe("phone worker auth", () => {
     assert.equal(still.snapshot.asOf, "2026-12-09T15:00:00.000Z");
     assert.equal(JSON.stringify(still).includes("quantity"), false);
   });
+
+  it("round-trips compact Book pattern alerts on the snapshot without extra keys", async () => {
+    const kv = memoryKv();
+    const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+    const body: PhonePush = {
+      ...pushBody(),
+      alerts: [
+        {
+          patternId: "TSLA|1d|cup-handle:10:80",
+          symbol: "TSLA",
+          interval: "1d",
+          kind: "cup-handle",
+          formation: "Cup & Handle",
+          status: "forming",
+          direction: "bullish",
+          breakout: 250,
+          target: 280,
+          targetPct: 12,
+          invalidation: 230,
+        },
+      ],
+    };
+    const ok = await handlePhoneApi(
+      new Request("https://charts.pages.dev/api/push", { method: "POST", headers, body: JSON.stringify(body) }),
+      envFor(kv),
+    );
+    assert.equal(ok.status, 200);
+    const snapshot = await (await handlePhoneApi(new Request("https://charts.pages.dev/api/snapshot"), envFor(kv))).json();
+    assert.equal(snapshot.alerts[0].symbol, "TSLA");
+    assert.equal(snapshot.alerts[0].targetPct, 12);
+    assert.equal(JSON.stringify(snapshot).includes("quantity"), false);
+    assert.equal(JSON.stringify(snapshot).includes("account"), false);
+  });
 });
 
 describe("phone stale fallback", () => {

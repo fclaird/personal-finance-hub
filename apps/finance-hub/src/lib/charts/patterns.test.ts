@@ -538,6 +538,24 @@ describe("strict noise gate", () => {
   });
 });
 
+describe("developing forward-looking formations", () => {
+  it("marks a cup with a nascent handle as developing and explains the next close", () => {
+    const bars = cupHandleFixture();
+    const cut = bars.slice(0, bars.length - 10);
+    const found = detectChartPatterns(cut, "1d");
+    const developing = found.find((pattern) => pattern.status === "developing");
+    assert.ok(developing, "truncated cup path should surface a developing setup");
+    assert.equal(developing!.stage, "developing");
+    assert.match(developing!.nextHint ?? "", /close|confirm|fail|handle|bottom|neckline/i);
+  });
+
+  it("keeps a completed forming cup ahead of a developing partial", () => {
+    const found = detectChartPatterns(cupHandleFixture(), "1d");
+    assert.equal(found[0]?.kind, "cup-handle");
+    assert.notEqual(found[0]?.status, "developing");
+  });
+});
+
 describe("serializable pattern model", () => {
   it("round-trips a detected pattern through JSON and drops a low score", () => {
     const found = detectChartPatterns(cupHandleFixture(), "1d");
@@ -546,6 +564,9 @@ describe("serializable pattern model", () => {
     assert.equal(restored.length, found.length);
     assert.equal(restored[0]?.kind, found[0]?.kind);
     assert.equal(restored[0]?.target, found[0]?.target);
+    const developing = parseChartPatterns([{ ...found[0], status: "developing", nextHint: "Wait for the handle." }]);
+    assert.equal(developing[0]?.status, "developing");
+    assert.equal(developing[0]?.nextHint, "Wait for the handle.");
     assert.deepEqual(parseChartPatterns([{ ...found[0], score: 0.5, confidence: "low" }]), []);
   });
 });
