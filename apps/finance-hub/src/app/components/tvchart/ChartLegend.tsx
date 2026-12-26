@@ -385,6 +385,8 @@ export function ChartLegend({
         onGear={() => onGear(null)}
         helpId="patterns"
         onHelp={help.toggleFrom}
+        onHoverHelp={help.hoverFrom}
+        onHoverHelpEnd={help.leaveHover}
       />
       {showHomily ? (
         <Row
@@ -441,7 +443,12 @@ export function ChartLegend({
           <ResetButton label="Homily suite" onClick={() => onChange(resetIndicator(settings, "homily"))} />
         </Row>
       ) : null}
-      <ChartHelpPopup anchor={help.anchor} onClose={help.closeNow} />
+      <ChartHelpPopup
+        anchor={help.anchor}
+        onClose={help.closeNow}
+        onHoverKeep={help.keepHover}
+        onHoverLeave={help.leaveHover}
+      />
     </div>
   );
 }
@@ -624,6 +631,8 @@ function Row({
   onGear,
   helpId,
   onHelp,
+  onHoverHelp,
+  onHoverHelpEnd,
   children,
 }: {
   label: string;
@@ -635,10 +644,21 @@ function Row({
   onGear: () => void;
   helpId?: ChartHelpId;
   onHelp?: (id: ChartHelpId, target: HTMLElement) => void;
+  onHoverHelp?: (id: ChartHelpId, target: HTMLElement) => void;
+  onHoverHelpEnd?: () => void;
   children?: ReactNode;
 }) {
   return (
-    <div className={visible ? "mb-1" : "mb-1 opacity-60"}>
+    <div
+      className={visible ? "mb-1" : "mb-1 opacity-60"}
+      data-chart-help-hover={helpId && onHoverHelp ? helpId : undefined}
+      onMouseEnter={
+        helpId && onHoverHelp
+          ? (event) => onHoverHelp(helpId, event.currentTarget)
+          : undefined
+      }
+      onMouseLeave={helpId && onHoverHelpEnd ? () => onHoverHelpEnd() : undefined}
+    >
       <div className="flex items-center gap-1.5">
         <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: color }} />
         <span className="w-28 shrink-0 text-zinc-300">{label}</span>

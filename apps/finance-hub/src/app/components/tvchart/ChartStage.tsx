@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { drawingsOnChart, snapToOhlc, type Drawing, type DrawPoint, type DrawStyle, type TrendExtend } from "@/lib/charts/drawings";
 import type { IndicatorVisibility, LineWidthSetting } from "@/lib/charts/indicatorSettings";
@@ -22,7 +22,15 @@ import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintExpiryLines, paintProfile, paintSessionShades, type Projector } from "@/app/components/tvchart/paintOverlay";
 import { paintBbeRibbon, paintChipDistribution, paintHvnRays, paintSqueezeZones } from "@/app/components/tvchart/paintHomily";
 import { paintEarningsMarkers, paintPivotBuyZone, paintRelativeStrength, paintSwingLabels } from "@/app/components/tvchart/paintMarketSurge";
-import { paintPatterns } from "@/app/components/tvchart/paintPatterns";
+import { hitTestPatternLayouts, layoutPatternHits, paintPatterns, type PatternHitLayout } from "@/app/components/tvchart/paintPatterns";
+import { PatternHoverCard } from "@/app/components/tvchart/PatternHoverCard";
+import { PatternSignalCard } from "@/app/components/tvchart/PatternSignalCard";
+import {
+  dismissPatternAlert,
+  dismissedPatternAlertsSnapshot,
+  patternAlertDismissId,
+  subscribeDismissedPatternAlerts,
+} from "@/lib/charts/patternHelp";
 import { patternReadout, type ChartPattern } from "@/lib/charts/patterns";
 import type { BuyZone, RsPoint, SwingPivot } from "@/lib/charts/marketSurge/calc";
 import type { LinePoint } from "@/lib/charts/model";
@@ -132,6 +140,15 @@ export function ChartStage(props: StageProps) {
   const [textAt, setTextAt] = useState<{ point: DrawPoint; x: number; y: number } | null>(null);
   const [textValue, setTextValue] = useState("");
   const [ready, setReady] = useState(0);
+  const [patternLayouts, setPatternLayouts] = useState<PatternHitLayout[]>([]);
+  const [patternHover, setPatternHover] = useState<{ id: string; x: number; y: number } | null>(null);
+  const dismissedKey = useSyncExternalStore(
+    subscribeDismissedPatternAlerts,
+    dismissedPatternAlertsSnapshot,
+    () => "",
+  );
+  const dismissedAlerts = dismissedKey ? dismissedKey.split("\n") : [];
+  const patternBadgeHoverRef = useRef(false);
   const cancelGuideSyncRef = useRef<(() => void) | null>(null);
   propsRef.current = props;
   draftRef.current = draft;
@@ -663,8 +680,23 @@ export function ChartStage(props: StageProps) {
     return () => observer.disconnect();
   }, [ready]);
 
+  const refreshPatternLayouts = () => {
+    const host = hostRef.current;
+    const current = propsRef.current;
+    const p = projector();
+    if (!host || !p || !current.patternsVisible || current.patterns.length === 0) {
+      setPatternLayouts((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+    setPatternLayouts(layoutPatternHits(current.patterns, p));
+  };
+
   useEffect(() => {
-    if (!props.patternsVisible) return;
+    if (!props.patternsVisible) {
+      setPatternLayouts([]);
+      setPatternHover(null);
+      return;
+    }
     const host = hostRef.current;
     if (!host) return;
     let frame = 0;
@@ -675,25 +707,54 @@ export function ChartStage(props: StageProps) {
         const range = bag.chart.timeScale().getVisibleLogicalRange();
         const sample = propsRef.current.model.candles[propsRef.current.model.candles.length - 1];
         const y = sample ? bag.candles.priceToCoordinate(sample.close) : null;
-        const key = `${range?.from ?? ""}:${range?.to ?? ""}:${y ?? ""}:${host.clientWidth}x${host.clientHeight}`;
+        const key = `${range?.from ?? ""}:${range?.to ?? ""}:${y ?? ""}:${host.clientWidth}x${host.clientHeight}:${propsRef.current.patterns.map((pattern) => pattern.id).join(",")}`;
         if (key !== last) {
           last = key;
           paintRef.current();
           syncGuides(bag, propsRef.current.guides, host.clientHeight);
+          refreshPatternLayouts();
         }
       }
       frame = window.requestAnimationFrame(tick);
     };
     frame = window.requestAnimationFrame(tick);
+    const onPatternPointer = (event: PointerEvent) => {
+      paintRef.current();
+      if (patternBadgeHoverRef.current) return;
+      if (event.buttons !== 0) {
+        setPatternHover((current) => (current ? null : current));
+        return;
+      }
+      const current = propsRef.current;
+      const p = projector();
+      if (!p || !current.patternsVisible || current.patterns.length === 0) {
+        setPatternHover((hover) => (hover ? null : hover));
+        return;
+      }
+      const rect = host.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const hit = hitTestPatternLayouts(layoutPatternHits(current.patterns, p), x, y);
+      setPatternHover((hover) => {
+        if (!hit) return hover ? null : hover;
+        if (hover && hover.id === hit.pattern.id && hover.x === x && hover.y === y) return hover;
+        return { id: hit.pattern.id, x, y };
+      });
+    };
+    const onPatternLeave = () => {
+      if (!patternBadgeHoverRef.current) setPatternHover((hover) => (hover ? null : hover));
+    };
     const repaint = () => paintRef.current();
-    host.addEventListener("pointermove", repaint);
+    host.addEventListener("pointermove", onPatternPointer);
+    host.addEventListener("pointerleave", onPatternLeave);
     host.addEventListener("wheel", repaint, { passive: true });
     return () => {
       window.cancelAnimationFrame(frame);
-      host.removeEventListener("pointermove", repaint);
+      host.removeEventListener("pointermove", onPatternPointer);
+      host.removeEventListener("pointerleave", onPatternLeave);
       host.removeEventListener("wheel", repaint);
     };
-  }, [ready, props.patternsVisible]);
+  }, [ready, props.patternsVisible, props.patterns]);
 
   return (
     <div
@@ -704,14 +765,86 @@ export function ChartStage(props: StageProps) {
     >
       <ChartWatermark symbol={props.ticker} />
       <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 z-10" />
+      {props.patternsVisible
+        ? props.patterns
+            .filter(
+              (pattern) =>
+                pattern.freshSignal && !dismissedAlerts.includes(patternAlertDismissId(props.ticker, pattern.id)),
+            )
+            .slice(0, 1)
+            .map((pattern) => (
+              <PatternSignalCard
+                key={`alert-${pattern.id}`}
+                pattern={pattern}
+                onDismiss={() => {
+                  dismissPatternAlert(patternAlertDismissId(props.ticker, pattern.id));
+                  setPatternHover(null);
+                }}
+              />
+            ))
+        : null}
+      {props.patternsVisible
+        ? patternLayouts.map((layout) =>
+            layout.badge ? (
+              <button
+                key={layout.id}
+                type="button"
+                data-pattern-badge={layout.id}
+                aria-label={`${layout.badge.text}. Hover for explanation`}
+                className="pointer-events-auto absolute z-20 cursor-help rounded border border-transparent bg-transparent"
+                style={{ left: layout.badge.x, top: layout.badge.y, width: layout.badge.width, height: layout.badge.height }}
+                onMouseEnter={(event) => {
+                  patternBadgeHoverRef.current = true;
+                  const host = hostRef.current;
+                  const rect = host?.getBoundingClientRect();
+                  const x = rect ? event.clientX - rect.left : layout.badge!.x;
+                  const y = rect ? event.clientY - rect.top : layout.badge!.y;
+                  setPatternHover({ id: layout.id, x, y });
+                }}
+                onMouseLeave={() => {
+                  patternBadgeHoverRef.current = false;
+                  setPatternHover(null);
+                }}
+              />
+            ) : null,
+          )
+        : null}
       {props.patternsVisible && props.patterns[0] ? (
         <div
           data-pattern-readout
-          className="pointer-events-none absolute bottom-8 left-2 z-20 max-w-[min(420px,70%)] truncate rounded border border-zinc-400 bg-[#131722]/95 px-2 py-1 text-[11px] text-zinc-100"
+          className="pointer-events-auto absolute bottom-8 left-2 z-20 max-w-[min(420px,70%)] truncate rounded border border-zinc-400 bg-[#131722]/95 px-2 py-1 text-[11px] text-zinc-100"
+          onMouseEnter={(event) => {
+            const pattern = props.patterns[0];
+            if (!pattern) return;
+            patternBadgeHoverRef.current = true;
+            const host = hostRef.current;
+            const rect = host?.getBoundingClientRect();
+            const x = rect ? event.clientX - rect.left : 16;
+            const y = rect ? event.clientY - rect.top : (host?.clientHeight ?? 0) - 48;
+            setPatternHover({ id: pattern.id, x, y });
+          }}
+          onMouseLeave={() => {
+            patternBadgeHoverRef.current = false;
+            setPatternHover(null);
+          }}
         >
           {patternReadout(props.patterns[0])}
         </div>
       ) : null}
+      {props.patternsVisible && patternHover
+        ? (() => {
+            const pattern = props.patterns.find((item) => item.id === patternHover.id);
+            const host = hostRef.current;
+            if (!pattern || !host) return null;
+            return (
+              <PatternHoverCard
+                pattern={pattern}
+                anchor={{ x: patternHover.x, y: patternHover.y }}
+                viewport={{ width: host.clientWidth, height: host.clientHeight }}
+              />
+            );
+          })()
+        : null}
       <button
         type="button"
         aria-pressed={props.logScale}

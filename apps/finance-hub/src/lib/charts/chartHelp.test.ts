@@ -18,4 +18,25 @@ describe("chart help copy", () => {
       assert.equal(CHART_HELP[id], entry);
     }
   });
+
+  it("explains Patterns in plain English, including Daily/Weekly, Forming, Triggered, Inv, and Target", () => {
+    const entry = chartHelpEntry("patterns");
+    const blob = [entry.what, ...entry.how, ...entry.practice, entry.note ?? "", ...entry.legend.map((item) => item.label)].join(" ");
+    assert.match(entry.params, /Daily \(D\) and Weekly \(W\)/);
+    assert.match(blob, /Cup & Handle/);
+    assert.match(blob, /Head & Shoulders/);
+    assert.match(blob, /Inverse Head & Shoulders/);
+    assert.match(blob, /Double Top/);
+    assert.match(blob, /Double Bottom/);
+    assert.match(blob, /Forming/);
+    assert.match(blob, /Triggered/);
+    assert.match(blob, /Breakout \/ Neckline/);
+    assert.match(blob, /Inv/);
+    assert.match(blob, /Target/);
+    assert.match(blob, /measured-move/);
+    assert.match(blob, /closing past the yellow dashed neckline or rim/i);
+    assert.match(blob, /flips Forming to Triggered/);
+    assert.match(blob, /anticipating a Forming setup/);
+    assert.match(blob, /retest of it afterward/);
+  });
 });

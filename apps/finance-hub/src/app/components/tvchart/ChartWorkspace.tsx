@@ -1007,7 +1007,12 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         />
       ) : null}
       {surgeOn ? <MarketSurgeSettingsBar settings={marketSurge} onChange={changeMarketSurge} onHelp={help.toggleFrom} /> : null}
-      <ChartHelpPopup anchor={help.anchor} onClose={help.closeNow} />
+      <ChartHelpPopup
+        anchor={help.anchor}
+        onClose={help.closeNow}
+        onHoverKeep={help.keepHover}
+        onHoverLeave={help.leaveHover}
+      />
       {!symbol ? (
         <SearchLanding recent={recent} onPick={(next) => router.push(`/charts/${encodeURIComponent(next)}`)} />
       ) : (
