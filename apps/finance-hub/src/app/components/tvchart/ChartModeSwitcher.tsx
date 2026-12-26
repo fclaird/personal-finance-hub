@@ -20,7 +20,7 @@ export function ChartModeSwitcher({
   onHelp: (id: ChartHelpId, target: HTMLElement) => void;
 }) {
   return (
-    <div className="flex items-center gap-1" data-chart-mode-switcher>
+    <div className="flex items-center gap-1" data-chart-mode-switcher data-chart-mode={mode}>
       <div className="flex rounded border border-zinc-400 bg-zinc-900 p-0.5">
         {CHART_MODES.map((item) => (
           <button

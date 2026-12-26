@@ -120,6 +120,8 @@ type StageProps = {
   onHover: (index: number | null) => void;
   onDrawingsChange: (next: Drawing[]) => void;
   onSelect: (id: string | null) => void;
+  /** Workspace selection, including a just-pasted duplicate. */
+  selectedId?: string | null;
   sessionShades: SessionShade[];
   homilyRibbon: readonly BbeRibbonPoint[] | null;
   homilyGcand: ReadonlyArray<GcandColor | null> | null;
@@ -152,7 +154,7 @@ export function ChartStage(props: StageProps) {
   const paintRef = useRef<() => void>(() => {});
   const draftRef = useRef<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(props.selectedId ?? null);
   const [textAt, setTextAt] = useState<{ point: DrawPoint; x: number; y: number } | null>(null);
   const [textValue, setTextValue] = useState("");
   const [ready, setReady] = useState(0);
@@ -213,6 +215,11 @@ export function ChartStage(props: StageProps) {
   useEffect(() => {
     onSelect(selectedId);
   }, [selectedId, onSelect]);
+
+  useEffect(() => {
+    if (props.selectedId === undefined) return;
+    setSelectedId(props.selectedId);
+  }, [props.selectedId]);
 
   useEffect(() => {
     const host = hostRef.current;
