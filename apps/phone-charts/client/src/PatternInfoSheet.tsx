@@ -1,14 +1,37 @@
+import { useRef } from "react";
 import { createPortal } from "react-dom";
 
 import { patternHelpCard } from "@/lib/charts/patternHelp";
 import type { ChartPattern } from "@/lib/charts/patterns";
+import { patternSheetBackdropCloses } from "./patternHold";
 
 export function PatternInfoSheet({ pattern, onClose }: { pattern: ChartPattern; onClose: () => void }) {
   const card = patternHelpCard(pattern);
   const forming = card.status !== "Triggered";
   const status = pattern.invalidatedAfter ? "Broke Inv" : pattern.targetReached ? "Target Hit" : card.status;
+  const openedAt = useRef(Date.now());
+  const downOnBackdrop = useRef(false);
   return createPortal(
-    <div className="pattern-info-back" data-testid="pattern-info-back" onClick={onClose}>
+    <div
+      className="pattern-info-back"
+      data-testid="pattern-info-back"
+      onPointerDown={(event) => {
+        downOnBackdrop.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (
+          !patternSheetBackdropCloses({
+            downOnBackdrop: downOnBackdrop.current,
+            openedAt: openedAt.current,
+            now: Date.now(),
+          })
+        ) {
+          return;
+        }
+        onClose();
+      }}
+    >
       <div
         className="pattern-info-sheet"
         role="dialog"

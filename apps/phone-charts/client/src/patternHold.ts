@@ -1,6 +1,8 @@
 /** Press-and-hold that opens the phone pattern info sheet. Cancels if the finger pans. */
 export const PATTERN_HOLD_MS = 400;
 export const PATTERN_HOLD_MOVE_PX = 10;
+/** Ignore the release click that can land on the sheet backdrop after a hold opens it. */
+export const PATTERN_SHEET_DISMISS_GUARD_MS = 450;
 
 export function patternHoldMoved(dx: number, dy: number, threshold = PATTERN_HOLD_MOVE_PX): boolean {
   return Math.hypot(dx, dy) > threshold;
@@ -31,6 +33,18 @@ export function patternHoldIgnoresPoint(
   if (isPriceAxis(x, y, box.plotWidth, box.plotHeight, box.scaleWidth, box.timeAxisHeight)) return true;
   if (isTimeAxisPoint(y, box.plotHeight, box.timeAxisHeight)) return true;
   return false;
+}
+
+/** Backdrop taps close the sheet only when that same gesture started on the backdrop. */
+export function patternSheetBackdropCloses(input: {
+  downOnBackdrop: boolean;
+  openedAt: number;
+  now: number;
+  guardMs?: number;
+}): boolean {
+  if (!input.downOnBackdrop) return false;
+  const guard = input.guardMs ?? PATTERN_SHEET_DISMISS_GUARD_MS;
+  return input.now - input.openedAt >= guard;
 }
 
 export type PatternHoldBinding = {

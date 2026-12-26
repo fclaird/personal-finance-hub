@@ -5,9 +5,11 @@ import { isPriceAxisPoint } from "./priceScaleTouch";
 import {
   PATTERN_HOLD_MOVE_PX,
   PATTERN_HOLD_MS,
+  PATTERN_SHEET_DISMISS_GUARD_MS,
   isTimeAxisPoint,
   patternHoldIgnoresPoint,
   patternHoldMoved,
+  patternSheetBackdropCloses,
 } from "./patternHold";
 
 describe("phone pattern press-and-hold", () => {
@@ -28,5 +30,20 @@ describe("phone pattern press-and-hold", () => {
     assert.equal(patternHoldIgnoresPoint(180, 200, box, isPriceAxisPoint), false);
     assert.equal(isTimeAxisPoint(612, 640, 28), true);
     assert.equal(isTimeAxisPoint(600, 640, 28), false);
+  });
+
+  it("keeps the sheet open when the hold release lands on the backdrop", () => {
+    assert.equal(
+      patternSheetBackdropCloses({ downOnBackdrop: false, openedAt: 1000, now: 1001 }),
+      false,
+    );
+    assert.equal(
+      patternSheetBackdropCloses({ downOnBackdrop: true, openedAt: 1000, now: 1000 + PATTERN_SHEET_DISMISS_GUARD_MS - 1 }),
+      false,
+    );
+    assert.equal(
+      patternSheetBackdropCloses({ downOnBackdrop: true, openedAt: 1000, now: 1000 + PATTERN_SHEET_DISMISS_GUARD_MS }),
+      true,
+    );
   });
 });

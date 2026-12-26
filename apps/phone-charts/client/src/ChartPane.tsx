@@ -551,6 +551,7 @@ export function ChartPane({
           onPointerDown={(event) => {
             if (event.pointerType === "mouse" && event.button !== 0) return;
             event.stopPropagation();
+            event.currentTarget.setPointerCapture(event.pointerId);
             headingOpened.current = false;
             headingStart.current = { x: event.clientX, y: event.clientY };
             if (headingHold.current) clearTimeout(headingHold.current);
