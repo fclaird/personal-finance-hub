@@ -50,11 +50,47 @@ function stubPivots(kind: PatternKind): PatternPivot[] {
   if (kind === "double-top") {
     return [pivot(10, 110, "high", 8), pivot(22, 100, "low", 14), pivot(34, 109.2, "high", 20)];
   }
+  if (kind === "ascending-triangle") {
+    return [
+      pivot(10, 120, "high", 8),
+      pivot(22, 100, "low", 12),
+      pivot(34, 120.2, "high", 16),
+      pivot(46, 108, "low", 20),
+      pivot(58, 119.8, "high", 24),
+    ];
+  }
+  if (kind === "descending-triangle") {
+    return [
+      pivot(10, 100, "high", 8),
+      pivot(22, 80, "low", 12),
+      pivot(34, 92, "high", 16),
+      pivot(46, 80.2, "low", 20),
+      pivot(58, 86, "high", 24),
+    ];
+  }
+  if (kind === "symmetrical-triangle") {
+    return [
+      pivot(10, 122, "high", 8),
+      pivot(22, 96, "low", 12),
+      pivot(34, 116, "high", 16),
+      pivot(46, 102, "low", 20),
+      pivot(58, 112, "high", 24),
+    ];
+  }
+  if (kind === "bull-flag") {
+    return [pivot(10, 100, "low", 8), pivot(20, 124, "high", 14), pivot(28, 121, "high", 18), pivot(32, 118, "low", 20)];
+  }
+  if (kind === "bear-flag") {
+    return [pivot(10, 100, "high", 8), pivot(20, 76, "low", 14), pivot(28, 82, "high", 18), pivot(32, 78, "low", 20)];
+  }
+  if (kind === "flat-base") {
+    return [pivot(20, 108, "high", 12), pivot(36, 96.4, "low", 18)];
+  }
   return [pivot(10, 90, "low", 8), pivot(22, 100, "high", 14), pivot(34, 90.8, "low", 20)];
 }
 
 function stubPattern(kind: PatternKind, status: PatternStatus, extra: Partial<ChartPattern> = {}): ChartPattern {
-  const bearish = kind === "head-shoulders" || kind === "double-top";
+  const bearish = kind === "head-shoulders" || kind === "double-top" || kind === "descending-triangle" || kind === "bear-flag";
   const breakout = extra.breakout ?? 100;
   const target = extra.target ?? (bearish ? 88 : 112);
   const targetPct = extra.targetPct ?? (bearish ? -12 : 12);
@@ -100,6 +136,12 @@ const KINDS: PatternKind[] = [
   "inverse-head-shoulders",
   "double-top",
   "double-bottom",
+  "ascending-triangle",
+  "descending-triangle",
+  "symmetrical-triangle",
+  "bull-flag",
+  "bear-flag",
+  "flat-base",
 ];
 
 describe("pattern help copy", () => {
@@ -110,6 +152,12 @@ describe("pattern help copy", () => {
       "inverse-head-shoulders": "Inverse H&S · Bullish reversal",
       "double-top": "Double Top · Bearish reversal",
       "double-bottom": "Double Bottom · Bullish reversal",
+      "ascending-triangle": "Ascending Triangle · Bullish continuation",
+      "descending-triangle": "Descending Triangle · Bearish continuation",
+      "symmetrical-triangle": "Symmetrical Triangle · Neutral while forming",
+      "bull-flag": "Bull Flag · Bullish continuation",
+      "bear-flag": "Bear Flag · Bearish continuation",
+      "flat-base": "Flat Base · Neutral while forming",
     };
     for (const kind of KINDS) {
       assert.equal(patternHelpTitle(kind), titles[kind]);
@@ -242,6 +290,28 @@ describe("pattern help copy", () => {
     assert.equal(hit.badge, "Cup & Handle · Target Hit (Historical)");
     assert.equal(hit.historical, "Historical example: reached target on 2024-04-02.");
   });
+
+  it("covers v2 hover copy, including the breakout-close confirmation rule", () => {
+    const ascending = patternHelpCard(stubPattern("ascending-triangle", "forming"));
+    assert.match(ascending.why, /Flat resistance/);
+    assert.match(ascending.why, /Rising support/);
+    assert.match(ascending.expects, /closing above the yellow dashed breakout line/);
+    assert.match(ascending.expects, /flips Forming to Triggered/);
+    assert.match(ascending.reliability, /Pattern Fit /);
+
+    const coil = patternHelpCard(stubPattern("symmetrical-triangle", "forming", { direction: "neutral" }));
+    assert.match(coil.why, /Falling resistance/);
+    assert.match(coil.expects, /no direction yet/);
+    assert.match(coil.expects, /flips Forming to Triggered/);
+
+    const flag = patternHelpCard(stubPattern("bull-flag", "forming"));
+    assert.match(flag.why, /Flagpole/);
+    assert.match(flag.expects, /upside move/);
+
+    const box = patternHelpCard(stubPattern("flat-base", "forming", { direction: "neutral" }));
+    assert.match(box.why, /Horizontal box/);
+    assert.match(box.expects, /close below/);
+  });
 });
 
 describe("pattern fresh-signal card", () => {
@@ -265,6 +335,12 @@ describe("pattern fresh-signal card", () => {
     assert.equal(patternSignalCard(stubPattern("inverse-head-shoulders", "triggered")).direction, "Bullish reversal");
     assert.equal(patternSignalCard(stubPattern("double-top", "triggered")).formation, "Double Top");
     assert.equal(patternSignalCard(stubPattern("double-bottom", "triggered")).formation, "Double Bottom");
+    assert.equal(patternSignalCard(stubPattern("ascending-triangle", "triggered")).formation, "Ascending Triangle");
+    assert.equal(patternSignalCard(stubPattern("bear-flag", "triggered")).direction, "Bearish continuation");
+    assert.equal(
+      patternSignalCard(stubPattern("flat-base", "triggered", { direction: "bullish" })).direction,
+      "Bullish breakout",
+    );
   });
 
   it("remembers dismissed alerts in session storage, keyed by ticker", () => {

@@ -1,5 +1,11 @@
 import { distToSegment } from "@/lib/charts/drawings";
-import { patternBadgeLabel, patternIsHistorical, patternTargetText, type ChartPattern } from "@/lib/charts/patterns";
+import {
+  isStraightEdgedPattern,
+  patternBadgeLabel,
+  patternIsHistorical,
+  patternTargetText,
+  type ChartPattern,
+} from "@/lib/charts/patterns";
 import type { Projector } from "@/app/components/tvchart/paintOverlay";
 
 const CONTOUR = "rgba(196, 181, 253, 0.88)";
@@ -28,6 +34,8 @@ export type PatternHitLayout = {
   badge: PatternBadgeBox | null;
   neckline: { x1: number; y1: number; x2: number; y2: number } | null;
   contour: Array<{ x: number; y: number }>;
+  boundaries: Array<Array<{ x: number; y: number }>>;
+  contractionArc: Array<{ x: number; y: number }>;
 };
 
 function xy(p: Projector, time: ChartPattern["contour"][number]["time"], price: number): { x: number; y: number } | null {
@@ -67,9 +75,11 @@ function necklineSegment(pattern: ChartPattern, p: Projector): { x1: number; y1:
 export function layoutPatternHits(patterns: readonly ChartPattern[], p: Projector): PatternHitLayout[] {
   const layouts: PatternHitLayout[] = [];
   for (const pattern of patterns) {
-    const contour = pattern.contour
-      .map((point) => xy(p, point.time, point.price))
-      .filter((point): point is { x: number; y: number } => point != null);
+    const project = (points: readonly { time: ChartPattern["contour"][number]["time"]; price: number }[]) =>
+      points.map((point) => xy(p, point.time, point.price)).filter((point): point is { x: number; y: number } => point != null);
+    const contour = project(pattern.contour);
+    const boundaries = (pattern.boundaries ?? []).map((line) => project(line)).filter((line) => line.length >= 2);
+    const contractionArc = project(pattern.contractionArc ?? []);
     const neckline = necklineSegment(pattern, p);
     const text = badgeText(pattern);
     const width = measureBadgeWidth(text);
@@ -85,7 +95,7 @@ export function layoutPatternHits(patterns: readonly ChartPattern[], p: Projecto
       if (y + height > p.height - 8) y = Math.max(8, p.height - height - 8);
       badge = { id: pattern.id, x, y, width, height, text };
     }
-    layouts.push({ id: pattern.id, pattern, badge, neckline, contour });
+    layouts.push({ id: pattern.id, pattern, badge, neckline, contour, boundaries, contractionArc });
   }
   return layouts;
 }
@@ -119,6 +129,10 @@ export function hitTestPatternLayouts(
   }
   for (const layout of layouts) {
     if (nearPolyline(x, y, layout.contour, maxPx)) return layout;
+    for (const line of layout.boundaries) {
+      if (nearPolyline(x, y, line, maxPx)) return layout;
+    }
+    if (nearPolyline(x, y, layout.contractionArc, maxPx)) return layout;
   }
   return null;
 }
@@ -174,6 +188,16 @@ function drawBadge(ctx: CanvasRenderingContext2D, badge: PatternBadgeBox) {
   ctx.restore();
 }
 
+function strokeStraightContour(ctx: CanvasRenderingContext2D, contour: readonly { x: number; y: number }[]) {
+  if (contour.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(contour[0]!.x, contour[0]!.y);
+  for (let i = 1; i < contour.length; i++) {
+    ctx.lineTo(contour[i]!.x, contour[i]!.y);
+  }
+  ctx.stroke();
+}
+
 /** Quadratic midpoint curve so cup, shoulder, and W/M contours read as rounded shapes. */
 function strokeSmoothContour(ctx: CanvasRenderingContext2D, contour: readonly { x: number; y: number }[]) {
   if (contour.length < 2) return;
@@ -203,14 +227,35 @@ export function paintPatterns(ctx: CanvasRenderingContext2D, patterns: readonly 
     const historical = patternIsHistorical(pattern);
     ctx.save();
     ctx.globalAlpha = historical ? 0.62 : 1;
-    if (contour.length >= 2) {
+    const straight = pattern.drawStyle === "straight" || isStraightEdgedPattern(pattern.kind);
+    if (straight && layout.boundaries.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = CONTOUR;
+      ctx.lineWidth = 2.25;
+      ctx.setLineDash([]);
+      ctx.lineJoin = "miter";
+      ctx.lineCap = "butt";
+      for (const line of layout.boundaries) strokeStraightContour(ctx, line);
+      ctx.restore();
+      if (layout.contractionArc.length >= 2) {
+        ctx.save();
+        ctx.strokeStyle = CONTOUR;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([]);
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        strokeSmoothContour(ctx, layout.contractionArc);
+        ctx.restore();
+      }
+    } else if (contour.length >= 2) {
       ctx.save();
       ctx.strokeStyle = CONTOUR;
       ctx.lineWidth = 2.25;
       ctx.setLineDash([]);
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
-      strokeSmoothContour(ctx, contour);
+      if (straight) strokeStraightContour(ctx, contour);
+      else strokeSmoothContour(ctx, contour);
       ctx.restore();
     }
 

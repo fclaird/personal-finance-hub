@@ -382,10 +382,10 @@ export const CHART_HELP: Record<ChartHelpId, ChartHelpEntry> = {
     title: "Chart patterns",
     placement: "Main chart overlay",
     params: "Daily (D) and Weekly (W) only",
-    what: "Finds Cup & Handle, Head & Shoulders, Inverse Head & Shoulders, Double Top, and Double Bottom on Daily (D) and Weekly (W) charts only. Hover a drawn pattern for the live levels.",
+    what: "Finds Cup & Handle, Head & Shoulders, Inverse Head & Shoulders, Double Top, Double Bottom, Ascending Triangle, Descending Triangle, Symmetrical Triangle / VCP Coil, Bull Flag, Bear Flag, and Flat Base on Daily (D) and Weekly (W) charts only. Hover a drawn pattern for the live levels.",
     how: [
-      "Forming means price is approaching the breakout and has not closed through it yet. Triggered means a candle has closed beyond the neckline or rim.",
-      "A candle closing past the yellow dashed neckline or rim confirms the breakout: above that line for bullish patterns, below it for bearish patterns. That close is what flips Forming to Triggered.",
+      "Forming means price is approaching the breakout and has not closed through it yet. Triggered means a candle has closed beyond the neckline, rim, triangle boundary, flag channel, or box edge.",
+      "A candle closing past the yellow dashed neckline, rim, or breakout line confirms the breakout: above that line for bullish patterns, below it for bearish patterns. A symmetrical triangle or flat base stays neutral until that close. That close is what flips Forming to Triggered.",
       "Breakout / Neckline is the dashed trigger line. Inv is the invalidation level where the pattern fails. Target is the measured-move projection, equal to the pattern height.",
       "The overlay stays off until you turn Patterns on. At most two high-confidence structures appear, and the lines never widen the price scale.",
     ],
