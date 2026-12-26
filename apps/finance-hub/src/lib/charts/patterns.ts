@@ -44,9 +44,9 @@ export const PATTERN_FRESH_BARS_1D = 5;
 export const PATTERN_FRESH_BARS_1WK = 2;
 /**
  * Cached `chart_pattern_state` rows store this version. Bump when a payload
- * change (such as stamped `volatilityScale` / `atrPct`) must force a rescan.
+ * change (such as straight reversal contours or stamped `volatilityScale` / `atrPct`) must force a rescan.
  */
-export const PATTERN_DETECTOR_VERSION = 2;
+export const PATTERN_DETECTOR_VERSION = 3;
 
 export type PatternFitParts = {
   geometry: number;
@@ -130,7 +130,7 @@ export type ChartPattern = {
   endTime: ChartTime;
   /** Breakout bias. Neutral while a two-sided v2 coil or box is still forming. */
   direction?: PatternDirection;
-  /** Straight-edged v2 formations stroke polylines; v1 cups and reversals stay curved. */
+  /** Straight-edged formations stroke polylines. Cup & Handle stays curved. */
   drawStyle?: PatternDrawStyle;
   /** Upper and lower boundary polylines for triangles, flags, and boxes. */
   boundaries?: PatternPoint[][];
@@ -197,14 +197,7 @@ export function isPatternKind(value: unknown): value is PatternKind {
 }
 
 export function isStraightEdgedPattern(kind: PatternKind): boolean {
-  return (
-    kind === "ascending-triangle" ||
-    kind === "descending-triangle" ||
-    kind === "symmetrical-triangle" ||
-    kind === "bull-flag" ||
-    kind === "bear-flag" ||
-    kind === "flat-base"
-  );
+  return kind !== "cup-handle";
 }
 
 export function isBidirectionalPattern(kind: PatternKind): boolean {
@@ -1121,8 +1114,9 @@ function findDevelopingDoubles(
         interval,
         pivots: [a, neck],
         contour: uniqueTimes([
-          ...sampleLogArc(bars, a.index, a.price, neck.index, neck.price, 8),
-          ...sampleLogArc(bars, neck.index, neck.price, bars.length - 1, last.close, 6),
+          { time: a.time, price: a.price },
+          { time: neck.time, price: neck.price },
+          { time: last.time, price: last.close },
         ]),
         neckline: {
           start: { time: neck.time, price: neck.price },
@@ -1528,17 +1522,8 @@ function sampleCupArc(
   return sampleLogArc(bars, from.index, from.price, to.index, to.price, steps);
 }
 
-function samplePivotArc(bars: readonly ChartCandle[], from: PatternPivot, to: PatternPivot): PatternPoint[] {
-  const steps = Math.max(5, Math.round((to.index - from.index) / 3));
-  return sampleLogArc(bars, from.index, from.price, to.index, to.price, steps);
-}
-
-function shoulderContour(bars: readonly ChartCandle[], pivots: readonly PatternPivot[]): PatternPoint[] {
-  const points: PatternPoint[] = [];
-  for (let i = 0; i < pivots.length - 1; i++) {
-    points.push(...samplePivotArc(bars, pivots[i]!, pivots[i + 1]!));
-  }
-  return uniqueTimes(points);
+function shoulderContour(_bars: readonly ChartCandle[], pivots: readonly PatternPivot[]): PatternPoint[] {
+  return uniqueTimes(pivots.map((pivot) => ({ time: pivot.time, price: pivot.price })));
 }
 
 function cupContour(
@@ -1696,21 +1681,13 @@ function doubleContour(
       ? (firstCloseBeyond(bars, second.index, neckline, bottom ? "above" : "below") ?? bars.length - 1)
       : bars.length - 1;
   const followBar = bars[followIndex]!;
-  const anchors = [
-    { index: leadIndex, price: leadPrice },
-    { index: first.index, price: first.price },
-    { index: neck.index, price: neck.price },
-    { index: second.index, price: second.price },
-    { index: followIndex, price: followBar.close },
-  ];
-  const points: PatternPoint[] = [];
-  for (let i = 0; i < anchors.length - 1; i++) {
-    const from = anchors[i]!;
-    const to = anchors[i + 1]!;
-    const steps = Math.max(4, Math.round((to.index - from.index) / 3));
-    points.push(...sampleLogArc(bars, from.index, from.price, to.index, to.price, steps));
-  }
-  return uniqueTimes(points);
+  return uniqueTimes([
+    { time: bars[leadIndex]!.time, price: leadPrice },
+    { time: first.time, price: first.price },
+    { time: neck.time, price: neck.price },
+    { time: second.time, price: second.price },
+    { time: followBar.time, price: followBar.close },
+  ]);
 }
 
 export function recencyScore(length: number, endIndex: number, lookback: number): number {
@@ -1949,7 +1926,7 @@ function parseOnePattern(raw: unknown): ChartPattern | null {
     endTime: row.endTime as ChartTime,
     direction:
       row.direction === "bullish" || row.direction === "bearish" || row.direction === "neutral" ? row.direction : undefined,
-    drawStyle: row.drawStyle === "straight" || row.drawStyle === "smooth" ? row.drawStyle : undefined,
+    drawStyle: isStraightEdgedPattern(kind) ? "straight" : "smooth",
     boundaries: parseBoundaries(row.boundaries),
     contractionArc: parsePoints(row.contractionArc),
     stage: status,

@@ -311,7 +311,7 @@ export function paintPatterns(
   ctx: CanvasRenderingContext2D,
   patterns: readonly ChartPattern[],
   p: Projector,
-  opts: { lastTime?: ChartTime; lastClose?: number; interval?: ChartInterval } = {},
+  opts: { lastTime?: ChartTime; lastClose?: number; interval?: ChartInterval; badges?: boolean } = {},
 ) {
   if (!patterns.length) return;
   const layouts = layoutPatternHits(patterns, p);
@@ -375,6 +375,6 @@ export function paintPatterns(
     drawDashedLevel(ctx, p, pattern.invalidation, left, right, INVALIDATION, `Inv $${pattern.invalidation.toFixed(2)}`);
     if (!historical) drawFutureProjections(ctx, pattern, p, opts.lastTime, opts.lastClose, opts.interval);
     ctx.restore();
-    if (layout.badge) drawBadge(ctx, layout.badge);
+    if (opts.badges !== false && layout.badge) drawBadge(ctx, layout.badge);
   }
 }

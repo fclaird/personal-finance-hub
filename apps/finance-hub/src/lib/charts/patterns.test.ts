@@ -14,6 +14,7 @@ import {
   atrSwingPivots,
   cupMinLogPos,
   detectChartPatterns,
+  isStraightEdgedPattern,
   parseChartPatterns,
   patternMinScore,
   patternReadout,
@@ -227,6 +228,8 @@ describe("cup and handle", () => {
       assert.ok(pattern.contour[i]!.price <= pattern.contour[i - 1]!.price + 0.35, "left side of the cup should ease down");
     }
     assert.ok(left.price > bottom.price);
+    assert.equal(pattern.drawStyle, "smooth");
+    assert.equal(isStraightEdgedPattern("cup-handle"), false);
   });
 
   it("rejects a sharp V-bottom that never consolidates in the lower cup", () => {
@@ -270,7 +273,13 @@ describe("head and shoulders", () => {
     const neck = (pattern.pivots[1]!.price + pattern.pivots[3]!.price) / 2;
     assert.ok(Math.abs(pattern.target - (pattern.breakout - (head.price - neck))) < 3);
     assert.ok(Math.abs(pattern.invalidation - pattern.pivots[4]!.price) < 0.02);
-    assert.ok(pattern.contour.length >= 12, "H&S contour should be sampled rounded arcs");
+    assert.equal(pattern.drawStyle, "straight");
+    assert.equal(isStraightEdgedPattern("head-shoulders"), true);
+    assert.equal(pattern.contour.length, pattern.pivots.length, "H&S contour should be straight pivot segments");
+    assert.deepEqual(
+      pattern.contour.map((point) => point.time),
+      pattern.pivots.map((pivot) => pivot.time),
+    );
   });
 
   it("keeps a sloped neckline on head and shoulders", () => {
@@ -293,7 +302,9 @@ describe("head and shoulders", () => {
     const forming = detectChartPatterns(headShouldersFixture({ inverse: true }), "1d");
     assert.equal(forming[0]?.kind, "inverse-head-shoulders");
     assert.equal(forming[0]?.status, "forming");
-    assert.ok((forming[0]?.contour.length ?? 0) >= 12, "inverse H&S contour should be sampled rounded arcs");
+    assert.equal(forming[0]?.drawStyle, "straight");
+    assert.equal(isStraightEdgedPattern("inverse-head-shoulders"), true);
+    assert.equal(forming[0]?.contour.length, forming[0]?.pivots.length, "inverse H&S contour should be straight pivot segments");
     const triggered = detectChartPatterns(headShouldersFixture({ inverse: true, breakout: true }), "1d");
     assert.equal(triggered[0]?.kind, "inverse-head-shoulders");
     assert.equal(triggered[0]?.status, "triggered");
@@ -345,13 +356,15 @@ describe("double top and double bottom", () => {
     assert.ok(found[0]!.target > found[0]!.breakout);
   });
 
-  it("draws a double bottom as a W and a double top as an M", () => {
+  it("draws a double bottom as a straight W and a double top as a straight M", () => {
     const bottom = detectChartPatterns(doubleFixture({ bottom: true }), "1d")[0]!;
-    assert.ok(bottom.contour.length >= 12, "double bottom contour should be a sampled W");
+    assert.equal(bottom.drawStyle, "straight");
+    assert.equal(isStraightEdgedPattern("double-bottom"), true);
+    assert.ok(bottom.contour.length >= 5 && bottom.contour.length <= 6, "double bottom contour should be a straight W");
     const w = bottom.contour;
     const wLow = w.reduce((best, point) => (point.price < best.price ? point : best), w[0]!);
     const wLowAt = w.findIndex((point) => point.time === wLow.time);
-    const wPeak = w.slice(wLowAt + 1, -2).reduce((best, point) => (point.price > best.price ? point : best), w[wLowAt + 1]!);
+    const wPeak = w.slice(wLowAt + 1, -1).reduce((best, point) => (point.price > best.price ? point : best), w[wLowAt + 1]!);
     const wPeakAt = w.findIndex((point) => point.time === wPeak.time);
     const wSecond = w.slice(wPeakAt + 1).reduce((best, point) => (point.price < best.price ? point : best), w[wPeakAt + 1]!);
     assert.ok(w[0]!.price > wLow.price, "W starts with a lead-in high");
@@ -359,11 +372,13 @@ describe("double top and double bottom", () => {
     assert.ok(w[w.length - 1]!.price > wSecond.price, "W finishes with follow-through");
 
     const top = detectChartPatterns(doubleFixture(), "1d")[0]!;
-    assert.ok(top.contour.length >= 12, "double top contour should be a sampled M");
+    assert.equal(top.drawStyle, "straight");
+    assert.equal(isStraightEdgedPattern("double-top"), true);
+    assert.ok(top.contour.length >= 5 && top.contour.length <= 6, "double top contour should be a straight M");
     const m = top.contour;
     const mHigh = m.reduce((best, point) => (point.price > best.price ? point : best), m[0]!);
     const mHighAt = m.findIndex((point) => point.time === mHigh.time);
-    const mTrough = m.slice(mHighAt + 1, -2).reduce((best, point) => (point.price < best.price ? point : best), m[mHighAt + 1]!);
+    const mTrough = m.slice(mHighAt + 1, -1).reduce((best, point) => (point.price < best.price ? point : best), m[mHighAt + 1]!);
     const mTroughAt = m.findIndex((point) => point.time === mTrough.time);
     const mSecond = m.slice(mTroughAt + 1).reduce((best, point) => (point.price > best.price ? point : best), m[mTroughAt + 1]!);
     assert.ok(m[0]!.price < mHigh.price, "M starts with a lead-in low");
@@ -440,6 +455,9 @@ describe("triangles, flags, and flat bases", () => {
     assert.equal(pattern.confidence, "high");
     assert.equal(pattern.direction, "bullish");
     assert.equal(pattern.drawStyle, "straight");
+    assert.equal(isStraightEdgedPattern("ascending-triangle"), true);
+    assert.equal(isStraightEdgedPattern("bull-flag"), true);
+    assert.equal(isStraightEdgedPattern("flat-base"), true);
     assert.ok((pattern.boundaries?.length ?? 0) >= 2);
     assert.ok(pattern.target > pattern.breakout);
     assert.match(patternReadout(pattern), /Ascending Triangle · Forming · Target/);
