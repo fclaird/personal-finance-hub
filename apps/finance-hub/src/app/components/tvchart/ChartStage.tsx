@@ -443,6 +443,7 @@ export function ChartStage(props: StageProps) {
     const p: Projector = {
       width,
       height,
+      plotWidth: bag.chart.timeScale().width(),
       x: (time) => coordinateForTime(bag, time, current),
       y: (price) => bag.candles.priceToCoordinate(price),
     };
@@ -489,6 +490,7 @@ export function ChartStage(props: StageProps) {
     return {
       width: host.clientWidth,
       height: host.clientHeight,
+      plotWidth: bag.chart.timeScale().width(),
       x: (time) => coordinateForTime(bag, time, propsRef.current),
       y: (price) => bag.candles.priceToCoordinate(price),
     };

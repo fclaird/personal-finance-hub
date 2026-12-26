@@ -203,7 +203,7 @@ export function patternExpects(pattern: ChartPattern): string {
   if (forming) {
     return `This setup looks for ${direction}. It stays unconfirmed until that close. ${confirm} ${timing} The measured-move target is ${target}. The setup fails at ${fail}.`;
   }
-  return `Price already closed ${closeSide} the ${line} at ${trigger}, so the detector treats this as Triggered and still looks for ${direction}. ${confirm} ${timing} The measured-move target is ${target}. The setup fails at ${fail}.`;
+  return `Price already closed ${closeSide} the ${line} at ${trigger}, so this setup is Triggered and still looks for ${direction}. A retest of that ${line} afterward is the usual follow-through check. The measured-move target is ${target}. The setup fails at ${fail}.`;
 }
 
 export function patternReliability(pattern: ChartPattern): string {

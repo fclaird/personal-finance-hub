@@ -142,6 +142,8 @@ describe("pattern help copy", () => {
     assert.match(patternExpects(stubPattern("cup-handle", "forming")), /closing above the yellow dashed rim/);
     assert.match(patternExpects(stubPattern("double-bottom", "triggered")), /already closed above the neckline/);
     assert.match(patternExpects(stubPattern("cup-handle", "triggered")), /already closed above the rim/);
+    assert.doesNotMatch(patternExpects(stubPattern("double-bottom", "triggered")), /flips Forming to Triggered/);
+    assert.match(patternExpects(stubPattern("double-bottom", "triggered")), /retest of that neckline afterward/);
   });
 
   it("uses bearish copy for head and shoulders and double top", () => {

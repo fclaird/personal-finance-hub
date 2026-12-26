@@ -75,10 +75,11 @@ export function layoutPatternHits(patterns: readonly ChartPattern[], p: Projecto
     const width = measureBadgeWidth(text);
     const height = PATTERN_BADGE_HEIGHT;
     let badge: PatternBadgeBox | null = null;
-    const anchorX = neckline ? Math.min(neckline.x2, p.width - 8) : contour[contour.length - 1]?.x;
+    const plotRight = (p.plotWidth ?? p.width) - 8;
+    const anchorX = neckline ? Math.min(neckline.x2, plotRight) : contour[contour.length - 1]?.x;
     const anchorY = neckline ? neckline.y2 : contour[contour.length - 1]?.y;
     if (anchorX != null && anchorY != null && Number.isFinite(anchorX) && Number.isFinite(anchorY)) {
-      const x = Math.max(8, Math.min(anchorX - width, p.width - width - 8));
+      const x = Math.max(8, Math.min(anchorX - width, plotRight - width));
       let y = anchorY - height - 6;
       if (y < 8) y = Math.min(p.height - height - 8, anchorY + 8);
       if (y + height > p.height - 8) y = Math.max(8, p.height - height - 8);
@@ -139,13 +140,14 @@ function drawDashedLevel(
   ctx.setLineDash([6, 5]);
   ctx.beginPath();
   ctx.moveTo(Math.max(0, x1), y);
-  ctx.lineTo(Math.min(p.width, x2), y);
+  const plotRight = p.plotWidth ?? p.width;
+  ctx.lineTo(Math.min(plotRight, x2), y);
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "bottom";
-  const textX = Math.max(8, Math.min(x1, p.width - 120));
+  const textX = Math.max(8, Math.min(x1, plotRight - 120));
   ctx.fillStyle = "rgba(19, 23, 34, 0.82)";
   const width = ctx.measureText(label).width;
   ctx.fillRect(textX - 2, y - 14, width + 6, 13);
@@ -224,14 +226,15 @@ export function paintPatterns(ctx: CanvasRenderingContext2D, patterns: readonly 
       ctx.restore();
     }
 
+    const plotRight = (p.plotWidth ?? p.width) - 8;
     const left = Math.max(8, contour[0]?.x ?? 8);
-    const right = Math.min(p.width - 8, Math.max(left + 48, (p.x(pattern.endTime) ?? p.width - 12) + 28));
+    const right = Math.min(plotRight, Math.max(left + 48, (p.x(pattern.endTime) ?? plotRight) + 28));
     const targetLabel = pattern.targetReached
       ? patternTargetText(pattern)
       : `Target $${pattern.target.toFixed(2)} (${pattern.targetPct >= 0 ? "+" : ""}${pattern.targetPct.toFixed(1)}%)`;
     drawDashedLevel(ctx, p, pattern.target, left, right, TARGET, targetLabel);
     drawDashedLevel(ctx, p, pattern.invalidation, left, right, INVALIDATION, `Inv $${pattern.invalidation.toFixed(2)}`);
-    if (layout.badge) drawBadge(ctx, layout.badge);
     ctx.restore();
+    if (layout.badge) drawBadge(ctx, layout.badge);
   }
 }

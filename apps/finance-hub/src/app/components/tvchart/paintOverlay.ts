@@ -10,6 +10,8 @@ export type Projector = {
   y: (price: number) => number | null;
   width: number;
   height: number;
+  /** Candle-pane width, excluding the right price scale when known. */
+  plotWidth?: number;
 };
 
 function dashOf(dash: Drawing["dash"]): number[] {
