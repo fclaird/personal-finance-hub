@@ -10,7 +10,11 @@ import {
   dismissPatternAlert,
   dismissedPatternAlertsSnapshot,
   patternAlertDismissId,
+  patternAlertFlashBySymbol,
+  patternAlertsForSymbol,
+  patternAlertTone,
   patternReliability,
+  patternVolatilityLine,
   patternSignalCard,
   patternTargetHelpText,
   patternVolumePlain,
@@ -259,6 +263,24 @@ describe("pattern help copy", () => {
     assert.match(patternReliability(stubPattern("cup-handle", "forming", { fit: undefined })), /Pattern Fit 85\/100/);
     assert.doesNotMatch(patternReliability(stubPattern("cup-handle", "forming")), /historical|probability|chance of winning/i);
     assert.match(card.fitNote, /shape-fit score, not a guaranteed win rate/);
+  });
+
+  it("shows the volatility scale on Pattern Fit when the detector stamped ATR%", () => {
+    const line = patternVolatilityLine({ volatilityScale: 2.5, atrPct: 0.118 });
+    assert.equal(line, "Volatility scale 2.5× (11.8% ATR)");
+    assert.match(patternReliability(stubPattern("cup-handle", "forming", { volatilityScale: 2.5, atrPct: 0.118 })), /Volatility scale 2.5× \(11.8% ATR\)/);
+  });
+
+  it("scopes alerts to one ticker and maps bullish/bearish flash tones", () => {
+    assert.equal(patternAlertTone("bullish"), "bullish");
+    assert.equal(patternAlertTone("bearish"), "bearish");
+    assert.equal(patternAlertTone("neutral"), "neutral");
+    const alerts = [
+      { symbol: "PLTR", direction: "bullish", target: 40, breakout: 30 },
+      { symbol: "TSLA", direction: "bearish", target: 180, breakout: 220 },
+    ];
+    assert.deepEqual(patternAlertsForSymbol(alerts, "pltr").map((row) => row.symbol), ["PLTR"]);
+    assert.deepEqual(patternAlertFlashBySymbol(alerts), { PLTR: "bullish", TSLA: "bearish" });
   });
 
   it("notes a deep high-beta cup base on the hover card", () => {

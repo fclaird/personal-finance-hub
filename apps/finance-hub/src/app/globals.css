@@ -206,6 +206,41 @@
   color: var(--screener-muted);
 }
 
+@keyframes pattern-alert-flash {
+  0%,
+  100% {
+    opacity: 1;
+    filter: brightness(1);
+  }
+  50% {
+    opacity: 0.35;
+    filter: brightness(1.45);
+  }
+}
+
+.pattern-alert-flash {
+  animation: pattern-alert-flash 1.05s ease-in-out infinite;
+}
+
+.pattern-alert-row-bullish {
+  box-shadow: inset 3px 0 0 #34d399, inset 0 0 16px rgba(16, 185, 129, 0.28);
+}
+
+.pattern-alert-row-bearish {
+  box-shadow: inset 3px 0 0 #f87171, inset 0 0 16px rgba(248, 113, 113, 0.28);
+}
+
+.pattern-alert-row-neutral {
+  box-shadow: inset 3px 0 0 #fbbf24, inset 0 0 14px rgba(251, 191, 36, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pattern-alert-flash {
+    animation: none;
+    opacity: 1;
+  }
+}
+
 body {
   background: var(--background);
   color: var(--foreground);

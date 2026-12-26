@@ -15,6 +15,7 @@ import type {
   PatternPivot,
   PatternPoint,
   PatternStatus,
+  PatternVolContext,
 } from "@/lib/charts/patterns";
 
 export type PatternV2Engine = {
@@ -297,14 +298,15 @@ export function findV2Patterns(
   atrs: readonly (number | null)[],
   interval: PatternInterval,
   engine: PatternV2Engine,
+  vol?: PatternVolContext,
 ): ChartPattern[] {
   return [
     ...findTriangles(bars, pivots, atrs, interval, engine, "ascending-triangle"),
     ...findTriangles(bars, pivots, atrs, interval, engine, "descending-triangle"),
     ...findTriangles(bars, pivots, atrs, interval, engine, "symmetrical-triangle"),
-    ...findFlags(bars, pivots, atrs, interval, engine, true),
-    ...findFlags(bars, pivots, atrs, interval, engine, false),
-    ...findFlatBases(bars, pivots, atrs, interval, engine),
+    ...findFlags(bars, pivots, atrs, interval, engine, true, vol),
+    ...findFlags(bars, pivots, atrs, interval, engine, false, vol),
+    ...findFlatBases(bars, pivots, atrs, interval, engine, vol),
   ];
 }
 
@@ -547,6 +549,7 @@ function findFlags(
   interval: PatternInterval,
   engine: PatternV2Engine,
   bull: boolean,
+  vol?: PatternVolContext,
 ): ChartPattern[] {
   const lookback = interval === "1wk" ? 48 : 140;
   const poleMin = interval === "1wk" ? 2 : 5;
@@ -606,6 +609,11 @@ function findFlags(
           ? (safeLog(poleTo.price) - safeLog(lowerLow.price)) / poleLog
           : (safeLog(upperHigh.price) - safeLog(poleTo.price)) / poleLog;
         if (retrace < 0.12 || retrace > FLAG_RETRACE_MAX) continue;
+        const priceRetrace = bull
+          ? (poleTo.price - lowerLow.price) / Math.max(poleTo.price, 1e-9)
+          : (upperHigh.price - poleTo.price) / Math.max(poleTo.price, 1e-9);
+        const maxFlagRetrace = vol?.maxFlagRetrace ?? 0.25;
+        if (priceRetrace > maxFlagRetrace) continue;
         if (!barsStayInside(bars, flagStart, flagEnd, upper, lower)) continue;
         if (flagHighs.length + flagLows.length < 1 && flagEnd - flagStart < (interval === "1wk" ? 3 : 8)) continue;
 
@@ -707,6 +715,7 @@ function findFlatBases(
   atrs: readonly (number | null)[],
   interval: PatternInterval,
   engine: PatternV2Engine,
+  vol?: PatternVolContext,
 ): ChartPattern[] {
   const lookback = interval === "1wk" ? 60 : 200;
   const minSpan = interval === "1wk" ? 5 : 25;
@@ -722,7 +731,10 @@ function findFlatBases(
       const low = extremeBar(bars, start, complete, "low");
       if (!high || !low || !(high.price > 0) || !(low.price > 0)) continue;
       const depth = safeLog(high.price) - safeLog(low.price);
-      if (depth < FLAT_BASE_MIN_LOG || depth > FLAT_BASE_MAX_LOG) continue;
+      const linearDepth = (high.price - low.price) / high.price;
+      const maxFlatDepth = vol?.maxFlatDepth ?? 0.22;
+      const maxFlatLog = Math.log(1 / Math.max(1e-9, 1 - maxFlatDepth));
+      if (depth < FLAT_BASE_MIN_LOG || linearDepth > maxFlatDepth || depth > Math.max(FLAT_BASE_MAX_LOG, maxFlatLog)) continue;
 
       const upper = flatLine(start, high.price);
       const lower = flatLine(start, low.price);
@@ -804,7 +816,7 @@ function findFlatBases(
       if (height < Math.max(atr * 1.1, low.price * 0.035)) continue;
 
       const geometry =
-        0.3 * engine.bandScore(depth, FLAT_BASE_MIN_LOG, FLAT_BASE_MAX_LOG, Math.log(1.06), Math.log(1.16)) +
+        0.3 * engine.bandScore(depth, FLAT_BASE_MIN_LOG, Math.max(FLAT_BASE_MAX_LOG, maxFlatLog), Math.log(1.06), Math.log(1.16)) +
         0.24 * clamp01((highTouches + lowTouches - 3) / 3) +
         0.22 * clamp01(1 - logGap(firstHalfHigh.price, secondHalfHigh.price) / FLAT_LOG) +
         0.14 * clamp01(1 - logGap(firstHalfLow.price, secondHalfLow.price) / FLAT_LOG) +

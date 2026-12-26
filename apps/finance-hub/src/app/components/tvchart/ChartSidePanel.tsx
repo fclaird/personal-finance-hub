@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type Ref } from "react";
 
 import { changeTone, CHANGE_TONE_COLOR, combineBookAndWatchlist, formatListChange, type ChangeMode, type DayChange } from "@/lib/charts/symbolList";
 import { formatPx } from "@/lib/charts/format";
+import { patternAlertFlashBySymbol, patternAlertTone, type PatternAlertTone } from "@/lib/charts/patternHelp";
+import type { PatternBookAlertView } from "@/app/components/tvchart/PatternBookAlertCard";
 
 export type ListExtendedBadge = {
   phase: "premarket" | "afterHours";
@@ -18,19 +20,23 @@ export function ChartSidePanel({
   book,
   watchlist,
   mode,
+  alerts = [],
   onToggleMode,
   onPick,
   onAdd,
   onRemove,
+  onPickAlert,
 }: {
   active: string;
   book: PanelRow[];
   watchlist: PanelRow[];
   mode: ChangeMode;
+  alerts?: readonly PatternBookAlertView[];
   onToggleMode: () => void;
   onPick: (symbol: string) => void;
   onAdd: (symbol: string) => void;
   onRemove: (symbol: string) => void;
+  onPickAlert?: (alert: PatternBookAlertView) => void;
 }) {
   const [draft, setDraft] = useState("");
   const activeRef = useRef<HTMLButtonElement | null>(null);
@@ -38,6 +44,7 @@ export function ChartSidePanel({
   const rowKey = rows.map((row) => `${row.section}:${row.symbol}`).join("\n");
   const bookRows = rows.filter((row) => row.section === "book");
   const watchRows = rows.filter((row) => row.section === "watchlist");
+  const flashBySymbol = patternAlertFlashBySymbol(alerts);
 
   useEffect(() => {
     activeRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -68,6 +75,7 @@ export function ChartSidePanel({
               active={active}
               mode={mode}
               buttonRef={entry.symbol === active.trim().toUpperCase() ? activeRef : undefined}
+              flash={flashBySymbol[entry.symbol.trim().toUpperCase()]}
               onPick={onPick}
             />
           ))
@@ -107,11 +115,48 @@ export function ChartSidePanel({
               active={active}
               mode={mode}
               buttonRef={entry.symbol === active.trim().toUpperCase() ? activeRef : undefined}
+              flash={flashBySymbol[entry.symbol.trim().toUpperCase()]}
               onPick={onPick}
               onRemove={() => onRemove(entry.symbol)}
             />
           ))
         )}
+        {alerts.length > 0 ? (
+          <>
+            <SectionLabel>Alerts</SectionLabel>
+            {alerts.map((alert) => {
+              const tone = patternAlertTone(alert.direction, alert.target, alert.breakout);
+              return (
+                <li key={alert.patternId} className="border-b border-zinc-800">
+                  <button
+                    type="button"
+                    data-pattern-alert-row={alert.patternId}
+                    onClick={() => (onPickAlert ? onPickAlert(alert) : onPick(alert.symbol))}
+                    className={
+                      "flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs text-zinc-100 hover:bg-zinc-900 " +
+                      (tone === "bearish"
+                        ? "pattern-alert-row-bearish"
+                        : tone === "bullish"
+                          ? "pattern-alert-row-bullish"
+                          : "pattern-alert-row-neutral")
+                    }
+                  >
+                    <span
+                      className={
+                        "pattern-alert-flash h-2.5 w-2.5 shrink-0 rounded-full " +
+                        (tone === "bearish" ? "bg-red-400" : tone === "bullish" ? "bg-emerald-400" : "bg-amber-300")
+                      }
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0 flex-1 truncate font-semibold">{alert.symbol}</span>
+                    <span className="truncate text-zinc-300">{alert.formation}</span>
+                    <span className="shrink-0 uppercase text-zinc-400">{alert.interval === "1wk" ? "1wk" : "1d"}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </>
+        ) : null}
       </ul>
     </aside>
   );
@@ -130,6 +175,7 @@ function TickerRow({
   active,
   mode,
   buttonRef,
+  flash,
   onPick,
   onRemove,
 }: {
@@ -137,23 +183,38 @@ function TickerRow({
   active: string;
   mode: ChangeMode;
   buttonRef?: Ref<HTMLButtonElement>;
+  flash?: PatternAlertTone;
   onPick: (symbol: string) => void;
   onRemove?: () => void;
 }) {
   const value = mode === "percent" ? row.percent : row.dollars;
   const tone = changeTone(value);
   const selected = row.symbol.trim().toUpperCase() === active.trim().toUpperCase();
+  const flashClass =
+    flash === "bearish" ? "pattern-alert-row-bearish" : flash === "bullish" ? "pattern-alert-row-bullish" : flash === "neutral" ? "pattern-alert-row-neutral" : "";
   return (
     <li className="flex items-center border-b border-zinc-800">
       <button
         ref={buttonRef}
         type="button"
         onClick={() => onPick(row.symbol)}
+        data-pattern-alert-flash={flash ?? undefined}
         className={
           "flex h-9 min-w-0 flex-1 items-center gap-1 px-2 text-left text-sm " +
+          flashClass +
+          " " +
           (selected ? "bg-zinc-800 font-semibold text-zinc-100" : "text-zinc-100 hover:bg-zinc-900")
         }
       >
+        {flash ? (
+          <span
+            className={
+              "pattern-alert-flash h-2 w-2 shrink-0 rounded-full " +
+              (flash === "bearish" ? "bg-red-400" : flash === "bullish" ? "bg-emerald-400" : "bg-amber-300")
+            }
+            aria-label={`${flash} pattern alert`}
+          />
+        ) : null}
         <span className="min-w-0 flex-1 truncate">{row.symbol}</span>
         {row.extended ? <ExtendedChip badge={row.extended} /> : null}
         <span className="shrink-0 tabular-nums" style={{ color: CHANGE_TONE_COLOR[tone] }}>

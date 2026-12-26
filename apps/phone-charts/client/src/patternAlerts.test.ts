@@ -7,6 +7,8 @@ import type { PhonePush } from "@/lib/phoneCharts/protocol";
 import {
   closePhonePatternAlert,
   dismissPhonePatternAlertToday,
+  phoneAlertFlashBySymbol,
+  phoneAlertsForSymbol,
   visiblePhonePatternAlerts,
 } from "./patternAlerts";
 
@@ -55,5 +57,11 @@ describe("phone pattern alerts", () => {
     assert.equal(visiblePhonePatternAlerts([alert], storage, "2026-12-25").length, 1);
     closePhonePatternAlert(storage, alert.patternId);
     assert.equal(visiblePhonePatternAlerts([alert], storage, "2026-12-26").length, 0);
+  });
+
+  it("scopes the chart popup to the current ticker and maps flash tones", () => {
+    const other = { ...alert, patternId: "PLTR|1d|cup-handle:1:2", symbol: "PLTR", direction: "bearish", target: 20, breakout: 30 };
+    assert.deepEqual(phoneAlertsForSymbol([alert, other], "tsla").map((row) => row.symbol), ["TSLA"]);
+    assert.deepEqual(phoneAlertFlashBySymbol([alert, other]), { TSLA: "bullish", PLTR: "bearish" });
   });
 });

@@ -21,7 +21,8 @@ const CONFIRM_PATH = "rgba(103, 232, 249, 0.92)";
 const FUTURE_BARS = 12;
 
 export const PATTERN_HIT_PX = 8;
-export const PATTERN_BADGE_HEIGHT = 18;
+export const PATTERN_BADGE_HEIGHT = 24;
+export const PATTERN_BADGE_FONT = "14px ui-sans-serif, system-ui, sans-serif";
 
 export type PatternBadgeBox = {
   id: string;
@@ -58,7 +59,7 @@ function badgeText(pattern: ChartPattern): string {
 }
 
 function measureBadgeWidth(text: string): number {
-  return Math.max(72, Math.round(text.length * 6.2 + 14));
+  return Math.max(88, Math.round(text.length * 7.8 + 18));
 }
 
 function necklineSegment(pattern: ChartPattern, p: Projector): { x1: number; y1: number; x2: number; y2: number } | null {
@@ -184,11 +185,11 @@ function drawBadge(ctx: CanvasRenderingContext2D, badge: PatternBadgeBox) {
   else ctx.rect(badge.x, badge.y, badge.width, badge.height);
   ctx.fill();
   ctx.stroke();
-  ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+  ctx.font = PATTERN_BADGE_FONT;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillStyle = LABEL;
-  ctx.fillText(badge.text, badge.x + 7, badge.y + badge.height / 2 + 0.5);
+  ctx.fillText(badge.text, badge.x + 8, badge.y + badge.height / 2 + 0.5);
   ctx.restore();
 }
 

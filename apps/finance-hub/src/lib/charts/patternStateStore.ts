@@ -3,6 +3,7 @@ import type Database from "better-sqlite3";
 import { aggregateCandles } from "@/lib/charts/bars";
 import { readStoredCandles } from "@/lib/charts/candleStore";
 import {
+  atr14PctFromCandles,
   detectChartPatterns,
   parseChartPatterns,
   patternIsHistorical,
@@ -118,6 +119,14 @@ export function candlesForPatternInterval(
 ): ChartCandle[] {
   const daily = readStoredCandles(db, symbol, "1d");
   return interval === "1wk" ? aggregateCandles(daily, "1wk") : daily;
+}
+
+/** SPY 14-bar ATR% on the same timeframe, when those candles are already stored. */
+export function spyMarketAtrPct(db: Database.Database, interval: PatternInterval): number | undefined {
+  const spy = candlesForPatternInterval(db, "SPY", interval);
+  if (spy.length < 15) return undefined;
+  const pct = atr14PctFromCandles(spy);
+  return pct > 0 ? pct : undefined;
 }
 
 export function listBookPatternSymbols(
@@ -251,7 +260,10 @@ export function scanChartPatterns(
       cached: true,
     };
   }
-  const detect = opts.detect ?? detectChartPatterns;
+  const detect =
+    opts.detect ??
+    ((bars: readonly ChartCandle[], iv: PatternInterval) =>
+      detectChartPatterns(bars, iv, { marketAtrPct: spyMarketAtrPct(db, iv) }));
   const patterns = detect(candles, interval);
   const nowIso = (opts.now ?? new Date()).toISOString();
   writeState(db, ticker, interval, lastBarTime, patterns, nowIso);

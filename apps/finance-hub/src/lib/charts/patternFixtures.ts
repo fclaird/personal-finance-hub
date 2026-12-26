@@ -60,11 +60,12 @@ export function cupHandleFixture(
     push(price, t < 0.55 ? 1_350_000 : 1_050_000);
   }
 
-  const handleLen = opts.weekly ? 3 : 8;
+  const handleLen = opts.weekly ? 4 : 8;
   const handleLow = 100 - (opts.handlePull ?? 7.8);
   for (let i = 1; i <= handleLen; i++) {
     const t = i / handleLen;
-    const price = t < 0.6 ? lerp(99.4, handleLow, t / 0.6) : lerp(handleLow, 96.4, (t - 0.6) / 0.4);
+    const dipUntil = opts.weekly ? 0.75 : 0.6;
+    const price = t <= dipUntil ? lerp(99.4, handleLow, t / dipUntil) : lerp(handleLow, 96.4, (t - dipUntil) / (1 - dipUntil));
     push(price, 620_000);
   }
 

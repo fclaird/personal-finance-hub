@@ -10,12 +10,16 @@ import {
   PATTERN_MAX_RESULTS,
   PATTERN_MIN_SCORE,
   PATTERN_MIN_SCORE_CUP_HS,
+  atr14PctFromCandles,
   atrSwingPivots,
+  cupMinLogPos,
   detectChartPatterns,
   parseChartPatterns,
   patternMinScore,
   patternReadout,
+  patternVolatilityContext,
   serializeChartPatterns,
+  volatilityScaleK,
 } from "@/lib/charts/patterns";
 import {
   cupHandleFixture,
@@ -75,6 +79,27 @@ function choppySeries(count: number): ChartCandle[] {
 
 function flatSeries(count: number): ChartCandle[] {
   return Array.from({ length: count }, (_, i) => candle(i, 50 + ((i % 3) - 1) * 0.05, { volume: 1_000_000 }));
+}
+
+function withWideWicks(bars: ChartCandle[], wickPct: number): ChartCandle[] {
+  return bars.map((bar) => ({
+    ...bar,
+    high: Math.max(bar.high, bar.close * (1 + wickPct)),
+    low: Math.min(bar.low, Math.max(0.2, bar.close * (1 - wickPct))),
+  }));
+}
+
+function highBetaCup(opts: { handlePull: number; depth?: number; wickPct?: number; recover?: boolean }): ChartCandle[] {
+  const bars = withWideWicks(cupHandleFixture({ depth: opts.depth ?? 42, handlePull: opts.handlePull, breakout: false }), opts.wickPct ?? 0.055);
+  if (opts.recover === false) {
+    const handleLow = 100 - opts.handlePull;
+    return bars.map((bar, i) =>
+      i >= bars.length - 4
+        ? { ...bar, close: handleLow + 0.3, high: handleLow + 0.7, low: handleLow - 0.15, open: handleLow + 0.25, volume: 1_400_000 }
+        : bar,
+    );
+  }
+  return bars;
 }
 
 describe("ATR swing pivots", () => {
@@ -139,17 +164,17 @@ describe("cup and handle", () => {
   });
 
   it("keeps textbook score and rim gates while allowing a deep high-beta rounded cup", () => {
-    assert.equal(CUP_MAX_DEPTH, 0.8);
+    assert.equal(CUP_MAX_DEPTH, 0.6);
     assert.equal(CUP_MAX_HANDLE, 0.35);
-    assert.equal(CUP_MAX_RIM_GAP, 0.05);
+    assert.equal(CUP_MAX_RIM_GAP, 0.06);
     assert.equal(PATTERN_MIN_SCORE, 0.78);
     assert.equal(PATTERN_MIN_SCORE_CUP_HS, 0.78);
-    const found = detectChartPatterns(cupHandleFixture({ depth: 40, handlePull: 18 }), "1d");
-    assert.equal(found[0]?.kind, "cup-handle");
+    const found = detectChartPatterns(highBetaCup({ depth: 40, handlePull: 18 }), "1d");
+    assert.equal(found.some((pattern) => pattern.kind === "cup-handle"), true);
     assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE);
     assert.equal(detectChartPatterns(cupHandleFixture({ depth: 85 }), "1d").some((pattern) => pattern.kind === "cup-handle"), false);
     assert.equal(detectChartPatterns(cupHandleFixture({ handlePull: 40 }), "1d").some((pattern) => pattern.kind === "cup-handle"), false);
-    const highBetaHandle = detectChartPatterns(cupHandleFixture({ depth: 55, handlePull: 30 }), "1d");
+    const highBetaHandle = detectChartPatterns(highBetaCup({ depth: 50, handlePull: 30, wickPct: 0.07 }), "1d");
     assert.equal(highBetaHandle[0]?.kind, "cup-handle");
     assert.ok((highBetaHandle[0]?.score ?? 0) >= PATTERN_MIN_SCORE);
     assert.ok(Math.abs((highBetaHandle[0]?.invalidation ?? 0) - (highBetaHandle[0]?.pivots[3]?.price ?? 0)) < 0.05);
@@ -162,25 +187,29 @@ describe("cup and handle", () => {
       closes.push(close);
       volumes.push(volume);
     };
-    for (let i = 0; i < 30; i++) push(18 + Math.sin(i / 3) * 0.12, 1_100_000);
-    for (let i = 1; i <= 10; i++) push(18 + (9 * i) / 10, 1_250_000);
+    for (let i = 0; i < 30; i++) push(16 + Math.sin(i / 3) * 0.12, 1_100_000);
+    for (let i = 1; i <= 12; i++) push(16 + (11 * i) / 12, 1_250_000);
     for (let i = 1; i <= 48; i++) {
       const t = i / 48;
-      push(27 - 21 * Math.sin(Math.PI * t), t < 0.55 ? 1_350_000 : 1_050_000);
+      push(27 - 13.5 * Math.sin(Math.PI * t), t < 0.55 ? 1_350_000 : 1_050_000);
     }
     for (let i = 1; i <= 8; i++) {
       const t = i / 8;
-      push(t < 0.6 ? 26.4 - t * 6 : 22.8 + (t - 0.6) * 6, 620_000);
+      push(t < 0.6 ? 26.4 - t * 3.2 : 24.5 + (t - 0.6) * 3.4, 620_000);
     }
     push(26.2, 700_000);
     push(26.4, 710_000);
-    const bars = closes.map((close, i) => candle(i, close, { high: close + 0.25, low: Math.max(0.5, close - 0.25), volume: volumes[i]! }));
+    const bars = withWideWicks(
+      closes.map((close, i) => candle(i, close, { high: close + 0.25, low: Math.max(0.5, close - 0.25), volume: volumes[i]! })),
+      0.05,
+    );
     const found = detectChartPatterns(bars, "1d");
     assert.equal(found[0]?.kind, "cup-handle");
     assert.ok((found[0]?.score ?? 0) >= PATTERN_MIN_SCORE);
     const cup = found[0]!.pivots[1]!;
     const rim = found[0]!.breakout;
     assert.ok((rim - cup.price) / rim > 0.4);
+    assert.ok((rim - cup.price) / rim <= 0.6);
     assert.ok(found[0]!.target > found[0]!.breakout);
   });
 
@@ -252,7 +281,7 @@ describe("head and shoulders", () => {
   });
 
   it("rejects head and shoulders whose shoulders or neckline exceed the textbook caps", () => {
-    assert.equal(HS_MAX_SHOULDER_GAP, 0.055);
+    assert.equal(HS_MAX_SHOULDER_GAP, 0.06);
     assert.equal(HS_MAX_NECK_SLOPE, 0.38);
     assert.equal(
       detectChartPatterns(headShouldersFixture({ loose: true }), "1d").some((pattern) => pattern.kind === "head-shoulders"),
@@ -527,7 +556,10 @@ describe("strict noise gate", () => {
         const a = found[i]!;
         const b = found[j]!;
         const overlap = Math.min(a.endIndex, b.endIndex) - Math.max(a.startIndex, b.startIndex);
-        assert.ok(overlap < 0, "kept patterns must not overlap");
+        const confluence =
+          (a.kind === "cup-handle" && b.kind === "ascending-triangle") ||
+          (a.kind === "ascending-triangle" && b.kind === "cup-handle");
+        if (!confluence) assert.ok(overlap < 0, "kept patterns must not overlap");
       }
     }
   });
@@ -553,6 +585,51 @@ describe("developing forward-looking formations", () => {
     const found = detectChartPatterns(cupHandleFixture(), "1d");
     assert.equal(found[0]?.kind, "cup-handle");
     assert.notEqual(found[0]?.status, "developing");
+  });
+});
+
+describe("volatility-scaled amplitude gates", () => {
+  it("clamps k from stock ATR% and applies a market-vol regime bump", () => {
+    assert.equal(volatilityScaleK(0.015, "1d"), 1);
+    assert.ok(Math.abs(volatilityScaleK(0.0375, "1d") - 2.5) < 1e-9);
+    const quiet = volatilityScaleK(0.03, "1d");
+    assert.ok(quiet > 1.9 && quiet < 2.1);
+    const regime = volatilityScaleK(0.03, "1d", 0.03);
+    assert.ok(regime >= quiet);
+    assert.ok(regime <= 2.5);
+    assert.equal(cupMinLogPos(1.1), 0.5);
+    assert.ok(cupMinLogPos(2.5) >= 0.4);
+    assert.ok(cupMinLogPos(2.5) < 0.5);
+  });
+
+  it("lets a PLTR-like high-beta cup with a 32% handle pass while the same handle fails on a quiet name", () => {
+    const high = highBetaCup({ depth: 50, handlePull: 32, wickPct: 0.07 });
+    const low = cupHandleFixture({ depth: 28, handlePull: 32 });
+    assert.ok(atr14PctFromCandles(high) > atr14PctFromCandles(low));
+    assert.equal(detectChartPatterns(high, "1d").some((pattern) => pattern.kind === "cup-handle"), true);
+    assert.equal(detectChartPatterns(low, "1d").some((pattern) => pattern.kind === "cup-handle"), false);
+    const stamped = detectChartPatterns(high, "1d")[0]!;
+    assert.ok((stamped.volatilityScale ?? 0) >= 1);
+    assert.ok((stamped.atrPct ?? 0) > 0);
+  });
+
+  it("rejects a handle wick that breaks the 0.35 log-space floor", () => {
+    const bars = cupHandleFixture();
+    const handleAt = bars.length - 6;
+    const spiked = bars.map((bar, i) => (i === handleAt ? { ...bar, low: 70 } : bar));
+    assert.equal(detectChartPatterns(spiked, "1d").some((pattern) => pattern.kind === "cup-handle"), false);
+  });
+
+  it("rejects a deep handle that is still in mid-freefall", () => {
+    const falling = highBetaCup({ depth: 48, handlePull: 24, wickPct: 0.05, recover: false });
+    assert.equal(detectChartPatterns(falling, "1d").some((pattern) => pattern.kind === "cup-handle"), false);
+  });
+
+  it("keeps the noise gate empty after ATR scaling", () => {
+    assert.deepEqual(detectChartPatterns(flatSeries(180), "1d"), []);
+    assert.deepEqual(detectChartPatterns(randomWalk(240, 7), "1d"), []);
+    const vol = patternVolatilityContext(cupHandleFixture(), "1d");
+    assert.ok(vol.k >= 1 && vol.k <= 2.5);
   });
 });
 

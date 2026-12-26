@@ -11,16 +11,30 @@ export const PATTERN_MIN_SCORE = 0.78;
 /** Kept as an alias so older imports still see the shared high-confidence floor. */
 export const PATTERN_MIN_SCORE_CUP_HS = PATTERN_MIN_SCORE;
 export const PATTERN_MAX_RESULTS = 2;
-/** Linear cup depth cap. Deep high-beta bases can reach 80% on a log chart. */
-export const CUP_MAX_DEPTH = 0.8;
-/** Close-based handle pullback cap. High-beta bases can retrace 35% and still hold the log-space upper half. */
+/** Hard cap on linear cup depth after ATR% scaling. */
+export const CUP_MAX_DEPTH = 0.6;
+/** Close-based handle pullback hard cap. ATR% may tighten this, never loosen past 35%. */
 export const CUP_MAX_HANDLE = 0.35;
-/** Textbook cup rims stay close: the right rim should sit within about 5% of the left rim. */
-export const CUP_MAX_RIM_GAP = 0.05;
-export const HS_MAX_SHOULDER_GAP = 0.055;
+/** Upper bound of the ATR%-scaled rim / peak / shoulder alignment tolerance. */
+export const CUP_MAX_RIM_GAP = 0.06;
+export const HS_MAX_SHOULDER_GAP = 0.06;
 export const HS_MAX_NECK_SLOPE = 0.38;
 export const PATTERN_ATR_PERIOD = 14;
 export const PATTERN_ZIGZAG_ATR_MULT = 2.15;
+/** 1.0-beta daily ATR% baseline used to scale amplitude gates. */
+export const PATTERN_ATR_BASE_1D = 0.015;
+/** 1.0-beta weekly ATR% baseline used to scale amplitude gates. */
+export const PATTERN_ATR_BASE_1WK = 0.035;
+export const PATTERN_VOL_K_MIN = 1;
+export const PATTERN_VOL_K_MAX = 2.5;
+export const PATTERN_MARKET_VOL_REGIME = 1.35;
+export const CUP_WICK_LOG_FLOOR = 0.35;
+export const CUP_LOG_POS_DEFAULT = 0.5;
+export const CUP_LOG_POS_FLOOR = 0.4;
+export const CUP_HANDLE_CUP_DEPTH_RATIO = 0.7;
+export const CUP_HANDLE_CUP_BARS_RATIO = 0.5;
+export const CUP_PRIOR_UPTREND = 0.3;
+export const CUP_DEEP_HANDLE = 0.2;
 /** How the detector mixes Pattern Fit. These weights are the scoring recipe, not a win rate. */
 export const PATTERN_FIT_GEOMETRY_WEIGHT = 0.68;
 export const PATTERN_FIT_VOLUME_WEIGHT = 0.2;
@@ -121,6 +135,28 @@ export type ChartPattern = {
   stage?: PatternStage;
   /** Plain-English next step while a developing setup is still incomplete. */
   nextHint?: string | null;
+  /** Shared volatility scale `k` used for amplitude gates. Optional for older payloads. */
+  volatilityScale?: number;
+  /** 14-bar ATR% on this chart's timeframe. Optional for older payloads. */
+  atrPct?: number;
+};
+
+export type PatternDetectOptions = {
+  /** Optional SPY (or other market) 14-bar ATR% on the same timeframe. Omitted callers stay single-ticker pure. */
+  marketAtrPct?: number;
+};
+
+export type PatternVolContext = {
+  atrPct: number;
+  atrPctWeekly: number;
+  k: number;
+  alignTol: number;
+  maxHandle: number;
+  minCupDepth: number;
+  maxCupDepth: number;
+  minLogPos: number;
+  maxFlagRetrace: number;
+  maxFlatDepth: number;
 };
 
 const KIND_LABEL: Record<PatternKind, string> = {
@@ -272,35 +308,119 @@ export function parseChartPatterns(raw: unknown): ChartPattern[] {
   return out;
 }
 
-export function detectChartPatterns(candles: readonly ChartCandle[], interval: ChartInterval): ChartPattern[] {
+export function patternAtrBase(interval: PatternInterval): number {
+  return interval === "1wk" ? PATTERN_ATR_BASE_1WK : PATTERN_ATR_BASE_1D;
+}
+
+export function atr14PctFromCandles(candles: readonly ChartCandle[]): number {
+  const bars = sanitizeCandles(candles);
+  if (bars.length < PATTERN_ATR_PERIOD) return 0;
+  const atrs = wilderAtr(bars, PATTERN_ATR_PERIOD);
+  for (let i = bars.length - 1; i >= 0; i--) {
+    const atr = atrs[i];
+    const close = bars[i]!.close;
+    if (atr != null && Number.isFinite(atr) && atr > 0 && close > 0) return atr / close;
+  }
+  return 0;
+}
+
+export function weeklyEquivalentAtrPct(atrPct: number, interval: PatternInterval): number {
+  if (!(atrPct > 0) || !Number.isFinite(atrPct)) return 0;
+  return interval === "1wk" ? atrPct : atrPct * Math.sqrt(5);
+}
+
+export function clampRange(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+/** Shared volatility scale `k`. Floors at 1 so quiet names keep textbook amplitude, caps at 2.5. */
+export function volatilityScaleK(
+  atrPct: number,
+  interval: PatternInterval,
+  marketAtrPct?: number,
+): number {
+  const base = patternAtrBase(interval);
+  const vStock = base > 0 && atrPct > 0 ? atrPct / base : 1;
+  let k = clampRange(vStock, PATTERN_VOL_K_MIN, PATTERN_VOL_K_MAX);
+  if (typeof marketAtrPct === "number" && Number.isFinite(marketAtrPct) && marketAtrPct > 0 && base > 0) {
+    const vMkt = marketAtrPct / base;
+    if (vMkt > PATTERN_MARKET_VOL_REGIME) {
+      k = clampRange(0.75 * vStock + 0.25 * Math.max(1, vMkt), PATTERN_VOL_K_MIN, PATTERN_VOL_K_MAX);
+    }
+  }
+  return k;
+}
+
+export function cupMinLogPos(k: number): number {
+  if (!(k > 1.25)) return CUP_LOG_POS_DEFAULT;
+  return Math.max(CUP_LOG_POS_FLOOR, CUP_LOG_POS_DEFAULT - 0.08 * (k - 1));
+}
+
+export function patternAlignTolerance(atrPct: number): number {
+  return clampRange(0.5 * Math.max(0, atrPct), 0.02, 0.06);
+}
+
+export function patternVolatilityContext(
+  candles: readonly ChartCandle[],
+  interval: PatternInterval,
+  options?: PatternDetectOptions,
+): PatternVolContext {
+  const atrPct = atr14PctFromCandles(candles);
+  const atrPctWeekly = weeklyEquivalentAtrPct(atrPct, interval);
+  const k = volatilityScaleK(atrPct, interval, options?.marketAtrPct);
+  return {
+    atrPct,
+    atrPctWeekly,
+    k,
+    alignTol: patternAlignTolerance(atrPct),
+    maxHandle: Math.min(CUP_MAX_HANDLE, Math.max(0.15, 3 * atrPct)),
+    minCupDepth: Math.max(0.12, 1.5 * atrPct),
+    maxCupDepth: Math.min(CUP_MAX_DEPTH, Math.max(0.35, 5 * atrPctWeekly)),
+    minLogPos: cupMinLogPos(k),
+    maxFlagRetrace: Math.min(0.25, Math.max(0.12, 2.2 * atrPct)),
+    maxFlatDepth: Math.min(0.22, Math.max(0.15, 1.8 * atrPctWeekly)),
+  };
+}
+
+export function detectChartPatterns(
+  candles: readonly ChartCandle[],
+  interval: ChartInterval,
+  options?: PatternDetectOptions,
+): ChartPattern[] {
   if (!isPatternInterval(interval)) return [];
   const bars = sanitizeCandles(candles);
   const minBars = interval === "1wk" ? 24 : 80;
   if (bars.length < minBars) return [];
 
+  const vol = patternVolatilityContext(bars, interval, options);
   const atrs = wilderAtr(bars, PATTERN_ATR_PERIOD);
   const pivots = atrSwingPivots(bars, atrs, PATTERN_ZIGZAG_ATR_MULT);
   const v1 =
     pivots.length < 3
       ? []
       : [
-          ...findCupHandles(bars, pivots, atrs, interval),
-          ...findHeadShoulders(bars, pivots, atrs, interval, false),
-          ...findHeadShoulders(bars, pivots, atrs, interval, true),
-          ...findDoubles(bars, pivots, atrs, interval, false),
-          ...findDoubles(bars, pivots, atrs, interval, true),
+          ...findCupHandles(bars, pivots, atrs, interval, vol),
+          ...findHeadShoulders(bars, pivots, atrs, interval, false, vol),
+          ...findHeadShoulders(bars, pivots, atrs, interval, true, vol),
+          ...findDoubles(bars, pivots, atrs, interval, false, vol),
+          ...findDoubles(bars, pivots, atrs, interval, true, vol),
         ];
-  const complete = [...v1, ...findV2Patterns(bars, pivots, atrs, interval, patternV2Engine())].filter((pattern) =>
+  const complete = [...v1, ...findV2Patterns(bars, pivots, atrs, interval, patternV2Engine(), vol)].filter((pattern) =>
     clearsFamilyGate(pattern),
   );
-  const developing = findDevelopingPatterns(bars, pivots, atrs, interval).filter(
-    (pattern) => clearsFamilyGate(pattern) && !complete.some((other) => overlaps(pattern, other)),
+  const developing = findDevelopingPatterns(bars, pivots, atrs, interval, vol).filter(
+    (pattern) => clearsFamilyGate(pattern) && !complete.some((other) => overlaps(pattern, other) && !cupTriangleConfluence(pattern, other)),
   );
   const candidates = [...complete, ...developing].sort(
     (a, b) => patternKeepRank(b) - patternKeepRank(a) || b.score - a.score || b.endIndex - a.endIndex,
   );
 
-  return pickNonOverlapping(candidates, PATTERN_MAX_RESULTS);
+  return pickNonOverlapping(candidates, PATTERN_MAX_RESULTS).map((pattern) => ({
+    ...pattern,
+    volatilityScale: round4(vol.k),
+    atrPct: round4(vol.atrPct),
+  }));
 }
 
 export function atrSwingPivots(
@@ -370,10 +490,11 @@ function findCupHandles(
   pivots: readonly PatternPivot[],
   atrs: readonly (number | null)[],
   interval: PatternInterval,
+  vol: PatternVolContext,
 ): ChartPattern[] {
   const minCup = interval === "1wk" ? 7 : 35;
   const maxCup = interval === "1wk" ? 65 : 220;
-  const minHandle = interval === "1wk" ? 1 : 4;
+  const minHandle = interval === "1wk" ? 3 : 5;
   const maxHandle = interval === "1wk" ? 8 : 30;
   const lookback = interval === "1wk" ? 80 : 260;
   const found: ChartPattern[] = [];
@@ -382,6 +503,7 @@ function findCupHandles(
   for (let i = 0; i < highs.length; i++) {
     const left = highs[i]!;
     if (bars.length - 1 - left.index > lookback) continue;
+    if (!priorUptrendOk(bars, left.index, left.price, vol.atrPct)) continue;
     for (let j = i + 1; j < highs.length; j++) {
       const right = highs[j]!;
       const cupBars = right.index - left.index;
@@ -395,10 +517,10 @@ function findCupHandles(
       const cup = lowestBarBetween(bars, left.index, right.index);
       if (!cup || !(cup.price > 0) || cup.price >= rim) continue;
       const depthPct = (rim - cup.price) / rim;
-      if (depthPct < 0.12 || depthPct > CUP_MAX_DEPTH) continue;
+      if (depthPct < vol.minCupDepth || depthPct > vol.maxCupDepth) continue;
 
       const rimGap = Math.abs(left.price - right.price) / rim;
-      if (rimGap > CUP_MAX_RIM_GAP) continue;
+      if (rimGap > vol.alignTol) continue;
 
       const troughPos = (cup.index - left.index) / cupBars;
       if (troughPos < 0.28 || troughPos > 0.72) continue;
@@ -419,14 +541,25 @@ function findCupHandles(
         if (handleBars < minHandle) continue;
         handleEnd = pull.index;
       }
+      const handleBars = handleEnd - right.index;
+      if (handleBars < minHandle || handleBars > CUP_HANDLE_CUP_BARS_RATIO * cupBars) continue;
       const handleLow = lowestCloseBetween(bars, right.index, handleEnd);
       if (!handleLow) continue;
 
       const handleDepth = (right.price - handleLow.price) / right.price;
-      if (handleDepth < 0.025 || handleDepth > CUP_MAX_HANDLE) continue;
-      const logUpperHalf = (safeLog(cup.price) + safeLog(rim)) / 2;
-      if (safeLog(handleLow.price) < logUpperHalf) continue;
+      if (handleDepth < 0.025 || handleDepth > vol.maxHandle) continue;
+      if (handleDepth > CUP_HANDLE_CUP_DEPTH_RATIO * depthPct) continue;
+      const logSpan = safeLog(rim) - safeLog(cup.price);
+      if (!(logSpan > 0)) continue;
+      const closeLogPos = (safeLog(handleLow.price) - safeLog(cup.price)) / logSpan;
+      if (closeLogPos < vol.minLogPos) continue;
+      const wickLow = lowestLowBetween(bars, right.index, handleEnd);
+      if (wickLow != null) {
+        const wickLogPos = (safeLog(wickLow) - safeLog(cup.price)) / logSpan;
+        if (wickLogPos < CUP_WICK_LOG_FLOOR) continue;
+      }
       if (handleLow.price >= right.price) continue;
+      if (!deepHandleRecovered(bars, right.index, handleEnd, right.price, handleLow.price, handleDepth)) continue;
 
       const last = bars[bars.length - 1]!;
       const breakout = Math.max(left.price, right.price);
@@ -447,11 +580,11 @@ function findCupHandles(
       if (!volume.confirmed && status === "forming") continue;
 
       const geometry =
-        0.34 * bandScore(depthPct, 0.12, CUP_MAX_DEPTH, 0.18, 0.75) +
-        0.22 * (1 - rimGap / CUP_MAX_RIM_GAP) +
+        0.34 * bandScore(depthPct, vol.minCupDepth, vol.maxCupDepth, Math.max(vol.minCupDepth, 0.18), Math.min(vol.maxCupDepth, 0.55)) +
+        0.22 * (1 - rimGap / Math.max(vol.alignTol, 1e-9)) +
         0.16 * (1 - Math.abs(troughPos - 0.5) / 0.22) +
-        0.16 * cupHandleScore(handleDepth) +
-        0.12 * (safeLog(handleLow.price) >= logUpperHalf ? 1 : 0);
+        0.16 * cupHandleScore(handleDepth, vol.atrPct) +
+        0.12 * (closeLogPos >= vol.minLogPos ? 1 : 0);
       const recency = recencyScore(bars.length, handleEnd, lookback);
       const score = composeScore(geometry, volume.score, recency);
       if (score < patternMinScore()) continue;
@@ -493,6 +626,7 @@ function findHeadShoulders(
   atrs: readonly (number | null)[],
   interval: PatternInterval,
   inverse: boolean,
+  vol: PatternVolContext,
 ): ChartPattern[] {
   const lookback = interval === "1wk" ? 70 : 220;
   const minSpan = interval === "1wk" ? 8 : 28;
@@ -515,7 +649,8 @@ function findHeadShoulders(
     if (span < minSpan || span > maxSpan) continue;
 
     const shoulderGap = logGap(ls.price, rs.price);
-    if (shoulderGap > Math.log(1 + HS_MAX_SHOULDER_GAP)) continue;
+    const shoulderTol = vol.alignTol;
+    if (shoulderGap > Math.log(1 + shoulderTol)) continue;
 
     const neckAtHead = interpolatePrice(n1, n2, head.index);
     const atr = atrs[head.index] ?? firstFinite(atrs) ?? 0;
@@ -561,7 +696,7 @@ function findHeadShoulders(
       ? logGap(Math.min(ls.price, rs.price), head.price)
       : logGap(head.price, Math.max(ls.price, rs.price));
     const geometry =
-      0.3 * (1 - shoulderGap / Math.log(1 + HS_MAX_SHOULDER_GAP)) +
+      0.3 * (1 - shoulderGap / Math.log(1 + shoulderTol)) +
       0.28 * Math.min(1, exceed / Math.log(1.08)) +
       0.22 * (1 - neckSlopePct / HS_MAX_NECK_SLOPE) +
       0.2 * symmetrySpan(ls.index, head.index, rs.index);
@@ -604,6 +739,7 @@ function findDoubles(
   atrs: readonly (number | null)[],
   interval: PatternInterval,
   bottom: boolean,
+  vol: PatternVolContext,
 ): ChartPattern[] {
   const lookback = interval === "1wk" ? 60 : 200;
   const minSep = interval === "1wk" ? 4 : 12;
@@ -623,7 +759,8 @@ function findDoubles(
 
     const peak = bottom ? Math.min(a.price, b.price) : Math.max(a.price, b.price);
     const twinGap = logGap(a.price, b.price);
-    if (twinGap > Math.log(1.028)) continue;
+    const twinTol = vol.alignTol;
+    if (twinGap > Math.log(1 + twinTol)) continue;
 
     const height = Math.abs(peak - neck.price);
     const logHeight = logGap(peak, neck.price);
@@ -650,7 +787,7 @@ function findDoubles(
     if (!volume.confirmed && status === "forming") continue;
 
     const geometry =
-      0.38 * (1 - twinGap / Math.log(1.028)) +
+      0.38 * (1 - twinGap / Math.log(1 + twinTol)) +
       0.27 * bandScore(logHeight, Math.log(1.06), Math.log(1.5), Math.log(1.09), Math.log(1.38)) +
       0.2 * (1 - Math.abs(neck.index - mid) / sep / 0.28) +
       0.15 * Math.min(1, height / Math.max(atr * 2.4, peak * 0.08));
@@ -692,14 +829,15 @@ function findDevelopingPatterns(
   pivots: readonly PatternPivot[],
   atrs: readonly (number | null)[],
   interval: PatternInterval,
+  vol: PatternVolContext,
 ): ChartPattern[] {
   if (pivots.length < 2) return [];
   return [
-    ...findDevelopingCups(bars, pivots, atrs, interval),
+    ...findDevelopingCups(bars, pivots, atrs, interval, vol),
     ...findDevelopingShoulders(bars, pivots, atrs, interval, false),
     ...findDevelopingShoulders(bars, pivots, atrs, interval, true),
-    ...findDevelopingDoubles(bars, pivots, atrs, interval, false),
-    ...findDevelopingDoubles(bars, pivots, atrs, interval, true),
+    ...findDevelopingDoubles(bars, pivots, atrs, interval, false, vol),
+    ...findDevelopingDoubles(bars, pivots, atrs, interval, true, vol),
     ...findDevelopingCoils(bars, pivots, atrs, interval),
   ];
 }
@@ -709,10 +847,11 @@ function findDevelopingCups(
   pivots: readonly PatternPivot[],
   atrs: readonly (number | null)[],
   interval: PatternInterval,
+  vol: PatternVolContext,
 ): ChartPattern[] {
   const minCup = interval === "1wk" ? 7 : 35;
   const maxCup = interval === "1wk" ? 65 : 220;
-  const minHandle = interval === "1wk" ? 1 : 4;
+  const minHandle = interval === "1wk" ? 3 : 5;
   const maxHandle = interval === "1wk" ? 8 : 30;
   const lookback = interval === "1wk" ? 80 : 260;
   const found: ChartPattern[] = [];
@@ -722,6 +861,7 @@ function findDevelopingCups(
   for (let i = 0; i < highs.length; i++) {
     const left = highs[i]!;
     if (bars.length - 1 - left.index > lookback) continue;
+    if (!priorUptrendOk(bars, left.index, left.price, vol.atrPct)) continue;
     for (let j = i + 1; j < highs.length; j++) {
       const right = highs[j]!;
       const cupBars = right.index - left.index;
@@ -733,24 +873,30 @@ function findDevelopingCups(
       const cup = lowestBarBetween(bars, left.index, right.index);
       if (!cup || !(cup.price > 0) || cup.price >= rim) continue;
       const depthPct = (rim - cup.price) / rim;
-      if (depthPct < 0.12 || depthPct > CUP_MAX_DEPTH) continue;
+      if (depthPct < vol.minCupDepth || depthPct > vol.maxCupDepth) continue;
       const rimGap = Math.abs(left.price - right.price) / rim;
-      if (rimGap > CUP_MAX_RIM_GAP) continue;
+      if (rimGap > vol.alignTol) continue;
       const troughPos = (cup.index - left.index) / cupBars;
       if (troughPos < 0.28 || troughPos > 0.72) continue;
       if (!cupIsRounded(bars, left.index, cup.index, right.index, rim, cup.price)) continue;
 
       const barsAfter = bars.length - 1 - right.index;
       if (barsAfter < 1 || barsAfter > maxHandle) continue;
+      if (barsAfter > CUP_HANDLE_CUP_BARS_RATIO * cupBars) continue;
       const handleLow = lowestCloseBetween(bars, right.index, bars.length - 1);
       if (!handleLow) continue;
       const handleDepth = (right.price - handleLow.price) / right.price;
-      const handleReady = barsAfter >= minHandle && handleDepth >= 0.025 && handleDepth <= CUP_MAX_HANDLE;
+      const handleReady = barsAfter >= minHandle && handleDepth >= 0.025 && handleDepth <= vol.maxHandle;
       if (handleReady) continue;
-      if (handleDepth > CUP_MAX_HANDLE) continue;
+      if (handleDepth > vol.maxHandle) continue;
+      if (handleDepth > 0 && handleDepth > CUP_HANDLE_CUP_DEPTH_RATIO * depthPct) continue;
       if (handleLow.price >= right.price) continue;
-      const logUpperHalf = (safeLog(cup.price) + safeLog(rim)) / 2;
-      if (safeLog(handleLow.price) < logUpperHalf) continue;
+      const logSpan = safeLog(rim) - safeLog(cup.price);
+      if (!(logSpan > 0)) continue;
+      const closeLogPos = (safeLog(handleLow.price) - safeLog(cup.price)) / logSpan;
+      if (closeLogPos < vol.minLogPos) continue;
+      const wickLow = lowestLowBetween(bars, right.index, bars.length - 1);
+      if (wickLow != null && (safeLog(wickLow) - safeLog(cup.price)) / logSpan < CUP_WICK_LOG_FLOOR) continue;
       if (last.close > Math.max(left.price, right.price)) continue;
 
       const breakout = Math.max(left.price, right.price);
@@ -766,10 +912,10 @@ function findDevelopingCups(
       });
       if (!volume.confirmed) continue;
       const geometry =
-        0.34 * bandScore(depthPct, 0.12, CUP_MAX_DEPTH, 0.18, 0.75) +
-        0.22 * (1 - rimGap / CUP_MAX_RIM_GAP) +
+        0.34 * bandScore(depthPct, vol.minCupDepth, vol.maxCupDepth, Math.max(vol.minCupDepth, 0.18), Math.min(vol.maxCupDepth, 0.55)) +
+        0.22 * (1 - rimGap / Math.max(vol.alignTol, 1e-9)) +
         0.16 * (1 - Math.abs(troughPos - 0.5) / 0.22) +
-        0.16 * (handleDepth > 0 ? cupHandleScore(Math.max(handleDepth, 0.04)) : 0.7) +
+        0.16 * (handleDepth > 0 ? cupHandleScore(Math.max(handleDepth, 0.04), vol.atrPct) : 0.7) +
         0.12;
       const recency = recencyScore(bars.length, right.index, lookback);
       const score = composeScore(geometry, volume.score, recency);
@@ -908,6 +1054,7 @@ function findDevelopingDoubles(
   atrs: readonly (number | null)[],
   interval: PatternInterval,
   bottom: boolean,
+  vol: PatternVolContext,
 ): ChartPattern[] {
   const lookback = interval === "1wk" ? 60 : 200;
   const minSep = interval === "1wk" ? 4 : 12;
@@ -936,7 +1083,7 @@ function findDevelopingDoubles(
       ? (neck.price - last.close) / Math.max(1e-9, neck.price - a.price)
       : (last.close - neck.price) / Math.max(1e-9, a.price - neck.price);
     if (towardSecond < 0.72) continue;
-    if (logGap(last.close, a.price) > Math.log(1.04)) continue;
+    if (logGap(last.close, a.price) > Math.log(1 + Math.max(0.04, vol.alignTol))) continue;
     if (bars.length - 1 - neck.index > (interval === "1wk" ? 10 : 36)) continue;
     const volume = volumeCheck(bars, {
       dryFrom: neck.index,
@@ -1200,10 +1347,15 @@ function patternKeepRank(pattern: ChartPattern): number {
   return 1.5;
 }
 
+function cupTriangleConfluence(a: ChartPattern, b: ChartPattern): boolean {
+  const kinds = new Set([a.kind, b.kind]);
+  return kinds.has("cup-handle") && kinds.has("ascending-triangle");
+}
+
 function pickNonOverlapping(patterns: readonly ChartPattern[], max: number): ChartPattern[] {
   const kept: ChartPattern[] = [];
   for (const pattern of patterns) {
-    const hit = kept.findIndex((other) => overlaps(pattern, other));
+    const hit = kept.findIndex((other) => overlaps(pattern, other) && !cupTriangleConfluence(pattern, other));
     if (hit >= 0) {
       const other = kept[hit]!;
       const boxBeatsDouble =
@@ -1570,10 +1722,60 @@ function symmetrySpan(left: number, mid: number, right: number): number {
   return clamp01(1 - Math.abs(a - b) / span);
 }
 
-function cupHandleScore(handleDepth: number): number {
+function cupHandleScore(handleDepth: number, atr14Pct: number): number {
+  const maxHandle = Math.min(CUP_MAX_HANDLE, Math.max(0.15, 3 * Math.max(0, atr14Pct)));
+  // Quiet names keep textbook credit through a 12% handle; high-ATR names use 1.5× ATR.
+  const tight = Math.max(1.5 * Math.max(0, atr14Pct), Math.min(0.12, maxHandle));
+  const loose = Math.max(tight + 1e-9, maxHandle);
   if (handleDepth > CUP_MAX_HANDLE) return 0;
-  if (handleDepth <= 0.15) return 1;
-  return 1 - 0.3 * ((handleDepth - 0.15) / Math.max(1e-9, CUP_MAX_HANDLE - 0.15));
+  if (handleDepth <= tight) return 1;
+  if (handleDepth >= loose) return 0;
+  return 1 - (handleDepth - tight) / (loose - tight);
+}
+
+function priorUptrendOk(bars: readonly ChartCandle[], leftIndex: number, leftPrice: number, atrPct: number): boolean {
+  if (!(leftPrice > 0) || leftIndex < 1) return false;
+  const lookback = Math.min(leftIndex, 80);
+  const start = leftIndex - lookback;
+  let minPx = bars[start]!.low;
+  for (let i = start; i <= leftIndex; i++) minPx = Math.min(minPx, bars[i]!.low);
+  if (!(minPx > 0)) return false;
+  const advance = (leftPrice - minPx) / minPx;
+  return advance >= CUP_PRIOR_UPTREND || advance >= 2.5 * Math.max(0, atrPct);
+}
+
+function lowestLowBetween(bars: readonly ChartCandle[], from: number, to: number): number | null {
+  if (to <= from) return null;
+  let best = bars[from + 1]?.low;
+  if (best == null || !Number.isFinite(best)) return null;
+  for (let i = from + 1; i <= to; i++) {
+    const low = bars[i]!.low;
+    if (low < best) best = low;
+  }
+  return best;
+}
+
+function handleVolumeContracting(bars: readonly ChartCandle[], from: number, to: number): boolean {
+  if (to - from < 2) return false;
+  const mid = Math.round((from + to) / 2);
+  const early = avgVolume(bars, from, mid);
+  const late = avgVolume(bars, mid, to);
+  return early > 0 && late > 0 && late <= early * 0.92;
+}
+
+function deepHandleRecovered(
+  bars: readonly ChartCandle[],
+  rightIndex: number,
+  handleEnd: number,
+  rightPrice: number,
+  handleLow: number,
+  handleDepth: number,
+): boolean {
+  if (!(handleDepth > CUP_DEEP_HANDLE)) return true;
+  const last = bars[bars.length - 1]!;
+  const upperHalf = handleLow + 0.5 * (rightPrice - handleLow);
+  if (last.close >= upperHalf) return true;
+  return handleVolumeContracting(bars, rightIndex, handleEnd);
 }
 
 export function bandScore(value: number, min: number, max: number, idealLo: number, idealHi: number): number {
@@ -1747,6 +1949,8 @@ function parseOnePattern(raw: unknown): ChartPattern | null {
     contractionArc: parsePoints(row.contractionArc),
     stage: status,
     nextHint: typeof row.nextHint === "string" ? row.nextHint : null,
+    volatilityScale: typeof row.volatilityScale === "number" && Number.isFinite(row.volatilityScale) ? row.volatilityScale : undefined,
+    atrPct: typeof row.atrPct === "number" && Number.isFinite(row.atrPct) ? row.atrPct : undefined,
   };
 }
 
