@@ -21,6 +21,7 @@ import { CANDLE_DOWN, CANDLE_UP, CHART_BG, CHART_BORDER, CHART_GRID, CHART_TEXT 
 import { COST_BASIS_COLOR } from "@/lib/charts/costBasis";
 import { extendedHoursLine } from "@/lib/charts/extendedHoursLine";
 import { listExtendedPhase } from "@/lib/charts/extendedQuote";
+import { phoneExtendedGuide } from "./phoneExtendedGuide";
 import { strikeMark } from "@/lib/charts/strikeMark";
 import type { ChartCandle, ChartInterval, ChartTime } from "@/lib/charts/types";
 import {
@@ -44,7 +45,9 @@ import type { HomilySuite } from "@/lib/charts/homily/suite";
 import { detectChartPatterns, patternReadout } from "@/lib/charts/patterns";
 import { ChartWatermark } from "@/app/components/tvchart/ChartWatermark";
 import type { PhoneCost, PhoneLine, PhoneQuote } from "@/lib/phoneCharts/protocol";
-import { autoscaleOnSeriesChange, bindPriceAxisTouch, PRICE_AXIS_MIN_PX, type ScaleMode, type ScaleReading } from "./priceScaleTouch";
+import { PatternInfoSheet } from "./PatternInfoSheet";
+import { PATTERN_HOLD_MS, PATTERN_HOLD_MOVE_PX, bindPatternHold, patternHoldIgnoresPoint, patternHoldMoved } from "./patternHold";
+import { autoscaleOnSeriesChange, bindPriceAxisTouch, isPriceAxisPoint, PRICE_AXIS_MIN_PX, type ScaleMode, type ScaleReading } from "./priceScaleTouch";
 
 type AxisTime = number | string | { year: number; month: number; day: number };
 
@@ -120,6 +123,11 @@ export function ChartPane({
   const patternsRef = useRef(patterns);
   const [profile, setProfile] = useState<ReturnType<typeof volumeProfile>>([]);
   const [ready, setReady] = useState(0);
+  const [patternInfoOpen, setPatternInfoOpen] = useState(false);
+  const patternInfoOpenRef = useRef(false);
+  const headingHold = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const headingStart = useRef<{ x: number; y: number } | null>(null);
+  const headingOpened = useRef(false);
   profileRef.current = profile;
   barsRef.current = bars;
   linesRef.current = lines;
@@ -132,6 +140,7 @@ export function ChartPane({
   cloudModeRef.current = cloudMode;
   patternsOnRef.current = patternsOn;
   patternsRef.current = patterns;
+  patternInfoOpenRef.current = patternInfoOpen;
   ichimokuSettingsRef.current = resolvePhoneIchimoku(ichimoku);
 
   useEffect(() => {
@@ -182,6 +191,7 @@ export function ChartPane({
         wickUpColor: CANDLE_UP,
         wickDownColor: CANDLE_DOWN,
         priceLineVisible: true,
+        priceLineColor: CANDLE_UP,
       });
       const overlayLine = (color: string) =>
         chart.addSeries(lwc.LineSeries, {
@@ -391,6 +401,7 @@ export function ChartPane({
         lastTime: lastBar?.time,
         lastClose: lastBar?.close,
         interval: intervalRef.current,
+        badges: false,
       });
     }
   }
@@ -473,14 +484,108 @@ export function ChartPane({
     return () => observer.disconnect();
   }, [ready]);
 
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const binding = bindPatternHold(host, {
+      enabled: () => patternsOnRef.current && patternsRef.current.length > 0 && !patternInfoOpenRef.current,
+      ignorePoint: (x, y) => {
+        const bag = bagRef.current;
+        const node = hostRef.current;
+        if (!bag || !node) return true;
+        let scaleWidth = PRICE_AXIS_MIN_PX;
+        let timeAxisHeight = 28;
+        try {
+          scaleWidth = bag.chart.priceScale("right").width();
+          timeAxisHeight = bag.chart.timeScale().height();
+        } catch {
+          scaleWidth = PRICE_AXIS_MIN_PX;
+          timeAxisHeight = 28;
+        }
+        return patternHoldIgnoresPoint(
+          x,
+          y,
+          {
+            plotWidth: node.clientWidth,
+            plotHeight: node.clientHeight,
+            scaleWidth,
+            timeAxisHeight,
+          },
+          isPriceAxisPoint,
+        );
+      },
+      onHold: () => {
+        if (!patternsOnRef.current || patternsRef.current.length === 0) return;
+        setPatternInfoOpen(true);
+      },
+    });
+    return () => binding.destroy();
+  }, [ready]);
+
+  function clearHeadingHold() {
+    if (headingHold.current) clearTimeout(headingHold.current);
+    headingHold.current = null;
+    headingStart.current = null;
+  }
+
+  function openPatternInfo() {
+    if (!patternsOn || !patterns[0]) return;
+    headingOpened.current = true;
+    setPatternInfoOpen(true);
+  }
+
+  const activePattern = patternsOn ? patterns[0] : undefined;
+
   return (
     <div ref={hostRef} className="stage" data-testid="chart" data-cloud-mode={cloudMode}>
       <ChartWatermark symbol={symbol} />
       <canvas ref={canvasRef} className="overlay" />
-      {patternsOn && patterns[0] ? (
-        <div className="pattern-readout" data-testid="pattern-readout">
-          {patternReadout(patterns[0])}
-        </div>
+      {activePattern ? (
+        <button
+          type="button"
+          className="pattern-readout"
+          data-testid="pattern-readout"
+          aria-haspopup="dialog"
+          aria-expanded={patternInfoOpen}
+          aria-label={`${patternReadout(activePattern)}. Hold for pattern details`}
+          onPointerDown={(event) => {
+            if (event.pointerType === "mouse" && event.button !== 0) return;
+            event.stopPropagation();
+            headingOpened.current = false;
+            headingStart.current = { x: event.clientX, y: event.clientY };
+            if (headingHold.current) clearTimeout(headingHold.current);
+            headingHold.current = setTimeout(() => {
+              headingHold.current = null;
+              openPatternInfo();
+            }, PATTERN_HOLD_MS);
+          }}
+          onPointerMove={(event) => {
+            const start = headingStart.current;
+            if (!start) return;
+            if (patternHoldMoved(event.clientX - start.x, event.clientY - start.y, PATTERN_HOLD_MOVE_PX)) clearHeadingHold();
+          }}
+          onPointerUp={clearHeadingHold}
+          onPointerCancel={clearHeadingHold}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (headingOpened.current) {
+              headingOpened.current = false;
+              return;
+            }
+            openPatternInfo();
+          }}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <span className="pattern-readout-text">{patternReadout(activePattern)}</span>
+          <span className="pattern-readout-hint">Hold</span>
+        </button>
+      ) : null}
+      {patternInfoOpen && activePattern ? (
+        <PatternInfoSheet
+          pattern={activePattern}
+          onClose={() => setPatternInfoOpen(false)}
+        />
       ) : null}
     </div>
   );
@@ -524,7 +629,14 @@ function ribbonValues(
   );
 }
 
-type GuideSpec = { key: string; price: number; color: string; title: string };
+type GuideSpec = {
+  key: string;
+  price: number;
+  color: string;
+  title: string;
+  axisLabelColor?: string;
+  axisLabelTextColor?: string;
+};
 
 function phoneGuideSpecs(cost: PhoneCost | null, quote: PhoneQuote | null, interval: ChartInterval, now: Date): GuideSpec[] {
   const specs: GuideSpec[] = [];
@@ -537,7 +649,17 @@ function phoneGuideSpecs(cost: PhoneCost | null, quote: PhoneQuote | null, inter
     extendedPrice: quote?.extendedPrice ?? null,
     regularClose: quote?.close ?? null,
   });
-  if (extended) specs.push({ key: `ext:${extended.price}:${extended.title}`, price: extended.price, color: extended.color, title: extended.title });
+  if (extended) {
+    const guide = phoneExtendedGuide(extended);
+    specs.push({
+      key: `ext:${guide.price}:${guide.title}`,
+      price: guide.price,
+      color: guide.color,
+      title: guide.title,
+      axisLabelColor: guide.axisLabelColor,
+      axisLabelTextColor: guide.axisLabelTextColor,
+    });
+  }
   return specs;
 }
 
@@ -573,7 +695,7 @@ function syncPhoneGuides(bag: Bag, cost: PhoneCost | null, quote: PhoneQuote | n
       visible.push(spec);
     }
   }
-  const key = visible.map((spec) => spec.key).join(";");
+  const key = visible.map((spec) => `${spec.key}:${spec.axisLabelColor ?? ""}:${spec.axisLabelTextColor ?? ""}`).join(";");
   if (key === bag.guideKey) return;
   bag.guideKey = key;
   for (const line of bag.guideLines) bag.series.removePriceLine(line);
@@ -585,6 +707,8 @@ function syncPhoneGuides(bag: Bag, cost: PhoneCost | null, quote: PhoneQuote | n
       lineStyle: bag.lwc.LineStyle.Dashed,
       axisLabelVisible: true,
       title: spec.title,
+      ...(spec.axisLabelColor ? { axisLabelColor: spec.axisLabelColor } : {}),
+      ...(spec.axisLabelTextColor ? { axisLabelTextColor: spec.axisLabelTextColor } : {}),
     }),
   );
 }
