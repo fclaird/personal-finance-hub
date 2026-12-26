@@ -151,7 +151,7 @@ export type HomilySettings = {
   gcand: boolean;
   cyq: boolean;
   hvn: boolean;
-  /** Custom Squeeze / Exhaustion Zone proxy. Missing on older saves stays off. */
+  /** Volatility Hole overlay (community BB/KC/ATR proxy). Missing on older saves stays off. */
   squeeze: boolean;
 };
 

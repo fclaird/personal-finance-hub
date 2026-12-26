@@ -163,7 +163,7 @@ describe("squeeze detection math", () => {
 });
 
 describe("squeeze prefs", () => {
-  it("defaults Squeeze / Exhaustion Zone off on fresh prefs and when the Homily master is off", () => {
+  it("defaults Volatility Hole off on fresh prefs and when the Homily master is off", () => {
     assert.equal(DEFAULT_HOMILY.squeeze, false);
     assert.equal(DEFAULT_INDICATORS.homily.squeeze, false);
     assert.equal(DEFAULT_INDICATORS.homily.visible, false);

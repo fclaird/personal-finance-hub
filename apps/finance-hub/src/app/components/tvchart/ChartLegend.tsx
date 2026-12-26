@@ -400,9 +400,19 @@ export function ChartLegend({
           helpId="suite"
           onHelp={help.toggleFrom}
         >
-          <HomilyToggle helpId="macd" onHelp={help.toggleFrom} label="MACD 12 26 9" on={settings.homily.macd} onToggle={(macd) => patchHomily(settings, onChange, { macd })} />
-          <HomilyToggle helpId="rsi" onHelp={help.toggleFrom} label="RSI 9 14 24" on={settings.homily.rsi} onToggle={(rsi) => patchHomily(settings, onChange, { rsi })} />
-          <HomilyToggle helpId="mcdx" onHelp={help.toggleFrom} label="MCDX" on={settings.homily.mcdx} onToggle={(mcdx) => patchHomily(settings, onChange, { mcdx })} />
+          <HomilyToggle
+            helpId="squeeze"
+            onHelp={help.toggleFrom}
+            label="Volatility Hole"
+            subtitle="#1 Primary Signal"
+            on={settings.homily.squeeze}
+            onToggle={(squeeze) => patchHomily(settings, onChange, { squeeze })}
+          />
+          <HomilyToggle helpId="hvn" onHelp={help.toggleFrom} label="Momentum bars" on={settings.homily.hvn} onToggle={(hvn) => patchHomily(settings, onChange, { hvn })} />
+          <HomilyToggle helpId="gcand" onHelp={help.toggleFrom} label="4-color candles" on={settings.homily.gcand} onToggle={(gcand) => patchHomily(settings, onChange, { gcand })} />
+          <HomilyToggle helpId="bbe" onHelp={help.toggleFrom} label="Ribbons" on={settings.homily.bbe} onToggle={(bbe) => patchHomily(settings, onChange, { bbe })} />
+          <HomilyToggle helpId="te" onHelp={help.toggleFrom} label="Technical Expert" on={settings.homily.te} onToggle={(te) => patchHomily(settings, onChange, { te })} />
+          <HomilyToggle helpId="mcdx" onHelp={help.toggleFrom} label="Whale / Retail" on={settings.homily.mcdx} onToggle={(mcdx) => patchHomily(settings, onChange, { mcdx })} />
           <label className="col-span-2 flex items-center gap-1.5 text-[10px] text-zinc-200">
             MCDX mode
             <select
@@ -417,19 +427,9 @@ export function ChartLegend({
             </select>
             <ChartHelpButton id="mcdxMode" label="MCDX mode" onToggle={help.toggleFrom} />
           </label>
-          <HomilyToggle helpId="te" onHelp={help.toggleFrom} label="TE Trend Expert" on={settings.homily.te} onToggle={(te) => patchHomily(settings, onChange, { te })} />
-          <HomilyToggle helpId="bbe" onHelp={help.toggleFrom} label="BBE ribbon" on={settings.homily.bbe} onToggle={(bbe) => patchHomily(settings, onChange, { bbe })} />
-          <HomilyToggle helpId="gcand" onHelp={help.toggleFrom} label="GCAND candles" on={settings.homily.gcand} onToggle={(gcand) => patchHomily(settings, onChange, { gcand })} />
+          <HomilyToggle helpId="macd" onHelp={help.toggleFrom} label="MACD 12 26 9" on={settings.homily.macd} onToggle={(macd) => patchHomily(settings, onChange, { macd })} />
+          <HomilyToggle helpId="rsi" onHelp={help.toggleFrom} label="3-Set RSI 6 12 24" on={settings.homily.rsi} onToggle={(rsi) => patchHomily(settings, onChange, { rsi })} />
           <HomilyToggle helpId="cyq" onHelp={help.toggleFrom} label="Chip distribution" on={settings.homily.cyq} onToggle={(cyq) => patchHomily(settings, onChange, { cyq })} />
-          <HomilyToggle helpId="hvn" onHelp={help.toggleFrom} label="HVN rays" on={settings.homily.hvn} onToggle={(hvn) => patchHomily(settings, onChange, { hvn })} />
-          <HomilyToggle
-            helpId="squeeze"
-            onHelp={help.toggleFrom}
-            label="Squeeze / Exhaustion Zone"
-            subtitle="Custom Squeeze Proxy (Not Homily Volatility Hole)"
-            on={settings.homily.squeeze}
-            onToggle={(squeeze) => patchHomily(settings, onChange, { squeeze })}
-          />
           <div className="col-span-2 flex items-center gap-1">
             <button
               type="button"
@@ -456,15 +456,15 @@ export function ChartLegend({
 function homilyLegend(settings: IndicatorSettings): string {
   const h = settings.homily;
   const parts = [
+    h.squeeze ? "Hole" : null,
     h.macd ? "MACD" : null,
     h.rsi ? "RSI" : null,
-    h.mcdx ? "MCDX" : null,
+    h.mcdx ? "Whale" : null,
     h.te ? "TE" : null,
-    h.bbe ? "BBE" : null,
-    h.gcand ? "GCAND" : null,
+    h.bbe ? "Ribbon" : null,
+    h.gcand ? "Candles" : null,
     h.cyq ? "CYQ" : null,
-    h.hvn ? "HVN" : null,
-    h.squeeze ? "Squeeze" : null,
+    h.hvn ? "Bars" : null,
   ].filter(Boolean);
   return parts.join(" ") || "On";
 }

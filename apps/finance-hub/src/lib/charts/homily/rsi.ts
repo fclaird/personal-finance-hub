@@ -1,5 +1,13 @@
 import type { Num } from "@/lib/charts/homily/math";
 
+/** Homily / Asian 3-set RSI periods. */
+export const TRIPLE_RSI_PERIODS = [6, 12, 24] as const;
+
+export const RSI_OVERSOLD_LOW = 20;
+export const RSI_OVERSOLD_HIGH = 30;
+export const RSI_OVERBOUGHT_LOW = 80;
+export const RSI_OVERBOUGHT_HIGH = 95;
+
 /** Wilder RSI. First average is the SMA of the first `period` changes. */
 export function wilderRsi(closes: readonly number[], period: number): Num[] {
   const out: Num[] = closes.map(() => null);
@@ -31,15 +39,15 @@ function rsiFrom(gain: number, loss: number): number {
 }
 
 export type TripleRsi = {
-  rsi9: Num[];
-  rsi14: Num[];
+  rsi6: Num[];
+  rsi12: Num[];
   rsi24: Num[];
 };
 
 export function tripleRsi(closes: readonly number[]): TripleRsi {
   return {
-    rsi9: wilderRsi(closes, 9),
-    rsi14: wilderRsi(closes, 14),
-    rsi24: wilderRsi(closes, 24),
+    rsi6: wilderRsi(closes, TRIPLE_RSI_PERIODS[0]),
+    rsi12: wilderRsi(closes, TRIPLE_RSI_PERIODS[1]),
+    rsi24: wilderRsi(closes, TRIPLE_RSI_PERIODS[2]),
   };
 }

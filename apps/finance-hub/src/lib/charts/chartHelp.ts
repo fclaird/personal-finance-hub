@@ -65,48 +65,48 @@ export type ChartHelpEntry = {
 
 const HOMILY_PRACTICE: Record<HomilyHelpId, string[]> = {
   suite: [
-    "Use Homily / Singapore when you want the TDX-style momentum, chip, and ribbon stack on top of the daily chart.",
+    "Read the Volatility Hole first. Ribbons, candles, momentum bars, and the lower panes are secondary context.",
     "Keep the 20D/50D/200D averages visible so Homily signals stay anchored to the Paper Gains baseline.",
   ],
   macd: [
-    "Treat a DIF/DEA cross as a momentum cue, then confirm it with price holding the 20D or 50D average.",
-    "A histogram that shrinks toward zero is often an early warning that the current push is tiring.",
+    "Treat a fast/slow cross and curl as a momentum cue, then confirm it against the Volatility Hole.",
+    "MACD below zero is usually bearish; above zero is usually bullish. Secondary context — weigh Volatility Hole first.",
   ],
   rsi: [
-    "Use RSI 9 for timing and RSI 24 for the slower backdrop; do not fade a strong trend just because RSI 9 tags 80.",
-    "A reclaim of 50 after a washout is more useful than a single oversold print.",
+    "Compare prior lows across RSI 6, 12, and 24. All three curling up together is the bullish turn.",
+    "20–30 is oversold and 80–95+ is overbought. Secondary context — weigh Volatility Hole first.",
   ],
   mcdx: [
-    "Read Banker / Hot Money as participation, not as a standalone buy signal.",
-    "Switch to CYQ mode when you care about chip profit versus locked supply.",
+    "Read whale red bars against the 25 / 50 / 75 / 90 guides, and wait for retail green bars to fade on a clean run.",
+    "Yellow daily-trader bars are noise. Secondary context — weigh Volatility Hole first.",
   ],
   mcdxMode: [
     "Stay in RSI mode on names with thin or missing float data.",
     "Use CYQ mode after a long base when you want to see whether chips have moved into profit.",
   ],
   te: [
-    "Wait for several forecast lines to flip together before treating the move as a trend change.",
-    "Tower bars help you see acceleration; they are not a substitute for the price candles.",
+    "Red bars are bullish sentiment and green bars are bearish sentiment. Purple is the mid-term uptrend line; green is the mid-term downtrend line.",
+    "Secondary context — weigh Volatility Hole first.",
   ],
   bbe: [
-    "A blue-to-red ribbon flip is the mid-term trend change this overlay is built to show.",
-    "Do not buy a red ribbon that is already extended far above the 50D without a pause or pivot.",
+    "A red ribbon is the mid-term uptrend; a blue ribbon is the mid-term downtrend.",
+    "A red or blue ribbon can still print both red and yellow short-term candles. Weigh Volatility Hole and momentum bars first.",
   ],
   gcand: [
-    "A red candle after cyan is the bullish J-cross; confirm it with volume before acting.",
-    "Long cyan runs mean the KDJ downtrend is still in force even if one bounce looks strong.",
+    "Red is a bullish shift, yellow is a bearish shift, dark blue means the uptrend continues, light blue means the downtrend continues.",
+    "Secondary context — weigh Volatility Hole first.",
   ],
   cyq: [
     "A tall chip bulge under price is a candidate support shelf; a bulge overhead is supply.",
     "Profit % near 100 at a high means most estimated holders are in profit and can sell into strength.",
   ],
   hvn: [
-    "Treat HVN rays as shelves, not as automatic entries. Watch how price behaves on a retest.",
-    "Rays outside the current candle scale stay hidden and do not widen the price axis.",
+    "Price above a blue momentum bar is gaining momentum; price below it is losing momentum.",
+    "Bars outside the current candle scale stay hidden and do not widen the price axis.",
   ],
   squeeze: [
-    "A squeeze box marks compression. The useful trade is the break of the box, not the quiet bars inside it.",
-    "This is a custom BB/KC/ATR proxy, not Homily Volatility Hole, and it stays off until you turn it on.",
+    "The Volatility Hole is the #1 primary buy/sell signal. Read it before ribbons, candles, or the lower panes.",
+    "A hole on a falling blue ribbon is a possible bottoming zone. The box high and low are validation levels and do not change autoscale.",
   ],
   fullSuite: [
     "Use the full suite when you want every Homily pane at once, then hide the tools you do not need.",
@@ -139,12 +139,12 @@ export const CHART_HELP: Record<ChartHelpId, ChartHelpEntry> = {
     what: "Switches the Paper Gains chart between the clean daily baseline, the Homily / Singapore indicator suite, and an IBD MarketSurge-style daily layout.",
     how: [
       "Standard keeps the 20D/50D/200D averages and the usual Paper Gains tools.",
-      "Homily / Singapore turns on the existing Homily overlays and lower panes. Sub-toggles stay available for fine-tuning.",
+      "Homily / Singapore turns on the Homily overlays and lower panes. Volatility Hole is the #1 primary signal. Sub-toggles stay available for fine-tuning.",
       "MarketSurge / IBD adds relative strength, earnings marks, IBD-style volume, swing labels, and an optional +5% buy zone.",
     ],
     practice: [
       "Use Standard for a quiet read of trend and your own drawings.",
-      "Use Homily when you want chip, ribbon, and momentum context from the Singapore-style suite.",
+      "Use Homily when you want the Volatility Hole first, then chip, ribbon, and momentum context from the Singapore-style suite.",
       "Use MarketSurge when you are judging a breakout: RS line, volume versus the 50-day average, pivot, and earnings timing.",
     ],
     legend: [
@@ -176,21 +176,24 @@ export const CHART_HELP: Record<ChartHelpId, ChartHelpEntry> = {
   modeHomily: {
     id: "modeHomily",
     title: "Homily / Singapore",
+    subtitle: "Volatility Hole is the #1 Primary Signal",
     placement: "Main chart + lower panes",
-    params: "MCDX · CYQ · TE · BBE · GCAND · RSI · MACD",
-    what: "Activates the Homily-style suite already on this chart: MCDX, chip distribution, Trend Expert, BBE ribbon, GCAND candles, RSI(9,14,24), and MACD(12,26,9).",
+    params: "Volatility Hole · ribbons · candles · momentum bars · TE · whales · MACD · 3-Set RSI",
+    what: "Activates the Homily / Singapore suite. Volatility Hole is the #1 primary buy/sell signal. Panel 1 also shows 4-color candles, mid-term ribbons, and blue momentum bars. Lower panes are Technical Expert, whale accumulation, MACD, and 3-Set RSI (6/12/24).",
     how: [
-      "Open the Homily legend row to turn individual tools on or off.",
-      "Squeeze / Exhaustion Zone stays off until you enable that custom proxy.",
+      "Read the Volatility Hole first. Every other panel is secondary supporting context.",
+      "Open the Homily legend row to turn individual tools on or off. Each pane header has a clickable ? guide.",
+      "Among all the indicators, the Volatility Hole matters most. The other panels provide supporting context.",
     ],
     practice: [
-      "Use the ribbon and GCAND colors for trend state, then check MCDX or chips before treating a move as sponsored.",
+      "Weigh Volatility Hole and momentum bars before treating a ribbon color or a single candle as a buy or sell.",
       "Hide panes you are not using so the price chart stays readable.",
     ],
     legend: [
-      { color: "#E53935", label: "BBE / banker red" },
-      { color: "#3B82F6", label: "BBE / HVN blue" },
-      { color: "#FACC15", label: "Chip histogram" },
+      { color: "#F4F4F5", label: "Volatility Hole — #1 Primary Signal" },
+      { color: "#E53935", label: "Red ribbon / whale bars" },
+      { color: "#3B82F6", label: "Blue ribbon / momentum bars" },
+      { color: "#FACC15", label: "Chip histogram / daily traders" },
     ],
   },
   modeMarketsurge: {

@@ -17,7 +17,7 @@ export function sanitizeChartMode(raw: unknown): ChartMode {
   return raw === "homily" || raw === "marketsurge" || raw === "standard" ? raw : DEFAULT_CHART_MODE;
 }
 
-/** Homily Phases 1–3. Squeeze / Exhaustion stays off unless the user already turned it on. */
+/** Homily / Singapore suite. Volatility Hole is the #1 primary signal and turns on with the mode. */
 export function enableHomilyModeSuite(homily: HomilySettings): HomilySettings {
   return {
     ...homily,
@@ -30,7 +30,7 @@ export function enableHomilyModeSuite(homily: HomilySettings): HomilySettings {
     gcand: true,
     cyq: true,
     hvn: true,
-    squeeze: homily.squeeze,
+    squeeze: true,
   };
 }
 
