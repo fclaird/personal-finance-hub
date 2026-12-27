@@ -55,10 +55,12 @@ import type { ChartCandle, ChartInterval, ChartQuoteMeta } from "@/lib/charts/ty
 import { isIntradayInterval } from "@/lib/charts/bars";
 import { visibleCandleSlice, visibleProfileBinCount, volumeProfile } from "@/lib/charts/volumeProfile";
 import {
+  combinedChartSymbols,
   dayChange,
   exposureSize,
   resolveChartSymbol,
   sortByExposure,
+  stepTicker,
   type ChangeMode,
   type DayChange,
 } from "@/lib/charts/symbolList";
@@ -125,6 +127,8 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const prefsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prefsTouched = useRef(false);
   const documentRef = useRef(document);
+  const navRef = useRef({ symbols: [] as readonly string[], symbol: "" });
+  const routerRef = useRef(router);
   const settingsRef = useRef(settings);
   const chartModeRef = useRef<ChartMode>(DEFAULT_CHART_MODE);
   const selectedIdRef = useRef(selectedId);
@@ -144,6 +148,9 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   useEffect(() => {
     documentRef.current = document;
   }, [document]);
+  useEffect(() => {
+    routerRef.current = router;
+  }, [router]);
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
@@ -635,6 +642,11 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     extended: extendedBadge(item),
     ...(changes.get(item) ?? { dollars: null, percent: null }),
   }));
+  const visibleSymbols = combinedChartSymbols(orderedBook, watchlist);
+  useEffect(() => {
+    navRef.current = { symbols: visibleSymbols, symbol };
+  }, [visibleSymbols, symbol]);
+
   useEffect(() => {
     setVisibleRange(null);
   }, [symbol, interval]);
@@ -884,7 +896,6 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
           ? {
               tagName: htmlTarget.tagName,
               isContentEditable: htmlTarget.isContentEditable,
-              inMaSettings: Boolean(htmlTarget.closest("[data-ma-settings]")),
             }
           : null,
         textSelection: window.getSelection()?.toString() ?? "",
@@ -901,7 +912,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
       }
       if (shortcut?.kind === "cycle-overlay") {
         event.preventDefault();
-        const next = cycleChartOverlayView(settingsRef.current, shortcut.direction);
+        const next = cycleChartOverlayView(settingsRef.current, 1);
         changeSettings(next.settings);
         showHud(CHART_OVERLAY_LABEL[next.view]);
         return;
@@ -929,6 +940,12 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         const tag = htmlTarget.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || htmlTarget.isContentEditable) return;
         if ((event.key === "ArrowUp" || event.key === "ArrowDown") && htmlTarget.closest("[data-ma-settings]")) return;
+      }
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        const next = stepTicker(navRef.current.symbols, navRef.current.symbol, event.key === "ArrowDown" ? 1 : -1);
+        if (next) routerRef.current.push(`/charts/${encodeURIComponent(next)}`);
+        return;
       }
       if (event.key === "/") {
         event.preventDefault();

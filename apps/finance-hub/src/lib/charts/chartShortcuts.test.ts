@@ -19,22 +19,28 @@ function event(patch: Partial<ChartShortcutEvent> = {}): ChartShortcutEvent {
 }
 
 describe("chart keyboard shortcuts", () => {
-  it("maps Left/Right to mode cycle and Up/Down to overlay cycle", () => {
+  it("maps Left/Right to mode cycle and bare 0 to overlay cycle", () => {
     assert.deepEqual(chartShortcutAction(event({ key: "ArrowRight" })), { kind: "cycle-mode", direction: 1 });
     assert.deepEqual(chartShortcutAction(event({ key: "ArrowLeft" })), { kind: "cycle-mode", direction: -1 });
-    assert.deepEqual(chartShortcutAction(event({ key: "ArrowDown" })), { kind: "cycle-overlay", direction: 1 });
-    assert.deepEqual(chartShortcutAction(event({ key: "ArrowUp" })), { kind: "cycle-overlay", direction: -1 });
+    assert.deepEqual(chartShortcutAction(event({ key: "0" })), { kind: "cycle-overlay" });
   });
 
-  it("ignores arrows when focus is in an input or a modifier is held", () => {
+  it("does not consume ArrowUp or ArrowDown so ticker switching can keep them", () => {
+    assert.equal(chartShortcutAction(event({ key: "ArrowUp" })), null);
+    assert.equal(chartShortcutAction(event({ key: "ArrowDown" })), null);
+    assert.equal(chartShortcutAction(event({ key: "ArrowUp", target: { tagName: "DIV" } })), null);
+    assert.equal(chartShortcutAction(event({ key: "ArrowDown", target: { tagName: "DIV" } })), null);
+  });
+
+  it("ignores mode and overlay keys when focus is in an input or a modifier is held", () => {
     assert.equal(chartShortcutAction(event({ key: "ArrowRight", target: { tagName: "INPUT" } })), null);
-    assert.equal(chartShortcutAction(event({ key: "ArrowDown", target: { tagName: "TEXTAREA" } })), null);
+    assert.equal(chartShortcutAction(event({ key: "0", target: { tagName: "TEXTAREA" } })), null);
     assert.equal(chartShortcutAction(event({ key: "ArrowLeft", target: { tagName: "SELECT" } })), null);
-    assert.equal(chartShortcutAction(event({ key: "ArrowUp", target: { tagName: "DIV", isContentEditable: true } })), null);
+    assert.equal(chartShortcutAction(event({ key: "0", target: { tagName: "DIV", isContentEditable: true } })), null);
     assert.equal(chartShortcutAction(event({ key: "ArrowRight", metaKey: true })), null);
-    assert.equal(chartShortcutAction(event({ key: "ArrowDown", ctrlKey: true })), null);
-    assert.equal(chartShortcutAction(event({ key: "ArrowUp", altKey: true })), null);
-    assert.equal(chartShortcutAction(event({ key: "ArrowDown", target: { tagName: "DIV", inMaSettings: true } })), null);
+    assert.equal(chartShortcutAction(event({ key: "0", ctrlKey: true })), null);
+    assert.equal(chartShortcutAction(event({ key: "0", metaKey: true })), null);
+    assert.equal(chartShortcutAction(event({ key: "0", altKey: true })), null);
   });
 
   it("copies a selected drawing on Cmd/Ctrl+C unless text is selected", () => {

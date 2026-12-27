@@ -1,7 +1,6 @@
 export type ChartShortcutTarget = {
   tagName?: string;
   isContentEditable?: boolean;
-  inMaSettings?: boolean;
 };
 
 export type ChartShortcutEvent = {
@@ -18,7 +17,7 @@ export type ChartShortcutEvent = {
 
 export type ChartShortcutAction =
   | { kind: "cycle-mode"; direction: -1 | 1 }
-  | { kind: "cycle-overlay"; direction: -1 | 1 }
+  | { kind: "cycle-overlay" }
   | { kind: "copy-drawing" }
   | { kind: "paste-drawing" };
 
@@ -57,10 +56,7 @@ export function chartShortcutAction(event: ChartShortcutEvent): ChartShortcutAct
   if (event.key === "ArrowRight") return { kind: "cycle-mode", direction: 1 };
   if (event.key === "ArrowLeft") return { kind: "cycle-mode", direction: -1 };
 
-  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-    if (event.target?.inMaSettings) return null;
-    return { kind: "cycle-overlay", direction: event.key === "ArrowDown" ? 1 : -1 };
-  }
+  if (event.key === "0") return { kind: "cycle-overlay" };
 
   return null;
 }

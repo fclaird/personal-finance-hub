@@ -1,8 +1,8 @@
 import { CHART_MODE_LABEL, CHART_MODES, type ChartMode } from "@/lib/charts/chartMode";
 import type { IndicatorSettings } from "@/lib/charts/indicatorSettings";
 
-/** Overlay trio cycled by ArrowUp / ArrowDown on the desktop chart. */
-export const CHART_OVERLAY_VIEWS = ["off", "ma", "ichimoku"] as const;
+/** Overlay trio cycled by the bare 0 key on the desktop chart. */
+export const CHART_OVERLAY_VIEWS = ["off", "ichimoku", "ma"] as const;
 
 export type ChartOverlayView = (typeof CHART_OVERLAY_VIEWS)[number];
 
@@ -24,7 +24,7 @@ export function chartModeCycleLabel(mode: ChartMode): string {
 
 /**
  * Exclusive overlay view. Mixed states (both on, or neither matching) count as Off
- * so the next Down lands on MA Ribbon and the next Up lands on Ichimoku.
+ * so the next 0 lands on Ichimoku.
  */
 export function detectChartOverlayView(settings: Pick<IndicatorSettings, "maVisible" | "ichimoku">): ChartOverlayView {
   if (settings.maVisible && !settings.ichimoku.visible) return "ma";

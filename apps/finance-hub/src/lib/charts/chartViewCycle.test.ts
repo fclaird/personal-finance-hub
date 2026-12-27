@@ -26,7 +26,7 @@ describe("chart mode arrow cycle", () => {
   });
 });
 
-describe("chart overlay arrow cycle", () => {
+describe("chart overlay 0-key cycle", () => {
   it("detects the exclusive overlay trio and treats mixed defaults as Off", () => {
     assert.equal(detectChartOverlayView(DEFAULT_INDICATORS), "off");
     assert.equal(detectChartOverlayView(applyChartOverlayView(DEFAULT_INDICATORS, "off")), "off");
@@ -46,24 +46,27 @@ describe("chart overlay arrow cycle", () => {
     assert.equal(ichimoku.ichimoku.visible, true);
   });
 
-  it("cycles Off → MA Ribbon → Ichimoku with wrap-around", () => {
-    assert.deepEqual([...CHART_OVERLAY_VIEWS], ["off", "ma", "ichimoku"]);
+  it("cycles Overlays off → Ichimoku → MA Ribbon → Overlays off", () => {
+    assert.deepEqual([...CHART_OVERLAY_VIEWS], ["off", "ichimoku", "ma"]);
     const fromOff = cycleChartOverlayView(applyChartOverlayView(DEFAULT_INDICATORS, "off"), 1);
-    assert.equal(fromOff.view, "ma");
-    const fromMa = cycleChartOverlayView(fromOff.settings, 1);
-    assert.equal(fromMa.view, "ichimoku");
-    const wrapped = cycleChartOverlayView(fromMa.settings, 1);
+    assert.equal(fromOff.view, "ichimoku");
+    assert.equal(fromOff.settings.maVisible, false);
+    assert.equal(fromOff.settings.ichimoku.visible, true);
+    const fromIchimoku = cycleChartOverlayView(fromOff.settings, 1);
+    assert.equal(fromIchimoku.view, "ma");
+    assert.equal(fromIchimoku.settings.maVisible, true);
+    assert.equal(fromIchimoku.settings.ichimoku.visible, false);
+    const wrapped = cycleChartOverlayView(fromIchimoku.settings, 1);
     assert.equal(wrapped.view, "off");
     assert.equal(wrapped.settings.maVisible, false);
     assert.equal(wrapped.settings.ichimoku.visible, false);
   });
 
-  it("cycles backward from Off to Ichimoku", () => {
-    const back = cycleChartOverlayView(applyChartOverlayView(DEFAULT_INDICATORS, "off"), -1);
-    assert.equal(back.view, "ichimoku");
-    assert.equal(back.settings.maVisible, false);
-    assert.equal(back.settings.ichimoku.visible, true);
-    const toMa = cycleChartOverlayView(back.settings, -1);
-    assert.equal(toMa.view, "ma");
+  it("treats mixed defaults as Off so the first 0 press lands on Ichimoku", () => {
+    const first = cycleChartOverlayView(DEFAULT_INDICATORS, 1);
+    assert.equal(first.view, "ichimoku");
+    assert.equal(first.settings.maVisible, false);
+    assert.equal(first.settings.ichimoku.visible, true);
   });
 });
+
