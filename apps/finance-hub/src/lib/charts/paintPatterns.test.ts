@@ -166,4 +166,62 @@ describe("Danny-style shared drawing helpers", () => {
     assert.ok(layoutPatternCallouts(pattern, projector, true).length > 0);
     assert.match(formationDurationLabel(pattern), /Formation:/);
   });
+
+  it("builds four Cup & Handle callouts with depth, pullback, and the stored duration label", () => {
+    const pattern = stub("forming", {
+      pivots: [
+        { index: 10, time: "2025-09-15", price: 86.65, kind: "high" },
+        { index: 40, time: "2026-02-23", price: 40.16, kind: "low" },
+        { index: 70, time: "2026-10-26", price: 85.9, kind: "high" },
+        { index: 78, time: "2026-11-16", price: 74.15, kind: "low" },
+      ],
+      cupHandle: {
+        leftRim: { time: "2025-09-18", price: 86.65 },
+        cupLow: { time: "2026-02-25", price: 40.16, depthPct: 0.537 },
+        rightRim: { time: "2026-10-26", price: 85.9 },
+        handleLow: { time: "2026-11-20", price: 74.15, pullbackPct: 0.137 },
+        baseDuration: {
+          months: 15,
+          start: "2025-09-18",
+          end: "2026-12-24",
+          label: "Base forming: ~15 months · Sep 18, 2025 – Dec 24, 2026",
+        },
+        notes: ["Cup depth 53.7% is stretched versus a textbook 12–35% base."],
+      },
+    });
+    const specs = patternCalloutSpecs(pattern);
+    assert.deepEqual(
+      specs.map((spec) => spec.lines[0]),
+      ["Left rim", "Cup low", "Right rim", "Handle low"],
+    );
+    assert.match(specs[0]!.lines.join(" "), /2025-09-18/);
+    assert.match(specs[1]!.lines.join(" "), /53\.7%/);
+    assert.match(specs[3]!.lines.join(" "), /13\.7%/);
+    assert.match(formationDurationLabel(pattern), /Base forming: ~15 months/);
+  });
+
+  it("hides Cup & Handle callout boxes when bubbles are off", () => {
+    const pattern = stub("forming", {
+      pivots: [
+        { index: 10, time: "2025-09-15", price: 86.65, kind: "high" },
+        { index: 40, time: "2026-02-23", price: 40.16, kind: "low" },
+        { index: 70, time: "2026-10-26", price: 85.9, kind: "high" },
+        { index: 78, time: "2026-11-16", price: 74.15, kind: "low" },
+      ],
+    });
+    const projector: Projector = {
+      width: 720,
+      height: 480,
+      plotWidth: 680,
+      x: (time) => {
+        const order = ["2025-09-15", "2026-02-23", "2026-10-26", "2026-11-16"];
+        const idx = order.indexOf(String(time));
+        return idx < 0 ? 40 : 50 + idx * 140;
+      },
+      y: (price) => 420 - price,
+    };
+    assert.equal(layoutPatternCallouts(pattern, projector, false).length, 0);
+    assert.equal(layoutPatternCallouts(pattern, projector, true).length, 4);
+    assert.match(formationDurationLabel(pattern), /Formation:/);
+  });
 });

@@ -265,6 +265,29 @@ describe("pattern help copy", () => {
   it("omits a stored volume note without inventing one, and never fabricates a win rate", () => {
     const card = patternHelpCard(stubPattern("cup-handle", "forming", { volumeNote: null, fit: undefined }));
     assert.match(card.why, /No volume note was stored/);
+    const noted = patternHelpCard(
+      stubPattern("cup-handle", "forming", {
+        cupHandle: {
+          leftRim: { time: "2025-11-03", price: 207.52 },
+          cupLow: { time: "2026-06-25", price: 106.37, depthPct: 0.487 },
+          rightRim: { time: "2026-10-12", price: 212.94 },
+          handleLow: { time: "2026-11-20", price: 142.28, pullbackPct: 0.332 },
+          baseDuration: {
+            months: 14,
+            start: "2025-11-03",
+            end: "2026-12-24",
+            label: "Base forming: ~14 months · Nov 3, 2025 – Dec 24, 2026",
+          },
+          notes: [
+            "Cup depth 48.7% is stretched versus a textbook 12–35% base.",
+            "Handle shakeout 33.2% is stretched; high-beta bases can pull back this far and still recover.",
+          ],
+        },
+      }),
+    );
+    assert.match(noted.why, /Left rim \$207\.52 on 2025-11-03/);
+    assert.match(noted.why, /stretched versus a textbook/);
+    assert.match(noted.why, /Base forming: ~14 months/);
     assert.equal(patternVolumePlain(null), null);
     assert.equal(patternVolumePlain("Breakout volume expansion"), "Volume expanded on the breakout, which supports the move.");
     assert.match(patternReliability(stubPattern("cup-handle", "forming", { fit: undefined })), /Pattern Fit 85\/100/);

@@ -14,6 +14,8 @@ import type { ChartInterval, ChartTime } from "@/lib/charts/types";
 import type { Projector } from "@/app/components/tvchart/paintOverlay";
 
 const CONTOUR = "rgba(196, 181, 253, 0.88)";
+const CUP_GOLD = "rgba(245, 197, 66, 0.96)";
+const CUP_GOLD_SOFT = "rgba(245, 197, 66, 0.82)";
 const NECKLINE = "rgba(251, 191, 36, 0.9)";
 const TARGET = "rgba(52, 211, 153, 0.9)";
 const INVALIDATION = "rgba(252, 165, 165, 0.9)";
@@ -117,9 +119,12 @@ export function layoutPatternHits(patterns: readonly ChartPattern[], p: Projecto
     const height = PATTERN_BADGE_HEIGHT;
     let badge: PatternBadgeBox | null = null;
     const plotRight = (p.plotWidth ?? p.width) - 8;
+    const cupBadge = pattern.kind === "cup-handle";
     const anchorX = neckline ? Math.min(neckline.x2, plotRight) : contour[contour.length - 1]?.x;
     const anchorY = neckline ? neckline.y2 : contour[contour.length - 1]?.y;
-    if (anchorX != null && anchorY != null && Number.isFinite(anchorX) && Number.isFinite(anchorY)) {
+    if (cupBadge) {
+      badge = { id: pattern.id, x: 12, y: Math.max(8, p.height - height - 112), width, height, text };
+    } else if (anchorX != null && anchorY != null && Number.isFinite(anchorX) && Number.isFinite(anchorY)) {
       const x = Math.max(8, Math.min(anchorX - width, plotRight - width));
       let y = anchorY - height - 6;
       if (y < 8) y = Math.min(p.height - height - 8, anchorY + 8);
@@ -452,6 +457,36 @@ export function patternCalloutSpecs(pattern: ChartPattern): PatternCalloutSpec[]
     return dedupeCalloutSpecs(specs);
   }
 
+  if (pattern.kind === "cup-handle") {
+    const left = pattern.pivots[0];
+    const cup = pattern.pivots[1];
+    const right = pattern.pivots[2];
+    const handle = pattern.pivots[3];
+    const meta = pattern.cupHandle;
+    const depth = meta ? `${(meta.cupLow.depthPct * 100).toFixed(1)}%` : cup && pattern.breakout > 0 ? pctLabel(pattern.breakout - cup.price, pattern.breakout) : null;
+    const pullback = meta
+      ? `${(meta.handleLow.pullbackPct * 100).toFixed(1)}%`
+      : handle && right && right.price > 0
+        ? pctLabel(right.price - handle.price, right.price)
+        : null;
+    push("Left rim", left?.time, meta?.leftRim.price ?? left?.price);
+    push("Cup low", cup?.time, meta?.cupLow.price ?? cup?.price, depth ? `Depth ${depth}` : null);
+    push("Right rim", right?.time, meta?.rightRim.price ?? right?.price);
+    push("Handle low", handle?.time, meta?.handleLow.price ?? handle?.price, pullback ? `Pullback ${pullback}` : null);
+    if (meta) {
+      const stamp = (title: string, time: ChartTime, price: number, metric?: string | null) => {
+        const spec = specs.find((item) => item.lines[0] === title);
+        if (!spec) return;
+        spec.lines = calloutLines(title, time, price, metric);
+      };
+      stamp("Left rim", meta.leftRim.time, meta.leftRim.price);
+      stamp("Cup low", meta.cupLow.time, meta.cupLow.price, depth ? `Depth ${depth}` : null);
+      stamp("Right rim", meta.rightRim.time, meta.rightRim.price);
+      stamp("Handle low", meta.handleLow.time, meta.handleLow.price, pullback ? `Pullback ${pullback}` : null);
+    }
+    return dedupeCalloutSpecs(specs);
+  }
+
   if (pattern.kind === "flat-base") {
     const highs = pattern.pivots.filter((pivot) => pivot.kind === "high");
     const lows = pattern.pivots.filter((pivot) => pivot.kind === "low");
@@ -571,7 +606,10 @@ export function calloutBox(
   ctx.restore();
 }
 
-export function formationDurationLabel(pattern: Pick<ChartPattern, "kind" | "interval" | "startIndex" | "endIndex" | "startTime" | "endTime">): string {
+export function formationDurationLabel(
+  pattern: Pick<ChartPattern, "kind" | "interval" | "startIndex" | "endIndex" | "startTime" | "endTime" | "cupHandle">,
+): string {
+  if (pattern.cupHandle?.baseDuration.label) return pattern.cupHandle.baseDuration.label;
   const bars = Math.max(1, pattern.endIndex - pattern.startIndex + 1);
   const weeks = pattern.interval === "1wk" ? bars : Math.max(1, Math.round(bars / 5));
   const span = weeks >= 9 ? `~${Math.max(1, Math.round(weeks / 4.3))} mo` : `~${weeks} wk`;
@@ -708,38 +746,80 @@ export function layoutPatternCallouts(
   });
 }
 
+function layoutCallouts(pattern: ChartPattern, p: Projector, showCallouts = true): PatternCalloutBox[] {
+  return layoutPatternCallouts(pattern, p, showCallouts);
+}
+
+function splitCupContours(pattern: ChartPattern, contour: Array<{ x: number; y: number }>, p: Projector) {
+  const right = pattern.pivots[2];
+  const handle = pattern.pivots[3];
+  if (!right || contour.length < 2) return { cup: contour, handle: [] as Array<{ x: number; y: number }> };
+  const rightX = p.x(right.time);
+  if (rightX == null) return { cup: contour, handle: [] as Array<{ x: number; y: number }> };
+  let split = contour.findIndex((point) => point.x >= rightX - 1);
+  if (split < 1) split = Math.max(1, Math.round(contour.length * 0.7));
+  const cup = contour.slice(0, split + 1);
+  const handlePts = contour.slice(split);
+  if (handle && handlePts.length < 2) {
+    const handleXY = xy(p, handle.time, handle.price);
+    if (handleXY) handlePts.push(handleXY);
+  }
+  return { cup, handle: handlePts };
+}
+
 function paintCupHandle(
   ctx: CanvasRenderingContext2D,
   layout: PatternHitLayout,
   p: Projector,
-  opts: { lastTime?: ChartTime; lastClose?: number; interval?: ChartInterval; badges?: boolean },
+  opts: {
+    lastTime?: ChartTime;
+    lastClose?: number;
+    interval?: ChartInterval;
+    badges?: boolean;
+    variant?: PatternPaintVariant;
+    showCallouts?: boolean;
+  },
 ) {
   const pattern = layout.pattern;
   const contour = layout.contour;
   const historical = patternIsHistorical(pattern);
+  const phone = opts.variant === "phone";
+  const { cup, handle } = splitCupContours(pattern, contour, p);
   ctx.save();
   ctx.globalAlpha = historical ? 0.62 : 1;
-  if (contour.length >= 2) {
-    ctx.save();
-    ctx.strokeStyle = CONTOUR;
-    ctx.lineWidth = 2.25;
-    ctx.setLineDash([]);
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
-    strokeSmoothContour(ctx, contour);
-    ctx.restore();
-  }
+  ctx.save();
+  ctx.strokeStyle = CUP_GOLD;
+  ctx.lineWidth = 2.75;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.setLineDash([]);
+  if (cup.length >= 2) strokeSmoothContour(ctx, cup);
+  ctx.strokeStyle = CUP_GOLD_SOFT;
+  ctx.setLineDash([7, 5]);
+  if (handle.length >= 2) strokeSmoothContour(ctx, handle);
+  ctx.restore();
   if (layout.neckline) {
     ctx.save();
-    ctx.strokeStyle = NECKLINE;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([7, 5]);
+    ctx.strokeStyle = CUP_GOLD;
+    ctx.lineWidth = 1.75;
+    ctx.setLineDash([6, 5]);
     ctx.beginPath();
     ctx.moveTo(layout.neckline.x1, layout.neckline.y1);
     ctx.lineTo(layout.neckline.x2, layout.neckline.y2);
     ctx.stroke();
     ctx.restore();
   }
+  const cupMid = cup[Math.floor(cup.length / 2)];
+  const handleMid = handle[Math.floor(handle.length / 2)];
+  ctx.save();
+  ctx.fillStyle = CUP_GOLD;
+  ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  if (cupMid) ctx.fillText("CUP", cupMid.x, cupMid.y - 8);
+  if (handleMid) ctx.fillText("HANDLE", handleMid.x, handleMid.y - 8);
+  ctx.restore();
+
   const plotRight = (p.plotWidth ?? p.width) - 8;
   const left = Math.max(8, contour[0]?.x ?? 8);
   const right = Math.min(plotRight, Math.max(left + 48, (p.x(pattern.endTime) ?? plotRight) + 28));
@@ -749,8 +829,37 @@ function paintCupHandle(
   drawDashedLevel(ctx, p, pattern.target, left, right, TARGET, targetLabel);
   drawDashedLevel(ctx, p, pattern.invalidation, left, right, INVALIDATION, `Inv $${pattern.invalidation.toFixed(2)}`);
   if (!historical) drawFutureProjections(ctx, pattern, p, opts.lastTime, opts.lastClose, opts.interval);
+  durationBracket(ctx, left, right, Math.max(28, p.height - 42), formationDurationLabel(pattern), phone);
+  if (!phone && opts.showCallouts !== false) {
+    for (const box of layoutPatternCallouts(pattern, p, true)) calloutBox(ctx, box);
+  }
   ctx.restore();
-  if (opts.badges !== false && layout.badge) drawBadge(ctx, layout.badge);
+  if (!phone && opts.badges !== false && layout.badge) drawBadge(ctx, layout.badge);
+}
+
+/** Cup callout boxes for tests and phone detail checks. Desktop paint uses the same specs. */
+export function layoutCupHandleCallouts(
+  pattern: ChartPattern,
+  p: Projector,
+  showCallouts = true,
+): Array<{
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  title: string;
+  detail: string;
+}> {
+  return layoutCallouts(pattern, p, showCallouts).map((box) => ({
+    id: box.lines[0] ?? "callout",
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+    title: box.lines[0] ?? "",
+    detail: box.lines.slice(1).join("  "),
+  }));
 }
 
 function paintStraightFormation(

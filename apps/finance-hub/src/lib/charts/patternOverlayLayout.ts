@@ -8,8 +8,8 @@ export const PATTERN_READOUT_WIDTH = 640;
 export const PATTERN_READOUT_HEIGHT = 36;
 export const PATTERN_READOUT_MAX_FRACTION = 0.92;
 export const PATTERN_CARD_WIDTH = 360;
-/** Tall enough for the explanation card after the volatility line (~556px live). */
-export const PATTERN_CARD_HEIGHT = 560;
+/** Tall enough for the explanation card after cup notes and the volatility line. */
+export const PATTERN_CARD_HEIGHT = 640;
 export const PATTERN_OVERLAY_EDGE = 8;
 
 export function patternReadoutSize(viewport: OverlayViewport): OverlaySize {

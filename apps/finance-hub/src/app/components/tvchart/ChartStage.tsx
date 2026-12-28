@@ -917,7 +917,10 @@ export function ChartStage(props: StageProps) {
             const viewport = { width: host?.clientWidth ?? 800, height: host?.clientHeight ?? 480 };
             const readoutSize = patternReadoutSize(viewport);
             const plotRight = projector()?.plotWidth;
-            const origin = placePatternReadout(layout?.badge ?? null, readoutSize, viewport, plotRight);
+            const cupOnChart = props.patterns.some((item) => item.kind === "cup-handle");
+            const origin = cupOnChart
+              ? { left: 12, top: Math.max(8, viewport.height - readoutSize.height - 52) }
+              : placePatternReadout(layout?.badge ?? null, readoutSize, viewport, plotRight);
             const placed = applyOverlayOffset(origin, patternReadoutOffset, readoutSize, viewport);
             return (
               <div

@@ -305,7 +305,10 @@ export function scanChartPatterns(
   const detect =
     opts.detect ??
     ((bars: readonly ChartCandle[], iv: PatternInterval) =>
-      detectChartPatterns(bars, iv, { marketAtrPct: spyMarketAtrPct(db, iv) }));
+      detectChartPatterns(bars, iv, {
+        marketAtrPct: spyMarketAtrPct(db, iv),
+        dailyCandles: iv === "1wk" ? readStoredCandles(db, ticker, "1d") : undefined,
+      }));
   const patterns = detect(candles, interval);
   const nowIso = (opts.now ?? new Date()).toISOString();
   writeState(db, ticker, interval, lastBarTime, patterns, nowIso);

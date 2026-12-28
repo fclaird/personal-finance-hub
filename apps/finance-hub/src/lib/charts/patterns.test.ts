@@ -33,6 +33,14 @@ import {
   triangleFixture,
 } from "@/lib/charts/patternFixtures";
 import type { ChartCandle } from "@/lib/charts/types";
+import docuWeekly from "@/lib/charts/fixtures/docu-weekly.json";
+import docuDaily from "@/lib/charts/fixtures/docu-daily.json";
+import shopWeekly from "@/lib/charts/fixtures/shop-weekly.json";
+import shopDaily from "@/lib/charts/fixtures/shop-daily.json";
+import pltrWeekly from "@/lib/charts/fixtures/pltr-weekly.json";
+import pltrDaily from "@/lib/charts/fixtures/pltr-daily.json";
+import amznWeekly from "@/lib/charts/fixtures/amzn-weekly.json";
+import amznDaily from "@/lib/charts/fixtures/amzn-daily.json";
 
 function isoDay(day: number): string {
   return new Date(Date.UTC(2024, 0, 1 + day)).toISOString().slice(0, 10);
@@ -260,6 +268,63 @@ describe("cup and handle", () => {
       candle(i, close, { high: close + 0.35, low: close - 0.35, volume: volumes[i]! }),
     );
     const found = detectChartPatterns(bars, "1d");
+    assert.equal(found.some((pattern) => pattern.kind === "cup-handle"), false);
+  });
+
+  it("detects the DOCU weekly Cup & Handle reference base with decision metadata", () => {
+    const found = detectChartPatterns(docuWeekly as ChartCandle[], "1wk", { dailyCandles: docuDaily as ChartCandle[] });
+    const cup = found.find((pattern) => pattern.kind === "cup-handle");
+    assert.ok(cup?.cupHandle);
+    assert.equal(cup!.cupHandle!.leftRim.time, "2025-09-18");
+    assert.ok(Math.abs(cup!.cupHandle!.leftRim.price - 86.65) < 0.02);
+    assert.equal(cup!.cupHandle!.cupLow.time, "2026-02-25");
+    assert.ok(Math.abs(cup!.cupHandle!.cupLow.price - 40.16) < 0.02);
+    assert.ok(Math.abs(cup!.cupHandle!.cupLow.depthPct - 0.537) < 0.01);
+    assert.equal(cup!.cupHandle!.rightRim.time, "2026-10-26");
+    assert.ok(Math.abs(cup!.cupHandle!.rightRim.price - 85.9) < 0.02);
+    assert.equal(cup!.cupHandle!.handleLow.time, "2026-11-20");
+    assert.ok(Math.abs(cup!.cupHandle!.handleLow.price - 74.15) < 0.02);
+    assert.ok(Math.abs(cup!.cupHandle!.handleLow.pullbackPct - 0.137) < 0.01);
+    assert.match(cup!.cupHandle!.baseDuration.label, /~15 months/);
+    assert.ok(cup!.cupHandle!.notes.some((note) => /stretched|textbook/i.test(note)));
+  });
+
+  it("keeps the SHOP weekly Cup & Handle after the handle recovered toward the rim", () => {
+    const found = detectChartPatterns(shopWeekly as ChartCandle[], "1wk", { dailyCandles: shopDaily as ChartCandle[] });
+    const cup = found.find((pattern) => pattern.kind === "cup-handle");
+    assert.ok(cup?.cupHandle);
+    assert.equal(cup!.cupHandle!.leftRim.time, "2025-10-29");
+    assert.ok(Math.abs(cup!.cupHandle!.leftRim.price - 182.19) < 0.02);
+    assert.equal(cup!.cupHandle!.cupLow.time, "2026-05-14");
+    assert.ok(Math.abs(cup!.cupHandle!.cupLow.price - 94) < 0.02);
+    assert.ok(Math.abs(cup!.cupHandle!.cupLow.depthPct - 0.484) < 0.015);
+    assert.equal(cup!.cupHandle!.rightRim.time, "2026-10-12");
+    assert.ok(Math.abs(cup!.cupHandle!.rightRim.price - 180.88) < 0.02);
+    assert.equal(cup!.cupHandle!.handleLow.time, "2026-11-20");
+    assert.ok(Math.abs(cup!.cupHandle!.handleLow.price - 122.83) < 0.02);
+    assert.ok(Math.abs(cup!.cupHandle!.handleLow.pullbackPct - 0.321) < 0.015);
+    assert.match(cup!.cupHandle!.baseDuration.label, /~14 months/);
+  });
+
+  it("keeps the PLTR weekly Cup & Handle after the deep handle recovered toward the rim", () => {
+    const found = detectChartPatterns(pltrWeekly as ChartCandle[], "1wk", { dailyCandles: pltrDaily as ChartCandle[] });
+    const cup = found.find((pattern) => pattern.kind === "cup-handle");
+    assert.ok(cup?.cupHandle);
+    assert.equal(cup!.cupHandle!.leftRim.time, "2025-11-03");
+    assert.ok(Math.abs(cup!.cupHandle!.leftRim.price - 207.52) < 0.02);
+    assert.equal(cup!.cupHandle!.cupLow.time, "2026-06-25");
+    assert.ok(Math.abs(cup!.cupHandle!.cupLow.price - 106.37) < 0.02);
+    assert.ok(Math.abs(cup!.cupHandle!.cupLow.depthPct - 0.487) < 0.015);
+    assert.equal(cup!.cupHandle!.rightRim.time, "2026-10-12");
+    assert.ok(Math.abs(cup!.cupHandle!.rightRim.price - 212.94) < 0.02);
+    assert.equal(cup!.cupHandle!.handleLow.time, "2026-11-20");
+    assert.ok(Math.abs(cup!.cupHandle!.handleLow.price - 142.28) < 0.02);
+    assert.ok(Math.abs(cup!.cupHandle!.handleLow.pullbackPct - 0.332) < 0.015);
+    assert.match(cup!.cupHandle!.baseDuration.label, /~14 months/);
+  });
+
+  it("rejects the AMZN weekly V-bottom so no Cup & Handle is drawn", () => {
+    const found = detectChartPatterns(amznWeekly as ChartCandle[], "1wk", { dailyCandles: amznDaily as ChartCandle[] });
     assert.equal(found.some((pattern) => pattern.kind === "cup-handle"), false);
   });
 });

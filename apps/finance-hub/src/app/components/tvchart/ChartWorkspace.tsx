@@ -748,10 +748,13 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     const spyBars = interval === "1wk" ? aggregateCandles(spyCandles, "1wk") : spyCandles;
     const marketAtrPct = spyBars.length >= 15 ? atr14PctFromCandles(spyBars) : undefined;
     if (displayCandles.length > 0) {
-      return detectChartPatternCandidates(displayCandles, interval, marketAtrPct && marketAtrPct > 0 ? { marketAtrPct } : undefined);
+      return detectChartPatternCandidates(displayCandles, interval, {
+        ...(marketAtrPct && marketAtrPct > 0 ? { marketAtrPct } : {}),
+        dailyCandles: interval === "1wk" ? (dailyCandles ?? undefined) : undefined,
+      });
     }
     return cachedPatterns ?? [];
-  }, [cachedPatterns, displayCandles, interval, settings.patterns.visible, spyCandles]);
+  }, [cachedPatterns, dailyCandles, displayCandles, interval, settings.patterns.visible, spyCandles]);
   const visibleChartPatterns = useMemo(
     () => steppableChartPatterns(chartPatterns, muteState),
     [chartPatterns, muteState],

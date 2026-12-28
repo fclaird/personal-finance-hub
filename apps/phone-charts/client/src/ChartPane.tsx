@@ -140,8 +140,8 @@ export function ChartPane({
   }, [muteTick]);
   const detectedPatterns = useMemo(() => {
     if (!patternsOn || (interval !== "1d" && interval !== "1wk")) return [];
-    return detectChartPatternCandidates(bars, interval);
-  }, [bars, interval, patternsOn]);
+    return detectChartPatternCandidates(bars, interval, interval === "1wk" ? { dailyCandles: dailyBars } : undefined);
+  }, [bars, dailyBars, interval, patternsOn]);
   const patterns = useMemo(() => steppableChartPatterns(detectedPatterns, muteState), [detectedPatterns, muteState]);
   const [patternIndex, setPatternIndex] = useState(0);
   const [bubblesHidden, setBubblesHidden] = useState(() =>
