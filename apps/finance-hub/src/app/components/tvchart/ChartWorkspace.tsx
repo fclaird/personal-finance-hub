@@ -66,19 +66,39 @@ import {
 } from "@/lib/charts/symbolList";
 import type { ListExtendedBadge, PanelRow } from "@/app/components/tvchart/ChartSidePanel";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
-import { atr14PctFromCandles, detectChartPatterns, parseChartPatterns, type ChartPattern } from "@/lib/charts/patterns";
+import { atr14PctFromCandles, detectChartPatternCandidates, parseChartPatterns, type ChartPattern } from "@/lib/charts/patterns";
 import { PatternBookAlertCard, type PatternBookAlertView } from "@/app/components/tvchart/PatternBookAlertCard";
 import { PatternMutePopup } from "@/app/components/tvchart/PatternMutePopup";
 import { patternAlertsForSymbol } from "@/lib/charts/patternHelp";
 import {
   commitPatternMuteState,
   emptyPatternMuteState,
+  patternIsMuted,
   patternMuteSnapshot,
   readPatternMuteState,
   subscribePatternMute,
+  togglePatternDetectionMute,
   visibleMutedAlerts,
-  visibleMutedPatterns,
 } from "@/lib/charts/patternMute";
+import {
+  commitPatternCalloutPrefs,
+  emptyPatternCalloutPrefs,
+  patternCalloutPrefsSnapshot,
+  readPatternCalloutPrefs,
+  subscribePatternCalloutPrefs,
+} from "@/lib/charts/patternCalloutPrefs";
+import {
+  bookAlertCardVisibleForView,
+  hideBookAlertCardForView,
+  type BookAlertViewHide,
+} from "@/lib/charts/patternBookAlertView";
+import {
+  activeChartPattern,
+  clampPatternIndex,
+  indexAfterPatternMute,
+  steppableChartPatterns,
+  stepPatternIndex,
+} from "@/lib/charts/patternView";
 import { resolveChartInterval } from "@/lib/charts/intervals";
 
 const RECENT_KEY = "fh.chart.recent.v1";
@@ -157,6 +177,14 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [muteOpen, setMuteOpen] = useState(false);
   const muteJson = useSyncExternalStore(subscribePatternMute, patternMuteSnapshot, () => JSON.stringify(emptyPatternMuteState()));
   const muteState = useMemo(() => readPatternMuteState({ getItem: () => muteJson }), [muteJson]);
+  const calloutJson = useSyncExternalStore(
+    subscribePatternCalloutPrefs,
+    patternCalloutPrefsSnapshot,
+    () => JSON.stringify(emptyPatternCalloutPrefs()),
+  );
+  const calloutPrefs = useMemo(() => readPatternCalloutPrefs({ getItem: () => calloutJson }), [calloutJson]);
+  const [patternIndex, setPatternIndex] = useState(0);
+  const [viewChartHide, setViewChartHide] = useState<BookAlertViewHide | null>(null);
   const help = useChartHelp();
   useEffect(() => {
     documentRef.current = document;
@@ -717,18 +745,32 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   );
   const chartPatterns = useMemo(() => {
     if (!settings.patterns.visible) return [];
-    if (cachedPatterns) return cachedPatterns;
     const spyBars = interval === "1wk" ? aggregateCandles(spyCandles, "1wk") : spyCandles;
     const marketAtrPct = spyBars.length >= 15 ? atr14PctFromCandles(spyBars) : undefined;
-    return detectChartPatterns(displayCandles, interval, {
-      ...(marketAtrPct && marketAtrPct > 0 ? { marketAtrPct } : {}),
-      dailyCandles: interval === "1wk" ? (dailyCandles ?? undefined) : undefined,
-    });
+    if (displayCandles.length > 0) {
+      return detectChartPatternCandidates(displayCandles, interval, {
+        ...(marketAtrPct && marketAtrPct > 0 ? { marketAtrPct } : {}),
+        dailyCandles: interval === "1wk" ? (dailyCandles ?? undefined) : undefined,
+      });
+    }
+    return cachedPatterns ?? [];
   }, [cachedPatterns, dailyCandles, displayCandles, interval, settings.patterns.visible, spyCandles]);
   const visibleChartPatterns = useMemo(
-    () => visibleMutedPatterns(chartPatterns, muteState),
+    () => steppableChartPatterns(chartPatterns, muteState),
     [chartPatterns, muteState],
   );
+  const activePatternIndex = clampPatternIndex(patternIndex, visibleChartPatterns.length);
+  const activeChartPatternRow = activeChartPattern(visibleChartPatterns, activePatternIndex);
+  const paintedChartPatterns = useMemo(
+    () => (activeChartPatternRow ? [activeChartPatternRow] : []),
+    [activeChartPatternRow],
+  );
+  useEffect(() => {
+    setPatternIndex(0);
+  }, [symbol, interval]);
+  useEffect(() => {
+    setPatternIndex((current) => clampPatternIndex(current, visibleChartPatterns.length));
+  }, [visibleChartPatterns.length]);
   const liveBookAlerts = useMemo(() => visibleMutedAlerts(bookAlerts, muteState), [bookAlerts, muteState]);
   const mutedBookAlerts = useMemo(
     () => bookAlerts.filter((alert) => !liveBookAlerts.some((live) => live.patternId === alert.patternId)),
@@ -1184,7 +1226,9 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         onHoverLeave={help.leaveHover}
       />
       {(() => {
-        const scoped = patternAlertsForSymbol(liveBookAlerts, symbol);
+        const scoped = patternAlertsForSymbol(liveBookAlerts, symbol).filter((alert) =>
+          bookAlertCardVisibleForView(alert, viewChartHide, { symbol, interval }),
+        );
         const alert = scoped[0];
         if (!alert) return null;
         return (
@@ -1192,6 +1236,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
             alert={alert}
             remaining={scoped.length}
             onViewChart={() => {
+              setViewChartHide(hideBookAlertCardForView(alert));
               router.push(`/charts/${encodeURIComponent(alert.symbol)}?interval=${encodeURIComponent(alert.interval)}&patterns=1`);
             }}
             onDismissToday={() => {
@@ -1285,8 +1330,21 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                   homilyHvn={homilyFlags.hvn ? homily.hvn : []}
                   homilyCyq={homilyFlags.cyq ? homily.cyq : null}
                   homilySqueeze={homilyFlags.squeeze ? homily.squeeze : []}
-                  patterns={visibleChartPatterns}
+                  patterns={paintedChartPatterns}
                   patternsVisible={settings.patterns.visible}
+                  patternIndex={activePatternIndex}
+                  patternCount={visibleChartPatterns.length}
+                  patternMuted={activeChartPatternRow ? patternIsMuted(activeChartPatternRow, muteState) : false}
+                  showCallouts={!calloutPrefs.hidden}
+                  onPatternStep={(delta) => setPatternIndex(stepPatternIndex(activePatternIndex, visibleChartPatterns.length, delta))}
+                  onTogglePatternMute={() => {
+                    if (!activeChartPatternRow) return;
+                    const nextMute = togglePatternDetectionMute(muteState, activeChartPatternRow);
+                    commitPatternMuteState(nextMute);
+                    const nextList = steppableChartPatterns(chartPatterns, nextMute);
+                    setPatternIndex(indexAfterPatternMute(visibleChartPatterns, nextList, activePatternIndex, nextMute));
+                  }}
+                  onToggleCallouts={() => commitPatternCalloutPrefs({ hidden: !calloutPrefs.hidden })}
                   marketSurge={marketSurgePaint}
                 />
               ) : (

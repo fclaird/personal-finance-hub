@@ -204,7 +204,20 @@ export function App() {
     () => unmutedAlerts.filter((alert) => !liveAlerts.some((live) => live.patternId === alert.patternId)),
     [unmutedAlerts, liveAlerts],
   );
-  const chartAlerts = useMemo(() => phoneAlertsForSymbol(liveAlerts, symbol), [liveAlerts, symbol]);
+  const [viewChartHide, setViewChartHide] = useState<{ patternId: string; symbol: string; interval: string } | null>(null);
+  const chartAlerts = useMemo(
+    () =>
+      phoneAlertsForSymbol(liveAlerts, symbol).filter(
+        (alert) =>
+          !(
+            viewChartHide &&
+            viewChartHide.patternId === alert.patternId &&
+            viewChartHide.symbol === (symbol ?? "").toUpperCase() &&
+            viewChartHide.interval === interval
+          ),
+      ),
+    [liveAlerts, symbol, interval, viewChartHide],
+  );
   const alertFlash = useMemo(() => phoneAlertFlashBySymbol(liveAlerts), [liveAlerts]);
   const names = tab === "book" ? book.map((row) => row.symbol) : (snapshot?.watchlist ?? []);
 
@@ -604,6 +617,11 @@ export function App() {
           onViewChart={() => {
             const alert = chartAlerts[0];
             if (!alert) return;
+            setViewChartHide({
+              patternId: alert.patternId,
+              symbol: alert.symbol.trim().toUpperCase(),
+              interval: alert.interval,
+            });
             pickSymbol(alert.symbol, "book", false);
             pickInterval(alert.interval);
             setPatternsOn(true);
@@ -696,6 +714,10 @@ export function App() {
             strikesOn={strikesOn}
             patternsOn={patternsOn}
             muteTick={alertTick}
+            onMuteChange={() => {
+              setMuteState(readPatternMuteState(storage));
+              setAlertTick((tick) => tick + 1);
+            }}
           />
         ) : (
           <div className="empty">{ready && chart && chart.source === "none" ? "No candles for this symbol." : ""}</div>

@@ -5,7 +5,17 @@ import { patternHelpCard } from "@/lib/charts/patternHelp";
 import type { ChartPattern } from "@/lib/charts/patterns";
 import { patternSheetBackdropCloses } from "./patternHold";
 
-export function PatternInfoSheet({ pattern, onClose }: { pattern: ChartPattern; onClose: () => void }) {
+export function PatternInfoSheet({
+  pattern,
+  muted = false,
+  onToggleMute,
+  onClose,
+}: {
+  pattern: ChartPattern;
+  muted?: boolean;
+  onToggleMute?: () => void;
+  onClose: () => void;
+}) {
   const card = patternHelpCard(pattern);
   const forming = card.status !== "Triggered";
   const status = pattern.invalidatedAfter ? "Broke Inv" : pattern.targetReached ? "Target Hit" : card.status;
@@ -47,6 +57,11 @@ export function PatternInfoSheet({ pattern, onClose }: { pattern: ChartPattern; 
           </div>
           <div className="pattern-info-head-actions">
             <span className={forming ? "pattern-info-status forming" : "pattern-info-status triggered"}>{status}</span>
+            {onToggleMute ? (
+              <button type="button" className="pattern-info-mute" data-testid="pattern-info-mute" onClick={onToggleMute}>
+                {muted ? "Unmute" : "Mute"}
+              </button>
+            ) : null}
             <button type="button" className="pattern-info-close" data-testid="pattern-info-close" onClick={onClose}>
               Close
             </button>

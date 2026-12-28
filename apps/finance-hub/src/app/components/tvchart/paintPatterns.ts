@@ -348,6 +348,44 @@ function calloutLines(title: string, time: ChartTime, price: number, metric?: st
   return lines;
 }
 
+function calloutAnchorKey(time: ChartTime, price: number): string {
+  return `${String(time)}:${price.toFixed(4)}`;
+}
+
+function mergeCalloutTitle(existing: string, incoming: string): string {
+  const parts = [...existing.split(" · "), ...incoming.split(" · ")].map((part) => part.trim()).filter(Boolean);
+  const unique: string[] = [];
+  for (const part of parts) {
+    if (!unique.includes(part)) unique.push(part);
+  }
+  unique.sort((a, b) => {
+    const aStep = /^T\d+$/.test(a) ? 0 : 1;
+    const bStep = /^T\d+$/.test(b) ? 0 : 1;
+    return aStep - bStep;
+  });
+  return unique.join(" · ");
+}
+
+/** Collapse stacked callouts that share the same pivot time and price. */
+export function dedupeCalloutSpecs(specs: readonly PatternCalloutSpec[]): PatternCalloutSpec[] {
+  const merged = new Map<string, PatternCalloutSpec>();
+  for (const spec of specs) {
+    const key = calloutAnchorKey(spec.time, spec.price);
+    const existing = merged.get(key);
+    if (!existing) {
+      merged.set(key, { time: spec.time, price: spec.price, lines: [...spec.lines] });
+      continue;
+    }
+    const title = mergeCalloutTitle(existing.lines[0] ?? "", spec.lines[0] ?? "");
+    const rest: string[] = [];
+    for (const line of [...existing.lines.slice(1), ...spec.lines.slice(1)]) {
+      if (!rest.includes(line)) rest.push(line);
+    }
+    merged.set(key, { time: spec.time, price: spec.price, lines: [title, ...rest] });
+  }
+  return [...merged.values()];
+}
+
 export function patternCalloutSpecs(pattern: ChartPattern): PatternCalloutSpec[] {
   const specs: PatternCalloutSpec[] = [];
   const push = (title: string, time: ChartTime | undefined, price: number | undefined, metric?: string | null) => {
@@ -364,7 +402,7 @@ export function patternCalloutSpecs(pattern: ChartPattern): PatternCalloutSpec[]
     push("Extreme 1", first?.time, first?.price);
     push(pattern.kind === "double-bottom" ? "Peak / Neckline" : "Trough / Neckline", neck?.time, neck?.price, depth ? `Depth ${depth}` : null);
     push("Extreme 2", second?.time, second?.price);
-    return specs;
+    return dedupeCalloutSpecs(specs);
   }
 
   if (pattern.kind === "head-shoulders" || pattern.kind === "inverse-head-shoulders") {
@@ -372,7 +410,7 @@ export function patternCalloutSpecs(pattern: ChartPattern): PatternCalloutSpec[]
     push("Head", pattern.pivots[2]?.time, pattern.pivots[2]?.price);
     push("Right Shoulder", pattern.pivots[4]?.time, pattern.pivots[4]?.price);
     push("Neckline", pattern.pivots[1]?.time ?? pattern.neckline.start.time, pattern.pivots[1]?.price ?? pattern.neckline.start.price);
-    return specs;
+    return dedupeCalloutSpecs(specs);
   }
 
   if (
@@ -397,7 +435,7 @@ export function patternCalloutSpecs(pattern: ChartPattern): PatternCalloutSpec[]
     if (lastHigh && lastLow) {
       push("Apex", lastHigh.time > lastLow.time ? lastHigh.time : lastLow.time, (lastHigh.price + lastLow.price) / 2);
     }
-    return specs;
+    return dedupeCalloutSpecs(specs);
   }
 
   if (pattern.kind === "bull-flag" || pattern.kind === "bear-flag") {
@@ -416,7 +454,7 @@ export function patternCalloutSpecs(pattern: ChartPattern): PatternCalloutSpec[]
     push(pattern.kind === "bull-flag" ? "Pole top" : "Pole bottom", poleEnd?.time, poleEnd?.price);
     push("Flag high", flagHigh?.time, flagHigh?.price);
     push("Flag low", flagLow?.time, flagLow?.price, retrace ? `Retrace ${retrace}` : null);
-    return specs;
+    return dedupeCalloutSpecs(specs);
   }
 
   if (pattern.kind === "cup-handle") {
@@ -446,7 +484,7 @@ export function patternCalloutSpecs(pattern: ChartPattern): PatternCalloutSpec[]
       stamp("Right rim", meta.rightRim.time, meta.rightRim.price);
       stamp("Handle low", meta.handleLow.time, meta.handleLow.price, pullback ? `Pullback ${pullback}` : null);
     }
-    return specs;
+    return dedupeCalloutSpecs(specs);
   }
 
   if (pattern.kind === "flat-base") {
@@ -458,10 +496,10 @@ export function patternCalloutSpecs(pattern: ChartPattern): PatternCalloutSpec[]
     push("Floor", floor?.time, floor?.price);
     push("First touch", pattern.pivots[0]?.time, pattern.pivots[0]?.price);
     push("Last touch", pattern.pivots[pattern.pivots.length - 1]?.time, pattern.pivots[pattern.pivots.length - 1]?.price);
-    return specs;
+    return dedupeCalloutSpecs(specs);
   }
 
-  return specs;
+  return dedupeCalloutSpecs(specs);
 }
 
 export function measureCalloutBox(lines: readonly string[]): { width: number; height: number } {
@@ -474,28 +512,73 @@ function boxesOverlap(a: PatternCalloutBox, b: PatternCalloutBox): boolean {
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
-/** Keep gold callout boxes inside the plot and nudged off each other. */
+export const PATTERN_CALLOUT_TOP_RESERVE = 52;
+export const PATTERN_CALLOUT_BOTTOM_RESERVE = 40;
+
+export type CalloutClampOptions = {
+  edge?: number;
+  topReserve?: number;
+  bottomReserve?: number;
+  reserved?: Array<{ x: number; y: number; width: number; height: number }>;
+};
+
+function clampCalloutCoord(value: number, min: number, max: number): number {
+  return Math.min(Math.max(min, value), Math.max(min, max));
+}
+
+function calloutHitsReserved(
+  box: PatternCalloutBox,
+  reserved: ReadonlyArray<{ x: number; y: number; width: number; height: number }>,
+): boolean {
+  return reserved.some((other) =>
+    boxesOverlap(box, { x: other.x, y: other.y, width: other.width, height: other.height, lines: [] }),
+  );
+}
+
+/** Keep gold callout boxes inside the plot, off each other, and out of the readout/duration reserves. */
 export function clampCalloutBoxes(
   boxes: PatternCalloutBox[],
   viewport: { width: number; height: number },
-  edge = 6,
+  edgeOrOptions: number | CalloutClampOptions = 6,
 ): PatternCalloutBox[] {
+  const options = typeof edgeOrOptions === "number" ? { edge: edgeOrOptions } : edgeOrOptions;
+  const edge = options.edge ?? 6;
+  const top = Math.max(edge, options.topReserve ?? edge);
+  const bottom = Math.max(edge, options.bottomReserve ?? edge);
+  const reserved = options.reserved ?? [];
   const placed: PatternCalloutBox[] = [];
+  const maxX = (box: PatternCalloutBox) => viewport.width - box.width - edge;
+  const maxY = (box: PatternCalloutBox) => viewport.height - box.height - bottom;
+
   for (const box of boxes) {
-    let x = Math.min(Math.max(edge, box.x), Math.max(edge, viewport.width - box.width - edge));
-    let y = Math.min(Math.max(edge, box.y), Math.max(edge, viewport.height - box.height - edge));
-    let guard = 0;
-    while (placed.some((other) => boxesOverlap({ ...box, x, y }, other)) && guard < 12) {
-      y += box.height + 4;
-      if (y + box.height > viewport.height - edge) {
-        y = edge;
-        x += 10;
+    const tryPlace = (x: number, y: number): PatternCalloutBox | null => {
+      const next = {
+        ...box,
+        x: clampCalloutCoord(x, edge, maxX(box)),
+        y: clampCalloutCoord(y, top, maxY(box)),
+      };
+      if (placed.some((other) => boxesOverlap(next, other))) return null;
+      if (calloutHitsReserved(next, reserved)) return null;
+      return next;
+    };
+
+    let chosen = tryPlace(box.x, box.y);
+    if (!chosen) {
+      const stepY = box.height + 4;
+      const stepX = Math.max(12, Math.round(box.width / 3));
+      outer: for (let ring = 1; ring <= 16 && !chosen; ring++) {
+        for (const dir of [1, -1]) {
+          chosen = tryPlace(box.x, box.y + dir * ring * stepY);
+          if (chosen) break outer;
+        }
+        for (const dir of [1, -1]) {
+          chosen = tryPlace(box.x + dir * ring * stepX, box.y);
+          if (chosen) break outer;
+        }
+        chosen = tryPlace(box.x + ring * stepX, box.y + ring * stepY);
       }
-      x = Math.min(Math.max(edge, x), Math.max(edge, viewport.width - box.width - edge));
-      y = Math.min(Math.max(edge, y), Math.max(edge, viewport.height - box.height - edge));
-      guard += 1;
     }
-    placed.push({ ...box, x, y });
+    if (chosen) placed.push(chosen);
   }
   return placed;
 }
@@ -638,7 +721,12 @@ function drawInlineName(
   ctx.restore();
 }
 
-function layoutCallouts(pattern: ChartPattern, p: Projector): PatternCalloutBox[] {
+export function layoutPatternCallouts(
+  pattern: ChartPattern,
+  p: Projector,
+  showCallouts = true,
+): PatternCalloutBox[] {
+  if (!showCallouts) return [];
   const boxes: PatternCalloutBox[] = [];
   for (const spec of patternCalloutSpecs(pattern)) {
     const point = xy(p, spec.time, spec.price);
@@ -652,7 +740,14 @@ function layoutCallouts(pattern: ChartPattern, p: Projector): PatternCalloutBox[
       lines: spec.lines,
     });
   }
-  return clampCalloutBoxes(boxes, { width: p.plotWidth ?? p.width, height: p.height });
+  return clampCalloutBoxes(boxes, { width: p.plotWidth ?? p.width, height: p.height }, {
+    topReserve: PATTERN_CALLOUT_TOP_RESERVE,
+    bottomReserve: PATTERN_CALLOUT_BOTTOM_RESERVE,
+  });
+}
+
+function layoutCallouts(pattern: ChartPattern, p: Projector, showCallouts = true): PatternCalloutBox[] {
+  return layoutPatternCallouts(pattern, p, showCallouts);
 }
 
 function splitCupContours(pattern: ChartPattern, contour: Array<{ x: number; y: number }>, p: Projector) {
@@ -682,6 +777,7 @@ function paintCupHandle(
     interval?: ChartInterval;
     badges?: boolean;
     variant?: PatternPaintVariant;
+    showCallouts?: boolean;
   },
 ) {
   const pattern = layout.pattern;
@@ -734,15 +830,19 @@ function paintCupHandle(
   drawDashedLevel(ctx, p, pattern.invalidation, left, right, INVALIDATION, `Inv $${pattern.invalidation.toFixed(2)}`);
   if (!historical) drawFutureProjections(ctx, pattern, p, opts.lastTime, opts.lastClose, opts.interval);
   durationBracket(ctx, left, right, Math.max(28, p.height - 42), formationDurationLabel(pattern), phone);
-  if (!phone) {
-    for (const box of layoutCallouts(pattern, p)) calloutBox(ctx, box);
+  if (!phone && opts.showCallouts !== false) {
+    for (const box of layoutPatternCallouts(pattern, p, true)) calloutBox(ctx, box);
   }
   ctx.restore();
   if (!phone && opts.badges !== false && layout.badge) drawBadge(ctx, layout.badge);
 }
 
 /** Cup callout boxes for tests and phone detail checks. Desktop paint uses the same specs. */
-export function layoutCupHandleCallouts(pattern: ChartPattern, p: Projector): Array<{
+export function layoutCupHandleCallouts(
+  pattern: ChartPattern,
+  p: Projector,
+  showCallouts = true,
+): Array<{
   id: string;
   x: number;
   y: number;
@@ -751,7 +851,7 @@ export function layoutCupHandleCallouts(pattern: ChartPattern, p: Projector): Ar
   title: string;
   detail: string;
 }> {
-  return layoutCallouts(pattern, p).map((box) => ({
+  return layoutCallouts(pattern, p, showCallouts).map((box) => ({
     id: box.lines[0] ?? "callout",
     x: box.x,
     y: box.y,
@@ -772,6 +872,7 @@ function paintStraightFormation(
     interval?: ChartInterval;
     badges?: boolean;
     variant?: PatternPaintVariant;
+    showCallouts?: boolean;
   },
 ) {
   const pattern = layout.pattern;
@@ -834,8 +935,8 @@ function paintStraightFormation(
   const floor = lows.length ? Math.max(...lows) : p.height - 28;
   durationBracket(ctx, left, right, Math.min(p.height - 18, floor + 16), formationDurationLabel(pattern), phone);
 
-  if (!phone) {
-    for (const box of layoutCallouts(pattern, p)) calloutBox(ctx, box);
+  if (!phone && opts.showCallouts !== false) {
+    for (const box of layoutPatternCallouts(pattern, p, true)) calloutBox(ctx, box);
   }
   ctx.restore();
   if (!phone && opts.badges !== false && layout.badge) drawBadge(ctx, layout.badge);
@@ -852,6 +953,7 @@ export function paintPatterns(
     interval?: ChartInterval;
     badges?: boolean;
     variant?: PatternPaintVariant;
+    showCallouts?: boolean;
   } = {},
 ) {
   if (!patterns.length) return;

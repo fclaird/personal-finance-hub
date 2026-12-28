@@ -97,6 +97,24 @@ export function toggleMutedId(state: PatternMuteState, id: string): PatternMuteS
   return { ...state, ids };
 }
 
+export function mutePatternDetection(state: PatternMuteState, pattern: Pick<ChartPattern, "id" | "kind">): PatternMuteState {
+  if (state.ids.includes(pattern.id)) return state;
+  return { ...state, ids: [...state.ids, pattern.id] };
+}
+
+export function unmutePatternDetection(state: PatternMuteState, pattern: Pick<ChartPattern, "id" | "kind">): PatternMuteState {
+  const ids = state.ids.filter((item) => item !== pattern.id);
+  const kinds = state.kinds.filter((item) => item !== pattern.kind);
+  return { ...state, ids, kinds };
+}
+
+export function togglePatternDetectionMute(
+  state: PatternMuteState,
+  pattern: Pick<ChartPattern, "id" | "kind">,
+): PatternMuteState {
+  return patternIsMuted(pattern, state) ? unmutePatternDetection(state, pattern) : mutePatternDetection(state, pattern);
+}
+
 export function mutedPatternKindOptions(): Array<{ kind: PatternKind; label: string }> {
   return PATTERN_KINDS.map((kind) => ({ kind, label: patternLabel(kind) }));
 }

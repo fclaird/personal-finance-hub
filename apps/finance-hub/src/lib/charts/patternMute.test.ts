@@ -8,6 +8,7 @@ import {
   readPatternMuteState,
   toggleMutedId,
   toggleMutedKind,
+  togglePatternDetectionMute,
   visibleMutedAlerts,
   visibleMutedPatterns,
   writePatternMuteState,
@@ -57,5 +58,11 @@ describe("pattern mute state", () => {
       ["Flat Base"],
     );
     assert.equal(visibleMutedAlerts(alerts, { ...state, showMuted: true }).length, 2);
+  });
+
+  it("unmutes a detection even when its whole kind was muted", () => {
+    const kindMuted = toggleMutedKind(emptyPatternMuteState(), "flat-base");
+    const unmuted = togglePatternDetectionMute(kindMuted, { id: "flat-base:3:9", kind: "flat-base" });
+    assert.equal(patternIsMuted({ id: "flat-base:3:9", kind: "flat-base" }, unmuted), false);
   });
 });

@@ -11,6 +11,8 @@ export const PATTERN_MIN_SCORE = 0.78;
 /** Kept as an alias so older imports still see the shared high-confidence floor. */
 export const PATTERN_MIN_SCORE_CUP_HS = PATTERN_MIN_SCORE;
 export const PATTERN_MAX_RESULTS = 3;
+/** Chart stepper can cycle this many distinct interpretations, including cross-kind overlaps. */
+export const PATTERN_MAX_CANDIDATES = 8;
 /** Hard cap on linear cup depth after ATR% scaling. */
 export const CUP_MAX_DEPTH = 0.6;
 /** Close-based handle pullback hard cap. ATR% may tighten this, never loosen past 35%. */
@@ -457,15 +459,29 @@ export function patternVolatilityContext(
   };
 }
 
-export function detectChartPatterns(
+function stampPatternVol(pattern: ChartPattern, vol: PatternVolContext): ChartPattern {
+  return {
+    ...pattern,
+    volatilityScale: round4(vol.k),
+    atrPct: round4(vol.atrPct),
+  };
+}
+
+function rankPatternCandidates(patterns: readonly ChartPattern[]): ChartPattern[] {
+  return [...patterns].sort(
+    (a, b) => patternKeepRank(b) - patternKeepRank(a) || b.score - a.score || b.endIndex - a.endIndex,
+  );
+}
+
+function collectPatternDetection(
   candles: readonly ChartCandle[],
   interval: ChartInterval,
   options?: PatternDetectOptions,
-): ChartPattern[] {
-  if (!isPatternInterval(interval)) return [];
+): { complete: ChartPattern[]; developing: ChartPattern[]; vol: PatternVolContext } | null {
+  if (!isPatternInterval(interval)) return null;
   const bars = sanitizeCandles(candles);
   const minBars = interval === "1wk" ? 24 : 80;
-  if (bars.length < minBars) return [];
+  if (bars.length < minBars) return null;
 
   const vol = patternVolatilityContext(bars, interval, options);
   const atrs = wilderAtr(bars, PATTERN_ATR_PERIOD);
@@ -484,23 +500,52 @@ export function detectChartPatterns(
     (pattern) => clearsFamilyGate(pattern) && clearsShapeFirstFloor(pattern),
   );
   const developing = findDevelopingPatterns(bars, pivots, atrs, interval, vol).filter(
-    (pattern) => clearsFamilyGate(pattern) && clearsShapeFirstFloor(pattern) && !complete.some((other) => overlaps(pattern, other)),
+    (pattern) => clearsFamilyGate(pattern) && clearsShapeFirstFloor(pattern),
   );
-  const ranked = [...complete, ...developing];
-  const candidates = ranked.sort(
-    (a, b) => patternKeepRank(b) - patternKeepRank(a) || b.score - a.score || b.endIndex - a.endIndex,
-  );
+  return { complete, developing, vol };
+}
 
+function stampDetectedPattern(
+  pattern: ChartPattern,
+  vol: PatternVolContext,
+  interval: ChartInterval,
+  options?: PatternDetectOptions,
+): ChartPattern {
+  if (!isPatternInterval(interval)) return stampPatternVol(pattern, vol);
+  return stampCupHandleDailyDates(stampPatternVol(pattern, vol), interval, options?.dailyCandles);
+}
+
+export function detectChartPatterns(
+  candles: readonly ChartCandle[],
+  interval: ChartInterval,
+  options?: PatternDetectOptions,
+): ChartPattern[] {
+  const collected = collectPatternDetection(candles, interval, options);
+  if (!collected) return [];
+  const developing = collected.developing.filter(
+    (pattern) => !collected.complete.some((other) => overlaps(pattern, other)),
+  );
+  const candidates = rankPatternCandidates([...collected.complete, ...developing]);
   return pickNonOverlapping(candidates, PATTERN_MAX_RESULTS).map((pattern) =>
-    stampCupHandleDailyDates(
-      {
-        ...pattern,
-        volatilityScale: round4(vol.k),
-        atrPct: round4(vol.atrPct),
-      },
-      interval,
-      options?.dailyCandles,
-    ),
+    stampDetectedPattern(pattern, collected.vol, interval, options),
+  );
+}
+
+/**
+ * Distinct chart-stepper candidates. Same-kind overlapping duplicates collapse
+ * to the highest-ranked detection; overlapping interpretations of different
+ * kinds stay available so the chart can cycle them one at a time.
+ */
+export function detectChartPatternCandidates(
+  candles: readonly ChartCandle[],
+  interval: ChartInterval,
+  options?: PatternDetectOptions,
+): ChartPattern[] {
+  const collected = collectPatternDetection(candles, interval, options);
+  if (!collected) return [];
+  const ranked = rankPatternCandidates([...collected.complete, ...collected.developing]);
+  return pickDistinctPatternCandidates(ranked, PATTERN_MAX_CANDIDATES).map((pattern) =>
+    stampDetectedPattern(pattern, collected.vol, interval, options),
   );
 }
 
@@ -1530,6 +1575,17 @@ function pickNonOverlapping(patterns: readonly ChartPattern[], max: number): Cha
       }
       continue;
     }
+    kept.push(pattern);
+    if (kept.length >= max) break;
+  }
+  return kept;
+}
+
+/** Keep the highest-ranked detection per kind/span; preserve cross-kind overlaps. */
+export function pickDistinctPatternCandidates(patterns: readonly ChartPattern[], max: number): ChartPattern[] {
+  const kept: ChartPattern[] = [];
+  for (const pattern of patterns) {
+    if (kept.some((other) => other.kind === pattern.kind && overlaps(pattern, other))) continue;
     kept.push(pattern);
     if (kept.length >= max) break;
   }

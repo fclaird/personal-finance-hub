@@ -23,6 +23,7 @@ import { hitTestDrawings, paintBands, paintCloud, paintDrawings, paintExpiryLine
 import { paintBbeRibbon, paintChipDistribution, paintHvnRays, paintSqueezeZones } from "@/app/components/tvchart/paintHomily";
 import { paintEarningsMarkers, paintPivotBuyZone, paintRelativeStrength, paintSwingLabels } from "@/app/components/tvchart/paintMarketSurge";
 import { hitTestPatternLayouts, layoutPatternHits, paintPatterns, type PatternHitLayout } from "@/app/components/tvchart/paintPatterns";
+import { PatternChartReadout } from "@/app/components/tvchart/PatternChartReadout";
 import { PatternHoverCard } from "@/app/components/tvchart/PatternHoverCard";
 import {
   PATTERN_READOUT_HEIGHT,
@@ -130,6 +131,13 @@ type StageProps = {
   homilySqueeze: readonly SqueezeZone[];
   patterns: readonly ChartPattern[];
   patternsVisible: boolean;
+  patternIndex?: number;
+  patternCount?: number;
+  patternMuted?: boolean;
+  showCallouts?: boolean;
+  onPatternStep?: (delta: number) => void;
+  onTogglePatternMute?: () => void;
+  onToggleCallouts?: () => void;
   marketSurge?: {
     rs: readonly RsPoint[];
     swings: readonly SwingPivot[];
@@ -439,7 +447,7 @@ export function ChartStage(props: StageProps) {
     return () => {
       cancelScheduledGuideSync();
     };
-  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale, props.homilyGcand, props.profileVisible, props.marketSurge, props.patterns, props.patternsVisible]);
+  }, [ready, props.model, props.colors, props.settingsVisible, props.book, props.bookVisible, props.logScale, props.homilyGcand, props.profileVisible, props.marketSurge, props.patterns, props.patternsVisible, props.showCallouts]);
 
   useEffect(() => {
     const bag = bagRef.current;
@@ -519,6 +527,7 @@ export function ChartStage(props: StageProps) {
         lastTime: lastBar?.time,
         lastClose: lastBar?.close,
         interval: current.interval,
+        showCallouts: current.showCallouts !== false,
       });
     }
     if (current.profileVisible && current.profile) {
@@ -836,7 +845,7 @@ export function ChartStage(props: StageProps) {
       host.removeEventListener("pointerleave", onPatternLeave);
       host.removeEventListener("wheel", repaint);
     };
-  }, [ready, props.patternsVisible, props.patterns, cancelPatternHoverHide, schedulePatternHoverHide, patternHold]);
+  }, [ready, props.patternsVisible, props.patterns, props.showCallouts, cancelPatternHoverHide, schedulePatternHoverHide, patternHold]);
 
   return (
     <div
@@ -916,7 +925,7 @@ export function ChartStage(props: StageProps) {
             return (
               <div
                 data-pattern-readout
-                className="pointer-events-auto absolute z-20 max-w-[min(420px,70%)] cursor-grab truncate rounded border border-zinc-400 bg-[#131722]/95 px-2.5 py-1.5 text-sm text-zinc-100 active:cursor-grabbing"
+                className="pointer-events-auto absolute z-20 max-w-[min(640px,92%)] cursor-grab rounded border border-zinc-400 bg-[#131722]/95 px-2 py-1 text-sm text-zinc-100 active:cursor-grabbing"
                 style={{ left: placed.left, top: placed.top, maxWidth: readoutSize.width }}
                 onPointerDown={(event) => {
                   event.preventDefault();
@@ -963,7 +972,16 @@ export function ChartStage(props: StageProps) {
                   schedulePatternHoverHide();
                 }}
               >
-                {patternReadout(pattern)}
+                <PatternChartReadout
+                  text={patternReadout(pattern)}
+                  index={props.patternIndex ?? 0}
+                  count={props.patternCount ?? props.patterns.length}
+                  muted={Boolean(props.patternMuted)}
+                  bubblesHidden={props.showCallouts === false}
+                  onStep={(delta) => props.onPatternStep?.(delta)}
+                  onToggleMute={() => props.onTogglePatternMute?.()}
+                  onToggleBubbles={() => props.onToggleCallouts?.()}
+                />
               </div>
             );
           })()

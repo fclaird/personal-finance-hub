@@ -7,13 +7,16 @@ import {
   CUP_MAX_RIM_GAP,
   HS_MAX_NECK_SLOPE,
   HS_MAX_SHOULDER_GAP,
+  PATTERN_MAX_CANDIDATES,
   PATTERN_MAX_RESULTS,
   PATTERN_MIN_SCORE,
   PATTERN_MIN_SCORE_CUP_HS,
   atr14PctFromCandles,
   atrSwingPivots,
   cupMinLogPos,
+  detectChartPatternCandidates,
   detectChartPatterns,
+  pickDistinctPatternCandidates,
   isStraightEdgedPattern,
   parseChartPatterns,
   patternReadout,
@@ -627,6 +630,48 @@ describe("strict noise gate", () => {
       assert.deepEqual(detectChartPatterns(randomWalk(240, seed), "1d"), [], `seed ${seed}`);
     }
     assert.deepEqual(detectChartPatterns(randomWalk(80, 42), "1wk"), []);
+  });
+
+  it("keeps cross-kind overlaps in the chart candidate list and still caps alert scans", () => {
+    const triangle = {
+      id: "ascending-triangle:10:80",
+      kind: "ascending-triangle" as const,
+      status: "forming" as const,
+      score: 0.81,
+      confidence: "high" as const,
+      interval: "1d" as const,
+      pivots: [],
+      contour: [],
+      neckline: { start: { time: "2024-01-01", price: 100 }, end: { time: "2024-03-01", price: 100 }, slope: 0 },
+      breakout: 100,
+      invalidation: 92,
+      target: 122,
+      targetPct: 22,
+      targetReached: false,
+      targetReachedTime: null,
+      invalidatedAfter: false,
+      invalidatedTime: null,
+      freshSignal: false,
+      barsSinceTrigger: null,
+      volumeNote: null,
+      startIndex: 10,
+      endIndex: 80,
+      startTime: "2024-01-01",
+      endTime: "2024-03-01",
+    };
+    const cup = { ...triangle, id: "cup-handle:12:78", kind: "cup-handle" as const, score: 0.88, startIndex: 12, endIndex: 78 };
+    const dup = { ...triangle, id: "ascending-triangle:11:79", score: 0.74, startIndex: 11, endIndex: 79 };
+    const picked = pickDistinctPatternCandidates([cup, triangle, dup], PATTERN_MAX_CANDIDATES);
+    assert.deepEqual(
+      picked.map((row) => row.id),
+      ["cup-handle:12:78", "ascending-triangle:10:80"],
+    );
+    const mixed = cupHandleFixture({ breakout: true }).concat(
+      doubleFixture({ breakout: true }).map((bar, i) => ({ ...bar, time: isoDay(400 + i) })),
+    );
+    assert.ok(detectChartPatterns(mixed, "1d").length <= PATTERN_MAX_RESULTS);
+    assert.ok(detectChartPatternCandidates(triangleFixture(), "1d").length <= PATTERN_MAX_CANDIDATES);
+    assert.equal(PATTERN_MAX_CANDIDATES, 8);
   });
 
   it("never returns more than three patterns and keeps strict non-overlap", () => {
