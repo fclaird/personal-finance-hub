@@ -1,7 +1,7 @@
 /**
  * Chart Patterns v2: triangles / VCP coils, flags, and flat bases.
  * Geometry is measured in log-price space. Results reuse the v1 ChartPattern
- * lifecycle, 0.78 score floor, and JSON model.
+ * lifecycle and JSON model. Secondary thresholds become shape flags.
  */
 
 import type { ChartCandle } from "@/lib/charts/types";
@@ -41,6 +41,7 @@ export type PatternV2Engine = {
     drawStyle?: "smooth" | "straight";
     boundaries?: PatternPoint[][];
     contractionArc?: PatternPoint[];
+    shapeFlags?: string[];
   }) => ChartPattern;
   volumeCheck: (
     bars: readonly ChartCandle[],
@@ -288,6 +289,26 @@ function formingStale(interval: PatternInterval, bars: number, completeIndex: nu
   return bars - 1 - completeIndex > (interval === "1wk" ? 8 : 28);
 }
 
+function staleFlag(interval: PatternInterval, bars: number, completeIndex: number): string | null {
+  if (!formingStale(interval, bars, completeIndex)) return null;
+  const age = bars - 1 - completeIndex;
+  const weeks = interval === "1wk" ? age : Math.max(1, Math.round(age / 5));
+  return `Stale: ${weeks} weeks since completion`;
+}
+
+function volumeFlags(volume: { confirmed: boolean }): string[] {
+  return volume.confirmed ? [] : ["Volume not confirmed"];
+}
+
+function uniqueFlags(flags: readonly (string | null | undefined)[]): string[] {
+  const out: string[] = [];
+  for (const flag of flags) {
+    if (!flag || out.includes(flag)) continue;
+    out.push(flag);
+  }
+  return out;
+}
+
 function lookbackOf(interval: PatternInterval): number {
   return interval === "1wk" ? 72 : 220;
 }
@@ -453,7 +474,11 @@ function findTriangles(
             triggerIndex = null;
             status = "forming";
           }
-          if (triggerIndex == null && status === "forming" && formingStale(interval, bars.length, complete)) continue;
+          const soft: Array<string | null> = [];
+          if (triggerIndex == null && status === "forming") {
+            const stale = staleFlag(interval, bars.length, complete);
+            if (stale) soft.push(stale);
+          }
 
           const height = priceOn(upper, rangeStart) - priceOn(lower, rangeStart);
           const target =
@@ -465,7 +490,8 @@ function findTriangles(
             baseTo: Math.round((start + complete) / 2),
             breakoutIndex: triggerIndex,
           });
-          if (!volume.confirmed) continue;
+          soft.push(...volumeFlags(volume));
+          const flags = uniqueFlags(soft);
 
           const topTouches = Math.max(countTouches(windowHighs, upper, TOUCH_LOG), barTouches(bars, start, complete, upper, "high", TOUCH_LOG));
           const lowTouches = Math.max(countTouches(windowLows, lower, TOUCH_LOG), barTouches(bars, start, complete, lower, "low", TOUCH_LOG));
@@ -479,7 +505,6 @@ function findTriangles(
           );
           const recency = engine.recencyScore(bars.length, complete, lookback);
           const score = engine.composeScore(geometry, volume.score, recency);
-          if (score < engine.patternMinScore()) continue;
 
           const upperFrom = kind === "descending-triangle" || kind === "symmetrical-triangle" ? leftHigh.index : start;
           const lowerFrom = kind === "ascending-triangle" || kind === "symmetrical-triangle" ? leftLow.index : start;
@@ -487,20 +512,7 @@ function findTriangles(
           const lowerLine = sampleStraight(bars, lowerFrom, last, lower);
           const contractionArc =
             kind === "symmetrical-triangle"
-              ? engine.uniqueTimes(
-                  coilPivots.flatMap((pivot, index) => {
-                    const next = coilPivots[index + 1];
-                    if (!next) return [{ time: pivot.time, price: pivot.price }];
-                    return engine.sampleLogArc(
-                      bars,
-                      pivot.index,
-                      pivot.price,
-                      next.index,
-                      next.price,
-                      Math.max(4, Math.round((next.index - pivot.index) / 3)),
-                    );
-                  }),
-                )
+              ? engine.uniqueTimes(coilPivots.map((pivot) => ({ time: pivot.time, price: pivot.price })))
               : undefined;
           const contour = engine.uniqueTimes([...upperLine, ...lowerLine, ...(contractionArc ?? [])]);
           const neckPrice = direction === "bearish" ? supportNow : resistNow;
@@ -533,6 +545,7 @@ function findTriangles(
               drawStyle: "straight",
               boundaries: [upperLine, lowerLine],
               contractionArc,
+              shapeFlags: flags,
             }),
           );
         }
@@ -633,7 +646,11 @@ function findFlags(
           : bars[last]!.close < supportNow
             ? "triggered"
             : "forming";
-        if (triggerIndex == null && status === "forming" && formingStale(interval, bars.length, flagEnd)) continue;
+        const soft: Array<string | null> = [];
+        if (triggerIndex == null && status === "forming") {
+          const stale = staleFlag(interval, bars.length, flagEnd);
+          if (stale) soft.push(stale);
+        }
 
         const breakout = bull ? resistNow : supportNow;
         const invalidation = bull ? lowerLow.price : upperHigh.price;
@@ -646,7 +663,8 @@ function findFlags(
           baseTo: poleTo.index,
           breakoutIndex: triggerIndex,
         });
-        if (!volume.confirmed) continue;
+        soft.push(...volumeFlags(volume));
+        const flags = uniqueFlags(soft);
 
         const atr = atrs[flagEnd] ?? engine.firstFinite(atrs) ?? 0;
         if (poleHeight < Math.max(atr * 2.2, poleFrom.price * 0.08)) continue;
@@ -659,7 +677,6 @@ function findFlags(
           0.1 * (flagVol <= poleVol * 0.75 ? 1 : 0.7);
         const recency = engine.recencyScore(bars.length, flagEnd, lookback);
         const score = engine.composeScore(geometry, volume.score, recency);
-        if (score < engine.patternMinScore()) continue;
 
         const upperLine = sampleStraight(bars, flagStart, last, upper);
         const lowerLine = sampleStraight(bars, flagStart, last, lower);
@@ -701,6 +718,7 @@ function findFlags(
             direction: bull ? "bullish" : "bearish",
             drawStyle: "straight",
             boundaries: [poleLine, upperLine, lowerLine],
+            shapeFlags: flags,
           }),
         );
       }
@@ -799,7 +817,11 @@ function findFlatBases(
         triggerIndex = null;
         status = "forming";
       }
-      if (triggerIndex == null && status === "forming" && formingStale(interval, bars.length, complete)) continue;
+      const soft: Array<string | null> = [];
+      if (triggerIndex == null && status === "forming") {
+        const stale = staleFlag(interval, bars.length, complete);
+        if (stale) soft.push(stale);
+      }
 
       const height = high.price - low.price;
       const target = direction === "bearish" ? breakout - height : breakout + height;
@@ -810,7 +832,8 @@ function findFlatBases(
         baseTo: start,
         breakoutIndex: triggerIndex,
       });
-      if (!volume.confirmed) continue;
+      soft.push(...volumeFlags(volume));
+      const flags = uniqueFlags(soft);
 
       const atr = atrs[complete] ?? engine.firstFinite(atrs) ?? 0;
       if (height < Math.max(atr * 1.1, low.price * 0.035)) continue;
@@ -823,7 +846,6 @@ function findFlatBases(
         0.1 * clamp01((complete - start) / maxSpan);
       const recency = engine.recencyScore(bars.length, complete, lookback);
       const score = engine.composeScore(geometry, volume.score, recency);
-      if (score < engine.patternMinScore()) continue;
 
       const upperLine = sampleStraight(bars, start, last, upper);
       const lowerLine = sampleStraight(bars, start, last, lower);
@@ -859,6 +881,7 @@ function findFlatBases(
           direction,
           drawStyle: "straight",
           boundaries: [upperLine, lowerLine],
+          shapeFlags: flags,
         }),
       );
     }

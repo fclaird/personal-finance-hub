@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { layoutCupHandleCallouts, patternFutureProjection } from "@/app/components/tvchart/paintPatterns";
+import {
+  clampCalloutBoxes,
+  formationDurationLabel,
+  measureCalloutBox,
+  patternCalloutSpecs,
+  patternFutureProjection,
+} from "@/app/components/tvchart/paintPatterns";
 import type { ChartPattern } from "@/lib/charts/patterns";
-import type { Projector } from "@/app/components/tvchart/paintOverlay";
 
 function stub(status: ChartPattern["status"], extra: Partial<ChartPattern> = {}): ChartPattern {
   return {
@@ -57,8 +62,39 @@ describe("pattern future projections", () => {
   });
 });
 
-describe("cup and handle callouts", () => {
-  it("places four gold callout boxes inside the chart stage", () => {
+describe("Danny-style shared drawing helpers", () => {
+  it("builds gold callout specs for a double bottom and clamps colliding boxes", () => {
+    const pattern = stub("forming", {
+      kind: "double-bottom",
+      pivots: [
+        { index: 10, time: "2024-01-10", price: 88, kind: "low" },
+        { index: 22, time: "2024-01-22", price: 100, kind: "high" },
+        { index: 34, time: "2024-02-03", price: 88.4, kind: "low" },
+      ],
+    });
+    const specs = patternCalloutSpecs(pattern);
+    assert.deepEqual(
+      specs.map((spec) => spec.lines[0]),
+      ["Extreme 1", "Peak / Neckline", "Extreme 2"],
+    );
+    assert.match(specs[1]!.lines.join(" "), /Depth /);
+    const size = measureCalloutBox(specs[0]!.lines);
+    const clamped = clampCalloutBoxes(
+      [
+        { x: -20, y: -10, width: size.width, height: size.height, lines: specs[0]!.lines },
+        { x: -16, y: -8, width: size.width, height: size.height, lines: specs[1]!.lines },
+      ],
+      { width: 320, height: 240 },
+    );
+    assert.ok(clamped[0]!.x >= 6 && clamped[0]!.y >= 6);
+    assert.ok(clamped[1]!.y >= clamped[0]!.y + clamped[0]!.height || clamped[1]!.x !== clamped[0]!.x);
+  });
+
+  it("labels formation duration from the detected span", () => {
+    assert.match(formationDurationLabel(stub("forming")), /Formation: ~\d+ wk · 2024-01-01 – 2024-03-01/);
+  });
+
+  it("builds four Cup & Handle callouts with depth, pullback, and the stored duration label", () => {
     const pattern = stub("forming", {
       pivots: [
         { index: 10, time: "2025-09-15", price: 86.65, kind: "high" },
@@ -80,31 +116,14 @@ describe("cup and handle callouts", () => {
         notes: ["Cup depth 53.7% is stretched versus a textbook 12–35% base."],
       },
     });
-    const projector: Projector = {
-      width: 900,
-      height: 520,
-      plotWidth: 820,
-      x: (time) => {
-        const order = ["2025-09-15", "2026-02-23", "2026-10-26", "2026-11-16"];
-        const idx = order.indexOf(String(time));
-        return idx < 0 ? 40 : 80 + idx * 160;
-      },
-      y: (price) => 480 - price * 3.2,
-    };
-    const boxes = layoutCupHandleCallouts(pattern, projector);
-    assert.equal(boxes.length, 4);
+    const specs = patternCalloutSpecs(pattern);
     assert.deepEqual(
-      boxes.map((box) => box.title),
+      specs.map((spec) => spec.lines[0]),
       ["Left rim", "Cup low", "Right rim", "Handle low"],
     );
-    assert.match(boxes[0]!.detail, /Sep 18, 2025/);
-    assert.match(boxes[1]!.detail, /53\.7%/);
-    assert.match(boxes[3]!.detail, /13\.7%/);
-    for (const box of boxes) {
-      assert.ok(box.x >= 8);
-      assert.ok(box.x + box.width <= 820);
-      assert.ok(box.y >= 8);
-      assert.ok(box.y + box.height <= 520 - 20);
-    }
+    assert.match(specs[0]!.lines.join(" "), /2025-09-18/);
+    assert.match(specs[1]!.lines.join(" "), /53\.7%/);
+    assert.match(specs[3]!.lines.join(" "), /13\.7%/);
+    assert.match(formationDurationLabel(pattern), /Base forming: ~15 months/);
   });
 });

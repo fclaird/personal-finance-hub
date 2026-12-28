@@ -119,11 +119,20 @@ export function PatternHoverCard({
           {pattern.invalidatedAfter ? "Broke Inv" : pattern.targetReached ? "Target Hit" : card.status}
         </span>
       </div>
-      <div className="mt-1 text-xs uppercase tracking-wide text-zinc-300">Pattern Fit {card.fit}</div>
+      <div className="mt-1 text-xs uppercase tracking-wide text-zinc-300">Shape Fit {card.fit}</div>
+      {card.shapeFlags.length > 0 ? (
+        <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-5 text-amber-200">
+          {card.shapeFlags.map((flag) => (
+            <li key={flag}>{flag}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-xs leading-5 text-zinc-300">No secondary shape flags.</p>
+      )}
       {card.historical ? <p className="mt-2 leading-5 text-amber-200">{card.historical}</p> : null}
       <Section title="Why it drew this" body={card.why} />
       <Section title="What it expects" body={card.expects} />
-      <Section title="Reliability / Pattern Fit" body={card.reliability} />
+      <Section title="Reliability / Shape Fit" body={card.reliability} />
       <p className="mt-2 leading-5 text-zinc-300">{card.fitNote}</p>
     </div>
   );

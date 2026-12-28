@@ -41,6 +41,8 @@ export type PatternHelpCard = {
   fitNote: string;
   historical: string | null;
   badge: string;
+  shapeFlags: string[];
+  callouts: string[];
 };
 
 const BIAS: Record<PatternKind, PatternBias> = {
@@ -445,6 +447,71 @@ export function dismissPatternAlert(id: string): void {
   for (const listener of dismissListeners) listener();
 }
 
+export function patternShapeFlagLines(pattern: Pick<ChartPattern, "shapeFlags">): string[] {
+  return (pattern.shapeFlags ?? []).filter((flag) => flag.trim().length > 0);
+}
+
+export function patternCalloutLines(pattern: ChartPattern): string[] {
+  if (pattern.kind === "double-bottom" || pattern.kind === "double-top") {
+    const first = pattern.pivots[0];
+    const neck = pattern.pivots[1];
+    const second = pattern.pivots[2];
+    const peak =
+      first && second
+        ? pattern.kind === "double-bottom"
+          ? Math.min(first.price, second.price)
+          : Math.max(first.price, second.price)
+        : first?.price;
+    const depth = peak && neck && peak > 0 ? `${((Math.abs(peak - neck.price) / peak) * 100).toFixed(1)}%` : null;
+    return [
+      first ? `Extreme 1 ${pivotText(first)}` : null,
+      neck ? `${pattern.kind === "double-bottom" ? "Peak / Neckline" : "Trough / Neckline"} ${pivotText(neck)}${depth ? ` · depth ${depth}` : ""}` : null,
+      second ? `Extreme 2 ${pivotText(second)}` : null,
+    ].filter((line): line is string => Boolean(line));
+  }
+  if (pattern.kind === "head-shoulders" || pattern.kind === "inverse-head-shoulders") {
+    return [
+      pattern.pivots[0] ? `Left Shoulder ${pivotText(pattern.pivots[0])}` : null,
+      pattern.pivots[2] ? `Head ${pivotText(pattern.pivots[2])}` : null,
+      pattern.pivots[4] ? `Right Shoulder ${pivotText(pattern.pivots[4])}` : null,
+      `Neckline ${pivotText(pattern.pivots[1], pattern.neckline.start.price, pattern.neckline.start.time)}`,
+    ].filter((line): line is string => Boolean(line));
+  }
+  if (
+    pattern.kind === "ascending-triangle" ||
+    pattern.kind === "descending-triangle" ||
+    pattern.kind === "symmetrical-triangle"
+  ) {
+    const highs = pattern.pivots.filter((pivot) => pivot.kind === "high");
+    const lows = pattern.pivots.filter((pivot) => pivot.kind === "low");
+    return [
+      highs[0] ? `First resistance ${pivotText(highs[0])}` : null,
+      highs[highs.length - 1] ? `Last resistance ${pivotText(highs[highs.length - 1])}` : null,
+      lows[0] ? `First support ${pivotText(lows[0])}` : null,
+      lows[lows.length - 1] ? `Last support ${pivotText(lows[lows.length - 1])}` : null,
+    ].filter((line): line is string => Boolean(line));
+  }
+  if (pattern.kind === "bull-flag" || pattern.kind === "bear-flag") {
+    return [
+      pattern.pivots[0] ? `Pole start ${pivotText(pattern.pivots[0])}` : null,
+      pattern.pivots[1] ? `${pattern.kind === "bull-flag" ? "Pole top" : "Pole bottom"} ${pivotText(pattern.pivots[1])}` : null,
+      pattern.pivots[2] ? `Flag high ${pivotText(pattern.pivots[2])}` : null,
+      pattern.pivots[3] ? `Flag low ${pivotText(pattern.pivots[3])}` : null,
+    ].filter((line): line is string => Boolean(line));
+  }
+  if (pattern.kind === "flat-base") {
+    const high = pattern.pivots.find((pivot) => pivot.kind === "high") ?? pattern.pivots[0];
+    const low = pattern.pivots.find((pivot) => pivot.kind === "low") ?? pattern.pivots[1];
+    return [
+      high ? `Ceiling ${pivotText(high)}` : null,
+      low ? `Floor ${pivotText(low)}` : null,
+      pattern.pivots[0] ? `First touch ${pivotText(pattern.pivots[0])}` : null,
+      pattern.pivots[pattern.pivots.length - 1] ? `Last touch ${pivotText(pattern.pivots[pattern.pivots.length - 1])}` : null,
+    ].filter((line): line is string => Boolean(line));
+  }
+  return pattern.pivots.map((pivot, index) => `Pivot ${index + 1} ${pivotText(pivot)}`);
+}
+
 export function patternHelpCard(pattern: ChartPattern): PatternHelpCard {
   return {
     title: patternHelpTitle(pattern.kind, pattern),
@@ -458,6 +525,8 @@ export function patternHelpCard(pattern: ChartPattern): PatternHelpCard {
     fitNote: PATTERN_FIT_DISCLAIMER,
     historical: patternHistoricalNote(pattern),
     badge: patternBadgeLabel(pattern),
+    shapeFlags: patternShapeFlagLines(pattern),
+    callouts: patternCalloutLines(pattern),
   };
 }
 

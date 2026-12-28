@@ -37,6 +37,16 @@ import {
 } from "@/lib/phoneCharts/protocol";
 import { PatternAlertCard } from "./PatternAlertCard";
 import {
+  emptyPatternMuteState,
+  mutedPatternKindOptions,
+  readPatternMuteState,
+  toggleMutedKind,
+  visibleMutedAlerts,
+  writePatternMuteState,
+  type PatternMuteState,
+} from "@/lib/charts/patternMute";
+import { type PatternKind } from "@/lib/charts/patterns";
+import {
   closePhonePatternAlert,
   dismissPhonePatternAlertToday,
   phoneAlertFlashBySymbol,
@@ -136,6 +146,10 @@ export function App() {
   const [performance, setPerformance] = useState<PhonePerformance | null>(null);
   const [patternAlerts, setPatternAlerts] = useState<PhonePatternAlert[]>([]);
   const [alertTick, setAlertTick] = useState(0);
+  const [muteState, setMuteState] = useState<PatternMuteState>(() =>
+    typeof window === "undefined" ? emptyPatternMuteState() : readPatternMuteState(storage),
+  );
+  const [muteOpen, setMuteOpen] = useState(false);
   const [screen, setScreen] = useState<PhoneScreen>(() => readPhoneScreen(storage));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [cloudMode, setCloudMode] = useState<PhoneCloudMode>(() =>
@@ -181,9 +195,14 @@ export function App() {
   }, []);
 
   const book = useMemo(() => sortBookBySize(snapshot?.book ?? []), [snapshot]);
-  const liveAlerts = useMemo(
+  const unmutedAlerts = useMemo(
     () => visiblePhonePatternAlerts(patternAlerts, storage),
     [patternAlerts, storage, alertTick],
+  );
+  const liveAlerts = useMemo(() => visibleMutedAlerts(unmutedAlerts, muteState), [unmutedAlerts, muteState]);
+  const mutedAlerts = useMemo(
+    () => unmutedAlerts.filter((alert) => !liveAlerts.some((live) => live.patternId === alert.patternId)),
+    [unmutedAlerts, liveAlerts],
   );
   const chartAlerts = useMemo(() => phoneAlertsForSymbol(liveAlerts, symbol), [liveAlerts, symbol]);
   const alertFlash = useMemo(() => phoneAlertFlashBySymbol(liveAlerts), [liveAlerts]);
@@ -617,7 +636,16 @@ export function App() {
           refreshKey={liveGen}
           onDrawerOpen={setDrawerOpen}
           alerts={liveAlerts}
+          mutedAlerts={mutedAlerts}
+          showMuted={muteState.showMuted}
           alertFlash={alertFlash}
+          onToggleShowMuted={() => {
+            const next = { ...muteState, showMuted: !muteState.showMuted };
+            writePatternMuteState(storage, next);
+            setMuteState(next);
+            setAlertTick((tick) => tick + 1);
+          }}
+          onOpenMutePopup={() => setMuteOpen(true)}
           onPickSymbol={(next) => pickSymbol(next)}
           onPickAlert={(alert) => {
             pickSymbol(alert.symbol, "book", false);
@@ -667,6 +695,7 @@ export function App() {
             volOn={volOn}
             strikesOn={strikesOn}
             patternsOn={patternsOn}
+            muteTick={alertTick}
           />
         ) : (
           <div className="empty">{ready && chart && chart.source === "none" ? "No candles for this symbol." : ""}</div>
@@ -750,7 +779,16 @@ export function App() {
           now={now}
           tab={tab}
           alerts={liveAlerts}
+          mutedAlerts={mutedAlerts}
+          showMuted={muteState.showMuted}
           alertFlash={alertFlash}
+          onToggleShowMuted={() => {
+            const next = { ...muteState, showMuted: !muteState.showMuted };
+            writePatternMuteState(storage, next);
+            setMuteState(next);
+            setAlertTick((tick) => tick + 1);
+          }}
+          onOpenMutePopup={() => setMuteOpen(true)}
           onTab={pickTab}
           onPick={pickSymbol}
           onPickAlert={(alert) => {
@@ -766,6 +804,17 @@ export function App() {
       ) : null}
       {picker === "timeframe" ? (
         <TimeframeSheet interval={interval} onPick={pickInterval} onClose={() => setPicker(null)} />
+      ) : null}
+      {muteOpen ? (
+        <PhoneMuteSheet
+          state={muteState}
+          onChange={(next) => {
+            writePatternMuteState(storage, next);
+            setMuteState(next);
+            setAlertTick((tick) => tick + 1);
+          }}
+          onClose={() => setMuteOpen(false)}
+        />
       ) : null}
       {picker === "views" ? (
         <ViewsSheet
@@ -787,10 +836,14 @@ function TickerSheet({
   now,
   tab,
   alerts,
+  mutedAlerts = [],
+  showMuted = false,
   alertFlash,
   onTab,
   onPick,
   onPickAlert,
+  onToggleShowMuted,
+  onOpenMutePopup,
   onClose,
 }: {
   book: string[];
@@ -800,10 +853,14 @@ function TickerSheet({
   now: Date;
   tab: ListTab;
   alerts: PhonePatternAlert[];
+  mutedAlerts?: PhonePatternAlert[];
+  showMuted?: boolean;
   alertFlash: Record<string, "bullish" | "bearish" | "neutral">;
   onTab: (next: ListTab) => void;
   onPick: (symbol: string, list: ListTab) => void;
   onPickAlert: (alert: PhonePatternAlert) => void;
+  onToggleShowMuted?: () => void;
+  onOpenMutePopup?: () => void;
   onClose: () => void;
 }) {
   return (
@@ -834,29 +891,49 @@ function TickerSheet({
         <div className="picker-list">
           <TickerGroup title="Book" names={book} list="book" symbol={symbol} quotes={quotes} now={now} alertFlash={alertFlash} onPick={onPick} />
           <TickerGroup title="Watchlist" names={watchlist} list="watchlist" symbol={symbol} quotes={quotes} now={now} alertFlash={alertFlash} onPick={onPick} />
-          {alerts.length > 0 ? (
-            <section className="picker-group" data-testid="pattern-alerts">
-              <h2>Alerts</h2>
-              {alerts.map((alert) => {
-                const tone = alertFlash[alert.symbol.trim().toUpperCase()] ?? "neutral";
-                return (
+          <section className="picker-group" data-testid="pattern-alerts">
+            <h2>Alerts</h2>
+            {alerts.length === 0 ? <p className="picker-empty">No live pattern alerts</p> : null}
+            {alerts.map((alert) => {
+              const tone = alertFlash[alert.symbol.trim().toUpperCase()] ?? "neutral";
+              return (
+                <button
+                  key={alert.patternId}
+                  type="button"
+                  className={`picker-row alert-row ${tone}`}
+                  data-testid={`alert-${alert.symbol}`}
+                  onClick={() => onPickAlert(alert)}
+                >
+                  <span className="alert-label">
+                    <span className={`pattern-alert-flash alert-dot ${tone}`} aria-hidden="true" />
+                    {alert.symbol} · {alert.formation}
+                  </span>
+                  <span className="meta">{alert.interval === "1wk" ? "Weekly" : "Daily"}</span>
+                </button>
+              );
+            })}
+            {showMuted
+              ? mutedAlerts.map((alert) => (
                   <button
-                    key={alert.patternId}
+                    key={`muted-${alert.patternId}`}
                     type="button"
-                    className={`picker-row alert-row ${tone}`}
-                    data-testid={`alert-${alert.symbol}`}
+                    className="picker-row"
                     onClick={() => onPickAlert(alert)}
                   >
                     <span className="alert-label">
-                      <span className={`pattern-alert-flash alert-dot ${tone}`} aria-hidden="true" />
                       {alert.symbol} · {alert.formation}
                     </span>
-                    <span className="meta">{alert.interval === "1wk" ? "Weekly" : "Daily"}</span>
+                    <span className="meta">Muted</span>
                   </button>
-                );
-              })}
-            </section>
-          ) : null}
+                ))
+              : null}
+            <button type="button" className="picker-row" data-testid="pattern-show-muted" onClick={() => onToggleShowMuted?.()}>
+              <span>{showMuted ? "Hide muted patterns" : "Show muted patterns"}</span>
+            </button>
+            <button type="button" className="picker-row" data-testid="pattern-mute-manage" onClick={() => onOpenMutePopup?.()}>
+              <span>Manage muted patterns</span>
+            </button>
+          </section>
           {book.length === 0 && watchlist.length === 0 ? <p className="picker-empty">No tickers yet.</p> : null}
         </div>
       </div>
@@ -969,6 +1046,42 @@ function ViewsSheet({
               >
                 <span>{item.label}</span>
                 <span className="meta">{on ? "On" : "Off"} · {item.detail}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PhoneMuteSheet({
+  state,
+  onChange,
+  onClose,
+}: {
+  state: PatternMuteState;
+  onChange: (next: PatternMuteState) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="picker-back" data-testid="pattern-mute-popup" onClick={onClose}>
+      <div className="picker-sheet" role="dialog" aria-modal="true" aria-label="Mute patterns" onClick={(event) => event.stopPropagation()}>
+        <div className="picker-head">
+          <strong>Mute patterns</strong>
+        </div>
+        <div className="picker-list">
+          {mutedPatternKindOptions().map((row) => {
+            const muted = state.kinds.includes(row.kind);
+            return (
+              <button
+                key={row.kind}
+                type="button"
+                className={muted ? "picker-row on" : "picker-row"}
+                onClick={() => onChange(toggleMutedKind(state, row.kind as PatternKind))}
+              >
+                <span>{row.label}</span>
+                <span className="meta">{muted ? "Muted" : "Shown"}</span>
               </button>
             );
           })}

@@ -48,10 +48,14 @@ export function BriefScreen({
   drawerOpen,
   refreshKey = 0,
   alerts = [],
+  mutedAlerts = [],
+  showMuted = false,
   alertFlash = {},
   onDrawerOpen,
   onPickSymbol,
   onPickAlert,
+  onToggleShowMuted,
+  onOpenMutePopup,
   onOpenChart,
 }: {
   snapshot: PhoneSnapshot | null;
@@ -62,10 +66,14 @@ export function BriefScreen({
   drawerOpen: boolean;
   refreshKey?: number;
   alerts?: readonly PhonePatternAlert[];
+  mutedAlerts?: readonly PhonePatternAlert[];
+  showMuted?: boolean;
   alertFlash?: Record<string, "bullish" | "bearish" | "neutral">;
   onDrawerOpen: (open: boolean) => void;
   onPickSymbol: (symbol: string) => void;
   onPickAlert?: (alert: PhonePatternAlert) => void;
+  onToggleShowMuted?: () => void;
+  onOpenMutePopup?: () => void;
   onOpenChart: () => void;
 }) {
   const [period, setPeriod] = useState<PhonePerfPeriod>("1D");
@@ -262,10 +270,10 @@ export function BriefScreen({
           )}
         </section>
 
-        {alerts.length > 0 ? (
-          <section className="tape" data-testid="pattern-alerts">
+        <section className="tape" data-testid="pattern-alerts">
             <h2>Alerts</h2>
             <div className="tape-list">
+              {alerts.length === 0 ? <p className="picker-empty">No live pattern alerts</p> : null}
               {alerts.map((alert) => {
                 const tone =
                   alert.direction === "neutral"
@@ -296,9 +304,34 @@ export function BriefScreen({
                   </button>
                 );
               })}
+              {showMuted
+                ? mutedAlerts.map((alert) => (
+                    <button
+                      key={`muted-${alert.patternId}`}
+                      type="button"
+                      className="tape-row"
+                      onClick={() => {
+                        if (onPickAlert) onPickAlert(alert);
+                        else {
+                          onPickSymbol(alert.symbol);
+                          onOpenChart();
+                        }
+                      }}
+                    >
+                      <span className="tape-sym">{alert.symbol}</span>
+                      <span className="tape-bucket">{alert.formation}</span>
+                      <span className="tape-chg">Muted</span>
+                    </button>
+                  ))
+                : null}
+              <button type="button" className="tape-row" data-testid="pattern-show-muted" onClick={() => onToggleShowMuted?.()}>
+                <span className="tape-sym">{showMuted ? "Hide muted patterns" : "Show muted patterns"}</span>
+              </button>
+              <button type="button" className="tape-row" data-testid="pattern-mute-manage" onClick={() => onOpenMutePopup?.()}>
+                <span className="tape-sym">Manage muted patterns</span>
+              </button>
             </div>
           </section>
-        ) : null}
       </div>
 
       {drawerOpen && symbol ? (

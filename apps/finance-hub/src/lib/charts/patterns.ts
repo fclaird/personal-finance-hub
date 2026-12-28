@@ -10,7 +10,7 @@ import { findV2Patterns, type PatternV2Engine } from "@/lib/charts/patternsV2";
 export const PATTERN_MIN_SCORE = 0.78;
 /** Kept as an alias so older imports still see the shared high-confidence floor. */
 export const PATTERN_MIN_SCORE_CUP_HS = PATTERN_MIN_SCORE;
-export const PATTERN_MAX_RESULTS = 2;
+export const PATTERN_MAX_RESULTS = 3;
 /** Hard cap on linear cup depth after ATR% scaling. */
 export const CUP_MAX_DEPTH = 0.6;
 /** Close-based handle pullback hard cap. ATR% may tighten this, never loosen past 35%. */
@@ -44,9 +44,9 @@ export const PATTERN_FRESH_BARS_1D = 5;
 export const PATTERN_FRESH_BARS_1WK = 2;
 /**
  * Cached `chart_pattern_state` rows store this version. Bump when a payload
- * change (such as Cup & Handle decision metadata or shape-first cup scoring) must force a rescan.
+ * change (such as Cup & Handle decision metadata, shape-first flags, or a third kept formation) must force a rescan.
  */
-export const PATTERN_DETECTOR_VERSION = 4;
+export const PATTERN_DETECTOR_VERSION = 5;
 /** Structural cup-depth floor. Textbook O'Neil bases start near 12%; quieter cups can be a bit shallower. */
 export const CUP_STRUCTURAL_MIN_DEPTH = 0.08;
 /** Structural cup-depth ceiling. High-beta weekly bases may run past 60%; 70%+ is no longer a cup. */
@@ -176,6 +176,8 @@ export type ChartPattern = {
   atrPct?: number;
   /** Cup & Handle decision metadata: rims, cup low, handle, duration, textbook-vs-stretched notes. */
   cupHandle?: CupHandleMeta;
+  /** Human-readable secondary-gate notes. Structural geometry still had to pass. */
+  shapeFlags?: string[];
 };
 
 export type PatternDetectOptions = {
@@ -319,10 +321,50 @@ export function confidenceTier(score: number, kind?: PatternKind): PatternConfid
 }
 
 function clearsFamilyGate(pattern: Pick<ChartPattern, "kind" | "score" | "confidence">): boolean {
-  return pattern.score >= patternMinScore() && pattern.confidence === "high";
+  if (pattern.kind === "cup-handle") {
+    return pattern.score >= patternMinScore() && pattern.confidence === "high";
+  }
+  return Number.isFinite(pattern.score);
 }
 
-/** JSON round-trip helper for a later phone-charts sync. Drops anything below the display gate. */
+function clearsShapeFirstFloor(pattern: Pick<ChartPattern, "kind" | "score" | "fit" | "shapeFlags" | "status">): boolean {
+  if (pattern.kind === "cup-handle") {
+    return pattern.score >= patternMinScore();
+  }
+  if (pattern.status === "developing") {
+    const volume = pattern.fit?.volume ?? 0;
+    if (volume < 0.5 && pattern.score < 0.78) return false;
+    return (pattern.fit?.geometry ?? 0) >= 0.5 && pattern.score >= 0.62;
+  }
+  const geometry = pattern.fit?.geometry ?? 0;
+  const volume = pattern.fit?.volume ?? 0;
+  if (geometry < 0.5) return false;
+  if (volume < 0.5 && pattern.score < 0.78) return false;
+  return pattern.score >= 0.72;
+}
+
+export function staleShapeFlag(interval: PatternInterval, barCount: number, completeIndex: number): string | null {
+  const age = barCount - 1 - completeIndex;
+  const cutoff = interval === "1wk" ? 8 : 28;
+  if (age <= cutoff) return null;
+  const weeks = interval === "1wk" ? age : Math.max(1, Math.round(age / 5));
+  return `Stale: ${weeks} weeks since completion`;
+}
+
+export function volumeShapeFlags(volume: { confirmed: boolean }): string[] {
+  return volume.confirmed ? [] : ["Volume not confirmed"];
+}
+
+export function uniqueShapeFlags(flags: readonly (string | null | undefined)[]): string[] {
+  const out: string[] = [];
+  for (const flag of flags) {
+    if (!flag || out.includes(flag)) continue;
+    out.push(flag);
+  }
+  return out;
+}
+
+/** JSON round-trip helper for a later phone-charts sync. Cups still drop below the family floor. */
 export function serializeChartPatterns(patterns: readonly ChartPattern[]): ChartPattern[] {
   return patterns
     .filter((pattern) => clearsFamilyGate(pattern))
@@ -438,13 +480,14 @@ export function detectChartPatterns(
           ...findDoubles(bars, pivots, atrs, interval, false, vol),
           ...findDoubles(bars, pivots, atrs, interval, true, vol),
         ];
-  const complete = [...v1, ...findV2Patterns(bars, pivots, atrs, interval, patternV2Engine(), vol)].filter((pattern) =>
-    clearsFamilyGate(pattern),
+  const complete = [...v1, ...findV2Patterns(bars, pivots, atrs, interval, patternV2Engine(), vol)].filter(
+    (pattern) => clearsFamilyGate(pattern) && clearsShapeFirstFloor(pattern),
   );
   const developing = findDevelopingPatterns(bars, pivots, atrs, interval, vol).filter(
-    (pattern) => clearsFamilyGate(pattern) && !complete.some((other) => overlaps(pattern, other) && !cupTriangleConfluence(pattern, other)),
+    (pattern) => clearsFamilyGate(pattern) && clearsShapeFirstFloor(pattern) && !complete.some((other) => overlaps(pattern, other)),
   );
-  const candidates = [...complete, ...developing].sort(
+  const ranked = [...complete, ...developing];
+  const candidates = ranked.sort(
     (a, b) => patternKeepRank(b) - patternKeepRank(a) || b.score - a.score || b.endIndex - a.endIndex,
   );
 
@@ -705,7 +748,8 @@ function findHeadShoulders(
     }
     if (bars.length - 1 - ls.index > lookback) continue;
     const span = rs.index - ls.index;
-    if (span < minSpan || span > maxSpan) continue;
+    if (span < minSpan) continue;
+    if (span > maxSpan) continue;
 
     const shoulderGap = logGap(ls.price, rs.price);
     const shoulderTol = vol.alignTol;
@@ -715,15 +759,7 @@ function findHeadShoulders(
     const atr = atrs[head.index] ?? firstFinite(atrs) ?? 0;
     if (inverse) {
       if (!(head.price < ls.price && head.price < rs.price)) continue;
-      const exceed = logGap(Math.min(ls.price, rs.price), head.price);
-      if (exceed < Math.log(1.035)) continue;
-      if (neckAtHead - head.price < Math.max(atr * 1.4, head.price * 0.04)) continue;
-    } else {
-      if (!(head.price > ls.price && head.price > rs.price)) continue;
-      const exceed = logGap(head.price, Math.max(ls.price, rs.price));
-      if (exceed < Math.log(1.035)) continue;
-      if (head.price - neckAtHead < Math.max(atr * 1.4, head.price * 0.04)) continue;
-    }
+    } else if (!(head.price > ls.price && head.price > rs.price)) continue;
 
     const height = Math.abs(head.price - neckAtHead);
     const logHeight = Math.abs(safeLog(head.price) - safeLog(neckAtHead));
@@ -737,7 +773,6 @@ function findHeadShoulders(
     const status: PatternStatus = inverse ? (last.close > neckNow ? "triggered" : "forming") : last.close < neckNow ? "triggered" : "forming";
     const target = inverse ? neckNow + height : neckNow - height;
     const triggerIndex = firstCloseBeyond(bars, rs.index, neckNow, inverse ? "above" : "below");
-    if (triggerIndex == null && status === "forming" && bars.length - 1 - rs.index > (interval === "1wk" ? 8 : 28)) continue;
     if (triggerIndex == null && inverse && last.close < head.price) continue;
     if (triggerIndex == null && !inverse && last.close > head.price) continue;
 
@@ -749,19 +784,28 @@ function findHeadShoulders(
       baseTo: n2.index,
       breakoutIndex: triggerIndex,
     });
-    if (!volume.confirmed && status === "forming") continue;
 
     const exceed = inverse
       ? logGap(Math.min(ls.price, rs.price), head.price)
       : logGap(head.price, Math.max(ls.price, rs.price));
-    const geometry =
-      0.3 * (1 - shoulderGap / Math.log(1 + shoulderTol)) +
-      0.28 * Math.min(1, exceed / Math.log(1.08)) +
-      0.22 * (1 - neckSlopePct / HS_MAX_NECK_SLOPE) +
-      0.2 * symmetrySpan(ls.index, head.index, rs.index);
+    const prominenceNeed = Math.max(atr * 1.4, head.price * 0.04);
+    const prominence = inverse ? neckAtHead - head.price : head.price - neckAtHead;
+    const flags = uniqueShapeFlags([
+      shoulderGap > Math.log(1 + shoulderTol) ? "Shoulder mismatch" : null,
+      neckSlopePct > HS_MAX_NECK_SLOPE ? "Steep neckline" : null,
+      exceed < Math.log(1.035) || prominence < prominenceNeed ? "Weak head prominence" : null,
+      span > maxSpan ? `Long span: ${interval === "1wk" ? span : Math.max(1, Math.round(span / 5))} weeks` : null,
+      triggerIndex == null && status === "forming" ? staleShapeFlag(interval, bars.length, rs.index) : null,
+      ...volumeShapeFlags(volume),
+    ]);
+    const geometry = clamp01(
+      0.3 * clamp01(1 - shoulderGap / Math.max(Math.log(1 + shoulderTol), 1e-9)) +
+        0.28 * Math.min(1, exceed / Math.log(1.08)) +
+        0.22 * clamp01(1 - Math.min(neckSlopePct, HS_MAX_NECK_SLOPE * 1.6) / (HS_MAX_NECK_SLOPE * 1.6)) +
+        0.2 * symmetrySpan(ls.index, head.index, rs.index),
+    );
     const recency = recencyScore(bars.length, rs.index, lookback);
     const score = composeScore(geometry, volume.score, recency);
-    if (score < patternMinScore()) continue;
 
     found.push(
       finishPattern({
@@ -786,6 +830,7 @@ function findHeadShoulders(
         endIndex: Math.max(rs.index, bars.length - 1),
         completeIndex: rs.index,
         bars,
+        shapeFlags: flags,
       }),
     );
   }
@@ -814,11 +859,15 @@ function findDoubles(
     if (a.kind !== peakKind || neck.kind !== neckKind || b.kind !== peakKind) continue;
     if (bars.length - 1 - a.index > lookback) continue;
     const sep = b.index - a.index;
-    if (sep < minSep || sep > maxSep) continue;
+    if (sep < minSep) continue;
+    if (sep > maxSep) continue;
 
     const peak = bottom ? Math.min(a.price, b.price) : Math.max(a.price, b.price);
     const twinGap = logGap(a.price, b.price);
     const twinTol = vol.alignTol;
+    if (bottom) {
+      if (!(neck.price > a.price && neck.price > b.price)) continue;
+    } else if (!(neck.price < a.price && neck.price < b.price)) continue;
     if (twinGap > Math.log(1 + twinTol)) continue;
 
     const height = Math.abs(peak - neck.price);
@@ -828,14 +877,14 @@ function findDoubles(
     if (height < atr * 1.6) continue;
 
     const mid = (a.index + b.index) / 2;
-    if (Math.abs(neck.index - mid) / sep > 0.28) continue;
+    const midOff = Math.abs(neck.index - mid) / sep;
+    if (midOff > 0.28) continue;
 
     const last = bars[bars.length - 1]!;
     const invalidation = bottom ? Math.min(a.price, b.price) : Math.max(a.price, b.price);
     const status: PatternStatus = bottom ? (last.close > neck.price ? "triggered" : "forming") : last.close < neck.price ? "triggered" : "forming";
     const target = bottom ? neck.price + height : neck.price - height;
     const triggerIndex = firstCloseBeyond(bars, b.index, neck.price, bottom ? "above" : "below");
-    if (triggerIndex == null && status === "forming" && bars.length - 1 - b.index > (interval === "1wk" ? 8 : 28)) continue;
     const volume = volumeCheck(bars, {
       dryFrom: neck.index,
       dryTo: b.index,
@@ -843,16 +892,23 @@ function findDoubles(
       baseTo: neck.index,
       breakoutIndex: triggerIndex,
     });
-    if (!volume.confirmed && status === "forming") continue;
 
-    const geometry =
-      0.38 * (1 - twinGap / Math.log(1 + twinTol)) +
-      0.27 * bandScore(logHeight, Math.log(1.06), Math.log(1.5), Math.log(1.09), Math.log(1.38)) +
-      0.2 * (1 - Math.abs(neck.index - mid) / sep / 0.28) +
-      0.15 * Math.min(1, height / Math.max(atr * 2.4, peak * 0.08));
+    const flags = uniqueShapeFlags([
+      logHeight > Math.log(1.5) ? "Bounce exceeds 50% height cap" : null,
+      twinGap > Math.log(1 + twinTol) ? "Uneven twins (Adam & Eve)" : null,
+      midOff > 0.28 ? "Off-center middle peak" : null,
+      sep > maxSep ? `Long span: ${interval === "1wk" ? sep : Math.max(1, Math.round(sep / 5))} weeks` : null,
+      triggerIndex == null && status === "forming" ? staleShapeFlag(interval, bars.length, b.index) : null,
+      ...volumeShapeFlags(volume),
+    ]);
+    const geometry = clamp01(
+      0.38 * clamp01(1 - twinGap / Math.max(Math.log(1 + twinTol), 1e-9)) +
+        0.27 * (bandScore(Math.min(logHeight, Math.log(1.5)), Math.log(1.06), Math.log(1.5), Math.log(1.09), Math.log(1.38)) || 0.4) +
+        0.2 * clamp01(1 - midOff / 0.4) +
+        0.15 * Math.min(1, height / Math.max(atr * 2.4, peak * 0.08)),
+    );
     const recency = recencyScore(bars.length, b.index, lookback);
     const score = composeScore(geometry, volume.score, recency);
-    if (score < PATTERN_MIN_SCORE) continue;
 
     found.push(
       finishPattern({
@@ -877,6 +933,7 @@ function findDoubles(
         endIndex: Math.max(b.index, bars.length - 1),
         completeIndex: b.index,
         bars,
+        shapeFlags: flags,
       }),
     );
   }
@@ -1076,7 +1133,7 @@ function findDevelopingShoulders(
     const height = Math.abs(head.price - neckAtHead);
     const logHeight = Math.abs(safeLog(head.price) - safeLog(neckAtHead));
     const neckSlopePct = logHeight > 0 ? logGap(n2.price, n1.price) / logHeight : Number.POSITIVE_INFINITY;
-    if (neckSlopePct > HS_MAX_NECK_SLOPE) continue;
+    if (neckSlopePct > HS_MAX_NECK_SLOPE * 1.6) continue;
     const neckNow = necklineAt(n1, n2, bars.length - 1);
     if (inverse ? last.close > neckNow : last.close < neckNow) continue;
     if (inverse ? last.close < head.price : last.close > head.price) continue;
@@ -1089,19 +1146,20 @@ function findDevelopingShoulders(
       baseTo: n2.index,
       breakoutIndex: null,
     });
-    if (!volume.confirmed) continue;
-    if (bars.length - 1 - n2.index > (interval === "1wk" ? 8 : 28)) continue;
-
     const breakout = neckNow;
     const invalidation = inverse ? Math.min(ls.price, last.low) : Math.max(ls.price, last.high);
     const target = inverse ? neckNow + height : neckNow - height;
+    const flags = uniqueShapeFlags([
+      neckSlopePct > HS_MAX_NECK_SLOPE ? "Steep neckline" : null,
+      staleShapeFlag(interval, bars.length, n2.index),
+      ...volumeShapeFlags(volume),
+    ]);
     const geometry =
       0.34 * Math.min(1, (inverse ? logGap(ls.price, head.price) : logGap(head.price, ls.price)) / Math.log(1.08)) +
-      0.33 * (1 - neckSlopePct / HS_MAX_NECK_SLOPE) +
+      0.33 * clamp01(1 - Math.min(neckSlopePct, HS_MAX_NECK_SLOPE * 1.6) / (HS_MAX_NECK_SLOPE * 1.6)) +
       0.33 * recencyScore(bars.length, n2.index, lookback);
     const recency = recencyScore(bars.length, n2.index, lookback);
     const score = composeScore(geometry, volume.score, recency);
-    if (score < patternMinScore()) continue;
     const shoulderHint = inverse
       ? `Left shoulder and head are in, and the right neckline is drawn. Watch for a right-shoulder low near $${ls.price.toFixed(2)} that holds above the head. Confirmation is a close above the neckline at $${breakout.toFixed(2)}. The setup fails if price closes back through the head at $${head.price.toFixed(2)}.`
       : `Left shoulder and head are in, and the right neckline is drawn. Watch for a right-shoulder high near $${ls.price.toFixed(2)} that stays below the head. Confirmation is a close below the neckline at $${breakout.toFixed(2)}. The setup fails if price closes back through the head at $${head.price.toFixed(2)}.`;
@@ -1130,6 +1188,7 @@ function findDevelopingShoulders(
         completeIndex: bars.length - 1,
         bars,
         nextHint: shoulderHint,
+        shapeFlags: flags,
       }),
     );
   }
@@ -1162,7 +1221,7 @@ function findDevelopingDoubles(
     if (sep < minSep || sep > maxSep) continue;
     const height = Math.abs(a.price - neck.price);
     const logHeight = logGap(a.price, neck.price);
-    if (logHeight < Math.log(1.06) || logHeight > Math.log(1.5)) continue;
+    if (logHeight < Math.log(1.06) || logHeight > Math.log(1.7)) continue;
     const atr = atrs[neck.index] ?? firstFinite(atrs) ?? 0;
     if (height < atr * 1.6) continue;
     const pulledBack = bottom ? last.close < neck.price && last.close > a.price : last.close > neck.price && last.close < a.price;
@@ -1171,8 +1230,7 @@ function findDevelopingDoubles(
       ? (neck.price - last.close) / Math.max(1e-9, neck.price - a.price)
       : (last.close - neck.price) / Math.max(1e-9, a.price - neck.price);
     if (towardSecond < 0.72) continue;
-    if (logGap(last.close, a.price) > Math.log(1 + Math.max(0.04, vol.alignTol))) continue;
-    if (bars.length - 1 - neck.index > (interval === "1wk" ? 10 : 36)) continue;
+    if (logGap(last.close, a.price) > Math.log(1.08)) continue;
     const volume = volumeCheck(bars, {
       dryFrom: neck.index,
       dryTo: bars.length - 1,
@@ -1180,17 +1238,21 @@ function findDevelopingDoubles(
       baseTo: neck.index,
       breakoutIndex: null,
     });
-    if (!volume.confirmed) continue;
 
     const invalidation = a.price;
     const target = bottom ? neck.price + height : neck.price - height;
+    const flags = uniqueShapeFlags([
+      logHeight > Math.log(1.5) ? "Bounce exceeds 50% height cap" : null,
+      logGap(last.close, a.price) > Math.log(1 + Math.max(0.04, vol.alignTol)) ? "Uneven twins (Adam & Eve)" : null,
+      staleShapeFlag(interval, bars.length, neck.index),
+      ...volumeShapeFlags(volume),
+    ]);
     const geometry =
-      0.4 * bandScore(logHeight, Math.log(1.06), Math.log(1.5), Math.log(1.09), Math.log(1.38)) +
+      0.4 * (bandScore(Math.min(logHeight, Math.log(1.5)), Math.log(1.06), Math.log(1.5), Math.log(1.09), Math.log(1.38)) || 0.4) +
       0.35 * clamp01(towardSecond) +
       0.25 * Math.min(1, height / Math.max(atr * 2.4, a.price * 0.08));
     const recency = recencyScore(bars.length, neck.index, lookback);
     const score = composeScore(geometry, volume.score, recency);
-    if (score < patternMinScore()) continue;
     const nextHint = bottom
       ? `The first bottom and center peak are in. Price is pulling back toward a second bottom near $${a.price.toFixed(2)}. Confirmation needs that second low to hold, then a close above the neckline at $${neck.price.toFixed(2)}. The setup fails if price closes below $${invalidation.toFixed(2)}.`
       : `The first top and center dip are in. Price is bouncing toward a second top near $${a.price.toFixed(2)}. Confirmation needs that second high to stall, then a close below the neckline at $${neck.price.toFixed(2)}. The setup fails if price closes above $${invalidation.toFixed(2)}.`;
@@ -1223,6 +1285,7 @@ function findDevelopingDoubles(
         completeIndex: bars.length - 1,
         bars,
         nextHint,
+        shapeFlags: flags,
       }),
     );
   }
@@ -1264,8 +1327,6 @@ function findDevelopingCoils(
     baseTo: Math.max(start, bars.length - 17),
     breakoutIndex: null,
   });
-  if (!volume.confirmed) return [];
-
   let kind: PatternKind = "symmetrical-triangle";
   if (!fallingHighs && risingLows) kind = "ascending-triangle";
   else if (fallingHighs && !risingLows) kind = "descending-triangle";
@@ -1278,7 +1339,7 @@ function findDevelopingCoils(
   const geometry = 0.45 * clamp01(1 - lateRange / earlyRange) + 0.3 * (fallingHighs && risingLows ? 1 : 0.82) + 0.25;
   const recency = recencyScore(bars.length, lastHigh.index, lookback);
   const score = composeScore(geometry, volume.score, recency);
-  if (score < patternMinScore()) return [];
+  const flags = uniqueShapeFlags([...volumeShapeFlags(volume)]);
   const nextHint =
     kind === "ascending-triangle"
       ? `The coil is tightening into the apex with rising lows under flat resistance. Confirmation is a close above $${breakout.toFixed(2)}. The setup fails on a close below $${invalidation.toFixed(2)}.`
@@ -1327,6 +1388,7 @@ function findDevelopingCoils(
         ],
       ],
       nextHint,
+      shapeFlags: flags,
     }),
   );
   return found;
@@ -1356,6 +1418,7 @@ export function finishPattern(input: {
   contractionArc?: PatternPoint[];
   nextHint?: string | null;
   cupHandle?: CupHandleMeta;
+  shapeFlags?: string[];
 }): ChartPattern {
   const start = input.bars[input.startIndex]!;
   const end = input.bars[Math.min(input.endIndex, input.bars.length - 1)]!;
@@ -1437,6 +1500,7 @@ export function finishPattern(input: {
           notes: [...input.cupHandle.notes],
         }
       : undefined,
+    shapeFlags: uniqueShapeFlags(input.shapeFlags ?? []),
   };
 }
 
@@ -1448,15 +1512,10 @@ function patternKeepRank(pattern: ChartPattern): number {
   return 1.5;
 }
 
-function cupTriangleConfluence(a: ChartPattern, b: ChartPattern): boolean {
-  const kinds = new Set([a.kind, b.kind]);
-  return kinds.has("cup-handle") && kinds.has("ascending-triangle");
-}
-
 function pickNonOverlapping(patterns: readonly ChartPattern[], max: number): ChartPattern[] {
   const kept: ChartPattern[] = [];
   for (const pattern of patterns) {
-    const hit = kept.findIndex((other) => overlaps(pattern, other) && !cupTriangleConfluence(pattern, other));
+    const hit = kept.findIndex((other) => overlaps(pattern, other));
     if (hit >= 0) {
       const other = kept[hit]!;
       const boxBeatsDouble =
@@ -1465,6 +1524,8 @@ function pickNonOverlapping(patterns: readonly ChartPattern[], max: number): Cha
         !(other.freshSignal && !pattern.freshSignal);
       if (boxBeatsDouble) kept[hit] = pattern;
       if (pattern.kind === "cup-handle" && other.kind === "cup-handle" && cupBeatsCup(pattern, other)) {
+        kept[hit] = pattern;
+      } else if (pattern.kind === "cup-handle" && other.kind !== "cup-handle" && pattern.score >= patternMinScore()) {
         kept[hit] = pattern;
       }
       continue;
@@ -2416,7 +2477,8 @@ function parseOnePattern(raw: unknown): ChartPattern | null {
     return null;
   }
   const score = typeof row.score === "number" ? row.score : Number(row.score);
-  if (!Number.isFinite(score) || score < patternMinScore()) return null;
+  if (!Number.isFinite(score)) return null;
+  if (kind === "cup-handle" && score < patternMinScore()) return null;
   const interval = row.interval === "1wk" ? "1wk" : row.interval === "1d" ? "1d" : null;
   if (!interval) return null;
   const status =
@@ -2459,6 +2521,9 @@ function parseOnePattern(raw: unknown): ChartPattern | null {
     volatilityScale: typeof row.volatilityScale === "number" && Number.isFinite(row.volatilityScale) ? row.volatilityScale : undefined,
     atrPct: typeof row.atrPct === "number" && Number.isFinite(row.atrPct) ? row.atrPct : undefined,
     cupHandle: parseCupHandleMeta(row.cupHandle),
+    shapeFlags: Array.isArray(row.shapeFlags)
+      ? uniqueShapeFlags(row.shapeFlags.filter((item): item is string => typeof item === "string"))
+      : [],
   };
 }
 

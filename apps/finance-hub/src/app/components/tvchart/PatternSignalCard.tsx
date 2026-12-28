@@ -1,7 +1,7 @@
 "use client";
 
 import { patternAlertTone, patternSignalCard } from "@/lib/charts/patternHelp";
-import { patternDirection, type ChartPattern } from "@/lib/charts/patterns";
+import { patternDirection, patternFitScore, type ChartPattern } from "@/lib/charts/patterns";
 
 export function PatternSignalCard({
   pattern,
@@ -39,6 +39,10 @@ export function PatternSignalCard({
             {card.formation}
           </h2>
           <p className="mt-1 text-sm font-medium text-zinc-200">{card.direction}</p>
+          <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-zinc-300">Shape Fit {patternFitScore(pattern.score)}</p>
+          {(pattern.shapeFlags ?? []).length > 0 ? (
+            <p className="mt-1 text-xs leading-5 text-amber-200">{(pattern.shapeFlags ?? []).join(" · ")}</p>
+          ) : null}
         </div>
         <span
           className={
