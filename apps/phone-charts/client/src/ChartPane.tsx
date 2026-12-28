@@ -43,6 +43,7 @@ import {
 import type { GcandColor } from "@/lib/charts/homily/bbe";
 import type { HomilySuite } from "@/lib/charts/homily/suite";
 import { detectChartPatterns, patternReadout } from "@/lib/charts/patterns";
+import { readPatternMuteState, visibleMutedPatterns } from "@/lib/charts/patternMute";
 import { ChartWatermark } from "@/app/components/tvchart/ChartWatermark";
 import type { PhoneCost, PhoneLine, PhoneQuote } from "@/lib/phoneCharts/protocol";
 import { PatternInfoSheet } from "./PatternInfoSheet";
@@ -76,6 +77,7 @@ export function ChartPane({
   volOn,
   strikesOn,
   patternsOn,
+  muteTick = 0,
 }: {
   symbol: string;
   bars: ChartCandle[];
@@ -94,6 +96,7 @@ export function ChartPane({
   volOn: boolean;
   strikesOn: boolean;
   patternsOn: boolean;
+  muteTick?: number;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -118,8 +121,10 @@ export function ChartPane({
   const ichimokuSettingsRef = useRef(resolvePhoneIchimoku(ichimoku));
   const patterns = useMemo(() => {
     if (!patternsOn || (interval !== "1d" && interval !== "1wk")) return [];
-    return detectChartPatterns(bars, interval);
-  }, [bars, interval, patternsOn]);
+    const detected = detectChartPatterns(bars, interval);
+    const mute = typeof window === "undefined" ? { kinds: [], ids: [], showMuted: false } : readPatternMuteState(window.localStorage);
+    return visibleMutedPatterns(detected, mute);
+  }, [bars, interval, patternsOn, muteTick]);
   const patternsRef = useRef(patterns);
   const [profile, setProfile] = useState<ReturnType<typeof volumeProfile>>([]);
   const [ready, setReady] = useState(0);
@@ -402,6 +407,7 @@ export function ChartPane({
         lastClose: lastBar?.close,
         interval: intervalRef.current,
         badges: false,
+        variant: "phone",
       });
     }
   }

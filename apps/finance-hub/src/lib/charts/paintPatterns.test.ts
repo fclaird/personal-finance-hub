@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { patternFutureProjection } from "@/app/components/tvchart/paintPatterns";
+import {
+  clampCalloutBoxes,
+  formationDurationLabel,
+  measureCalloutBox,
+  patternCalloutSpecs,
+  patternFutureProjection,
+} from "@/app/components/tvchart/paintPatterns";
 import type { ChartPattern } from "@/lib/charts/patterns";
 
 function stub(status: ChartPattern["status"], extra: Partial<ChartPattern> = {}): ChartPattern {
@@ -53,5 +59,38 @@ describe("pattern future projections", () => {
   it("skips historical setups so projections stay off finished patterns", () => {
     assert.equal(patternFutureProjection(stub("triggered", { targetReached: true }), "2024-03-01", 122, "1d"), null);
     assert.equal(patternFutureProjection(stub("forming", { invalidatedAfter: true }), "2024-03-01", 90, "1d"), null);
+  });
+});
+
+describe("Danny-style shared drawing helpers", () => {
+  it("builds gold callout specs for a double bottom and clamps colliding boxes", () => {
+    const pattern = stub("forming", {
+      kind: "double-bottom",
+      pivots: [
+        { index: 10, time: "2024-01-10", price: 88, kind: "low" },
+        { index: 22, time: "2024-01-22", price: 100, kind: "high" },
+        { index: 34, time: "2024-02-03", price: 88.4, kind: "low" },
+      ],
+    });
+    const specs = patternCalloutSpecs(pattern);
+    assert.deepEqual(
+      specs.map((spec) => spec.lines[0]),
+      ["Extreme 1", "Peak / Neckline", "Extreme 2"],
+    );
+    assert.match(specs[1]!.lines.join(" "), /Depth /);
+    const size = measureCalloutBox(specs[0]!.lines);
+    const clamped = clampCalloutBoxes(
+      [
+        { x: -20, y: -10, width: size.width, height: size.height, lines: specs[0]!.lines },
+        { x: -16, y: -8, width: size.width, height: size.height, lines: specs[1]!.lines },
+      ],
+      { width: 320, height: 240 },
+    );
+    assert.ok(clamped[0]!.x >= 6 && clamped[0]!.y >= 6);
+    assert.ok(clamped[1]!.y >= clamped[0]!.y + clamped[0]!.height || clamped[1]!.x !== clamped[0]!.x);
+  });
+
+  it("labels formation duration from the detected span", () => {
+    assert.match(formationDurationLabel(stub("forming")), /Formation: ~\d+ wk · 2024-01-01 – 2024-03-01/);
   });
 });
