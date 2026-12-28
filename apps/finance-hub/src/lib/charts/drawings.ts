@@ -127,7 +127,16 @@ const documentSchema = z.object({
 });
 
 export function emptyDrawingDocument(): DrawingDocument {
-  return { version: 1, locked: false, hidden: false, drawings: [] };
+  return { version: 1, locked: true, hidden: false, drawings: [] };
+}
+
+/**
+ * Each chart session starts with existing lines locked so pan, zoom, and
+ * scale roll cannot drag an endpoint. Saved `locked: false` from the old
+ * default is ignored until Lock/Unlock (`Alt+L`) during this session.
+ */
+export function drawingDocumentOnLoad(document: DrawingDocument): DrawingDocument {
+  return document.locked ? document : { ...document, locked: true };
 }
 
 /** Every saved drawing is shown on every candle interval. Projection places the anchors. */

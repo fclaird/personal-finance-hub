@@ -538,7 +538,7 @@ export function ChartStage(props: StageProps) {
     const drawings = current.drawingsHidden ? [] : drawingsOnChart(current.drawings);
     const pending = draftRef.current;
     const preview = pending && pending.kind === current.tool ? previewDrawing(pending, current.pen) : null;
-    paintDrawings(ctx, preview ? drawings.concat(preview) : drawings, selectedId, p);
+    paintDrawings(ctx, preview ? drawings.concat(preview) : drawings, selectedId, p, current.locked);
   };
 
   function projector(): Projector | null {
@@ -619,11 +619,7 @@ export function ChartStage(props: StageProps) {
         arm = pos;
         return;
       }
-      if (current.locked) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
+      // Locked keeps existing lines in place. Drawing tools still place new lines.
       event.preventDefault();
       event.stopPropagation();
       const point = pointAt(pos.x, pos.y);
@@ -723,7 +719,7 @@ export function ChartStage(props: StageProps) {
 
   useEffect(() => {
     paintRef.current();
-  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.model, props.profile, props.profileVisible, props.profileOpacity, props.sessionShades, props.expiryGuides, props.homilyRibbon, props.homilyHvn, props.homilyCyq, props.homilySqueeze]);
+  }, [draft, selectedId, props.drawings, props.drawingsHidden, props.locked, props.model, props.profile, props.profileVisible, props.profileOpacity, props.sessionShades, props.expiryGuides, props.homilyRibbon, props.homilyHvn, props.homilyCyq, props.homilySqueeze]);
 
   useEffect(() => {
     const host = hostRef.current;

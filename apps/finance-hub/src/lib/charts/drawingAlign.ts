@@ -55,14 +55,35 @@ export function drawingBarIndex(
  * Screen x for a logical index. Far anchors (before the first bar, or past the
  * loaded whitespace) still get a finite x from the bar spacing, so a line that
  * crosses the pane is drawn instead of dropped.
+ *
+ * lightweight-charts 5.3.0 `logicalToCoordinate` returns `0` (the left edge)
+ * for any non-integer index instead of `null`. Fractional anchors — a daily
+ * date viewed on weekly or monthly bars — must interpolate between the
+ * neighboring whole bars. Passing the fraction through pins that endpoint at
+ * x = 0 while the exact-bar endpoint still tracks scale roll and zoom.
  */
 export function coordinateFromLogical(
   index: number,
   logicalToCoordinate: (logical: number) => number | null,
 ): number | null {
   if (!Number.isFinite(index)) return null;
+  if (!Number.isInteger(index)) {
+    const lo = Math.floor(index);
+    const hi = lo + 1;
+    const xLo = readCoordinate(logicalToCoordinate, lo);
+    const xHi = readCoordinate(logicalToCoordinate, hi);
+    if (xLo != null && xHi != null) return xLo + (xHi - xLo) * (index - lo);
+    return extrapolateFromBarSpacing(index, logicalToCoordinate);
+  }
   const direct = readCoordinate(logicalToCoordinate, index);
   if (direct != null) return direct;
+  return extrapolateFromBarSpacing(index, logicalToCoordinate);
+}
+
+function extrapolateFromBarSpacing(
+  index: number,
+  logicalToCoordinate: (logical: number) => number | null,
+): number | null {
   const x0 = readCoordinate(logicalToCoordinate, 0);
   const x1 = readCoordinate(logicalToCoordinate, 1);
   if (x0 == null || x1 == null) return null;

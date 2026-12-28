@@ -2,7 +2,17 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { DEFAULT_INDICATORS, sanitizeIndicatorSettings } from "@/lib/charts/indicatorSettings";
-import { distToSegment, drawingsOnChart, fibPrices, hexToRgba, parallelEnd, parseDrawingDocument, snapToOhlc } from "@/lib/charts/drawings";
+import {
+  distToSegment,
+  drawingDocumentOnLoad,
+  drawingsOnChart,
+  emptyDrawingDocument,
+  fibPrices,
+  hexToRgba,
+  parallelEnd,
+  parseDrawingDocument,
+  snapToOhlc,
+} from "@/lib/charts/drawings";
 
 describe("drawing geometry", () => {
   it("computes fib prices from the two anchors", () => {
@@ -84,6 +94,30 @@ describe("drawing geometry", () => {
       ],
     });
     assert.equal(extended?.drawings[0]?.type === "trend" ? extended.drawings[0].extend : null, "both");
+  });
+
+  it("starts a chart session with existing lines locked", () => {
+    assert.equal(emptyDrawingDocument().locked, true);
+    const saved = parseDrawingDocument({
+      version: 1,
+      locked: false,
+      hidden: false,
+      drawings: [
+        {
+          id: "old",
+          type: "hline",
+          a: { time: "2024-01-02", price: 10 },
+          color: "#E4E4E7",
+          width: 2,
+          dash: "solid",
+        },
+      ],
+    });
+    assert.equal(saved?.locked, false);
+    const loaded = drawingDocumentOnLoad(saved!);
+    assert.equal(loaded.locked, true);
+    assert.equal(loaded.drawings[0]?.id, "old");
+    assert.equal(drawingDocumentOnLoad({ ...saved!, locked: true }).locked, true);
   });
 
   it("keeps every drawing when the chart interval changes", () => {

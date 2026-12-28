@@ -38,7 +38,7 @@ import {
   volumeSma50,
 } from "@/lib/charts/marketSurge/calc";
 import { DEFAULT_MARKET_SURGE, type MarketSurgeSettings } from "@/lib/charts/marketSurge/settings";
-import { emptyDrawingDocument, parseDrawingDocument } from "@/lib/charts/drawings";
+import { drawingDocumentOnLoad, emptyDrawingDocument, parseDrawingDocument } from "@/lib/charts/drawings";
 import { forgetLocalDrawings, localDrawingsFor, mergeLocalDrawings } from "@/lib/charts/localDrawings";
 import { extendedSessionShades, filterRegularSession } from "@/lib/charts/extendedHours";
 import { extendedHoursLine, regularCloseForChart } from "@/lib/charts/extendedHoursLine";
@@ -396,7 +396,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         } catch {
           next = server;
         }
-        setDocument(next);
+        setDocument(drawingDocumentOnLoad(next));
       })
       .catch(() => {
         if (!cancel) setDocument(emptyDrawingDocument());
@@ -1024,6 +1024,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
 
   function onPen(patch: Partial<DrawStyle>) {
     if (selectedId) {
+      if (document.locked) return;
       updateDocument({
         ...document,
         drawings: document.drawings.map((drawing) => (drawing.id === selectedId ? { ...drawing, ...patch } : drawing)),
@@ -1237,6 +1238,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
             trendExtend={trendExtend}
             onExtend={(extend) => {
               setTrendExtend(extend);
+              if (document.locked) return;
               const selected = document.drawings.find((drawing) => drawing.id === selectedId);
               if (selected?.type !== "trend") return;
               updateDocument({
