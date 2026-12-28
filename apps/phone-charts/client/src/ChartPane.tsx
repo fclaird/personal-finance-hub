@@ -42,8 +42,22 @@ import {
 } from "@/lib/charts/homily/palette";
 import type { GcandColor } from "@/lib/charts/homily/bbe";
 import type { HomilySuite } from "@/lib/charts/homily/suite";
-import { detectChartPatterns, patternReadout } from "@/lib/charts/patterns";
-import { readPatternMuteState, visibleMutedPatterns } from "@/lib/charts/patternMute";
+import { detectChartPatternCandidates, patternReadout } from "@/lib/charts/patterns";
+import {
+  patternIsMuted,
+  readPatternMuteState,
+  togglePatternDetectionMute,
+  writePatternMuteState,
+} from "@/lib/charts/patternMute";
+import { readPatternCalloutPrefs, writePatternCalloutPrefs } from "@/lib/charts/patternCalloutPrefs";
+import {
+  activeChartPattern,
+  clampPatternIndex,
+  indexAfterPatternMute,
+  patternStepperLabel,
+  steppableChartPatterns,
+  stepPatternIndex,
+} from "@/lib/charts/patternView";
 import { ChartWatermark } from "@/app/components/tvchart/ChartWatermark";
 import type { PhoneCost, PhoneLine, PhoneQuote } from "@/lib/phoneCharts/protocol";
 import { PatternInfoSheet } from "./PatternInfoSheet";
@@ -78,6 +92,7 @@ export function ChartPane({
   strikesOn,
   patternsOn,
   muteTick = 0,
+  onMuteChange,
 }: {
   symbol: string;
   bars: ChartCandle[];
@@ -97,6 +112,7 @@ export function ChartPane({
   strikesOn: boolean;
   patternsOn: boolean;
   muteTick?: number;
+  onMuteChange?: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -119,13 +135,23 @@ export function ChartPane({
   const cloudModeRef = useRef(cloudMode);
   const patternsOnRef = useRef(patternsOn);
   const ichimokuSettingsRef = useRef(resolvePhoneIchimoku(ichimoku));
-  const patterns = useMemo(() => {
+  const muteState = useMemo(() => {
+    return typeof window === "undefined" ? { kinds: [], ids: [], showMuted: false } : readPatternMuteState(window.localStorage);
+  }, [muteTick]);
+  const detectedPatterns = useMemo(() => {
     if (!patternsOn || (interval !== "1d" && interval !== "1wk")) return [];
-    const detected = detectChartPatterns(bars, interval);
-    const mute = typeof window === "undefined" ? { kinds: [], ids: [], showMuted: false } : readPatternMuteState(window.localStorage);
-    return visibleMutedPatterns(detected, mute);
-  }, [bars, interval, patternsOn, muteTick]);
-  const patternsRef = useRef(patterns);
+    return detectChartPatternCandidates(bars, interval);
+  }, [bars, interval, patternsOn]);
+  const patterns = useMemo(() => steppableChartPatterns(detectedPatterns, muteState), [detectedPatterns, muteState]);
+  const [patternIndex, setPatternIndex] = useState(0);
+  const [bubblesHidden, setBubblesHidden] = useState(() =>
+    typeof window === "undefined" ? false : readPatternCalloutPrefs(window.localStorage).hidden,
+  );
+  const activePatternIndex = clampPatternIndex(patternIndex, patterns.length);
+  const activePatternRow = activeChartPattern(patterns, activePatternIndex);
+  const paintedPatterns = useMemo(() => (activePatternRow ? [activePatternRow] : []), [activePatternRow]);
+  const patternsRef = useRef(paintedPatterns);
+  const showCalloutsRef = useRef(!bubblesHidden);
   const [profile, setProfile] = useState<ReturnType<typeof volumeProfile>>([]);
   const [ready, setReady] = useState(0);
   const [patternInfoOpen, setPatternInfoOpen] = useState(false);
@@ -144,7 +170,8 @@ export function ChartPane({
   strikesOnRef.current = strikesOn;
   cloudModeRef.current = cloudMode;
   patternsOnRef.current = patternsOn;
-  patternsRef.current = patterns;
+  patternsRef.current = paintedPatterns;
+  showCalloutsRef.current = !bubblesHidden;
   patternInfoOpenRef.current = patternInfoOpen;
   ichimokuSettingsRef.current = resolvePhoneIchimoku(ichimoku);
 
@@ -408,6 +435,7 @@ export function ChartPane({
         interval: intervalRef.current,
         badges: false,
         variant: "phone",
+        showCallouts: showCalloutsRef.current,
       });
     }
   }
@@ -535,62 +563,133 @@ export function ChartPane({
   }
 
   function openPatternInfo() {
-    if (!patternsOn || !patterns[0]) return;
+    if (!patternsOn || !activePatternRow) return;
     headingOpened.current = true;
     setPatternInfoOpen(true);
   }
 
-  const activePattern = patternsOn ? patterns[0] : undefined;
+  function toggleActiveMute() {
+    if (!activePatternRow || typeof window === "undefined") return;
+    const nextMute = togglePatternDetectionMute(muteState, activePatternRow);
+    writePatternMuteState(window.localStorage, nextMute);
+    const nextList = steppableChartPatterns(detectedPatterns, nextMute);
+    setPatternIndex(indexAfterPatternMute(patterns, nextList, activePatternIndex, nextMute));
+    onMuteChange?.();
+  }
+
+  function toggleBubbles() {
+    if (typeof window === "undefined") return;
+    const next = !bubblesHidden;
+    setBubblesHidden(next);
+    writePatternCalloutPrefs(window.localStorage, { hidden: next });
+  }
+
+  const activePattern = patternsOn ? activePatternRow ?? undefined : undefined;
 
   return (
     <div ref={hostRef} className="stage" data-testid="chart" data-cloud-mode={cloudMode}>
       <ChartWatermark symbol={symbol} />
       <canvas ref={canvasRef} className="overlay" />
       {activePattern ? (
-        <button
-          type="button"
-          className="pattern-readout"
-          data-testid="pattern-readout"
-          aria-haspopup="dialog"
-          aria-expanded={patternInfoOpen}
-          aria-label={`${patternReadout(activePattern)}. Hold for pattern details`}
-          onPointerDown={(event) => {
-            if (event.pointerType === "mouse" && event.button !== 0) return;
-            event.stopPropagation();
-            event.currentTarget.setPointerCapture(event.pointerId);
-            headingOpened.current = false;
-            headingStart.current = { x: event.clientX, y: event.clientY };
-            if (headingHold.current) clearTimeout(headingHold.current);
-            headingHold.current = setTimeout(() => {
-              headingHold.current = null;
-              openPatternInfo();
-            }, PATTERN_HOLD_MS);
-          }}
-          onPointerMove={(event) => {
-            const start = headingStart.current;
-            if (!start) return;
-            if (patternHoldMoved(event.clientX - start.x, event.clientY - start.y, PATTERN_HOLD_MOVE_PX)) clearHeadingHold();
-          }}
-          onPointerUp={clearHeadingHold}
-          onPointerCancel={clearHeadingHold}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (headingOpened.current) {
+        <div className="pattern-readout" data-testid="pattern-readout">
+          <div className="pattern-stepper" data-pattern-stepper>
+            <button
+              type="button"
+              className="pattern-chip"
+              aria-label="Previous pattern"
+              data-pattern-step="prev"
+              onClick={(event) => {
+                event.stopPropagation();
+                setPatternIndex(stepPatternIndex(activePatternIndex, patterns.length, -1));
+              }}
+            >
+              ◀
+            </button>
+            <span className="pattern-step-label" data-pattern-step-label>
+              {patternStepperLabel(activePatternIndex, patterns.length)}
+            </span>
+            <button
+              type="button"
+              className="pattern-chip"
+              aria-label="Next pattern"
+              data-pattern-step="next"
+              onClick={(event) => {
+                event.stopPropagation();
+                setPatternIndex(stepPatternIndex(activePatternIndex, patterns.length, 1));
+              }}
+            >
+              ▶
+            </button>
+          </div>
+          <button
+            type="button"
+            className="pattern-readout-main"
+            aria-haspopup="dialog"
+            aria-expanded={patternInfoOpen}
+            aria-label={`${patternReadout(activePattern)}. Hold for pattern details`}
+            onPointerDown={(event) => {
+              if (event.pointerType === "mouse" && event.button !== 0) return;
+              event.stopPropagation();
+              event.currentTarget.setPointerCapture(event.pointerId);
               headingOpened.current = false;
-              return;
-            }
-            openPatternInfo();
-          }}
-          onContextMenu={(event) => event.preventDefault()}
-        >
-          <span className="pattern-readout-text">{patternReadout(activePattern)}</span>
-          <span className="pattern-readout-hint">Hold</span>
-        </button>
+              headingStart.current = { x: event.clientX, y: event.clientY };
+              if (headingHold.current) clearTimeout(headingHold.current);
+              headingHold.current = setTimeout(() => {
+                headingHold.current = null;
+                openPatternInfo();
+              }, PATTERN_HOLD_MS);
+            }}
+            onPointerMove={(event) => {
+              const start = headingStart.current;
+              if (!start) return;
+              if (patternHoldMoved(event.clientX - start.x, event.clientY - start.y, PATTERN_HOLD_MOVE_PX)) clearHeadingHold();
+            }}
+            onPointerUp={clearHeadingHold}
+            onPointerCancel={clearHeadingHold}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (headingOpened.current) {
+                headingOpened.current = false;
+                return;
+              }
+              openPatternInfo();
+            }}
+            onContextMenu={(event) => event.preventDefault()}
+          >
+            <span className="pattern-readout-text">{patternReadout(activePattern)}</span>
+            <span className="pattern-readout-hint">Hold</span>
+          </button>
+          <button
+            type="button"
+            className="pattern-chip"
+            data-pattern-mute
+            onClick={(event) => {
+              event.stopPropagation();
+              toggleActiveMute();
+            }}
+          >
+            {patternIsMuted(activePattern, muteState) ? "Unmute" : "Mute"}
+          </button>
+          <button
+            type="button"
+            className="pattern-chip"
+            data-pattern-bubbles
+            aria-pressed={!bubblesHidden}
+            onClick={(event) => {
+              event.stopPropagation();
+              toggleBubbles();
+            }}
+          >
+            {bubblesHidden ? "Bubbles" : "Hide bubbles"}
+          </button>
+        </div>
       ) : null}
       {patternInfoOpen && activePattern ? (
         <PatternInfoSheet
           pattern={activePattern}
+          muted={patternIsMuted(activePattern, muteState)}
+          onToggleMute={toggleActiveMute}
           onClose={() => setPatternInfoOpen(false)}
         />
       ) : null}

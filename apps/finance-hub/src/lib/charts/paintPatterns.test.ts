@@ -2,12 +2,17 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  PATTERN_CALLOUT_BOTTOM_RESERVE,
+  PATTERN_CALLOUT_TOP_RESERVE,
   clampCalloutBoxes,
+  dedupeCalloutSpecs,
   formationDurationLabel,
+  layoutPatternCallouts,
   measureCalloutBox,
   patternCalloutSpecs,
   patternFutureProjection,
 } from "@/app/components/tvchart/paintPatterns";
+import type { Projector } from "@/app/components/tvchart/paintOverlay";
 import type { ChartPattern } from "@/lib/charts/patterns";
 
 function stub(status: ChartPattern["status"], extra: Partial<ChartPattern> = {}): ChartPattern {
@@ -92,5 +97,73 @@ describe("Danny-style shared drawing helpers", () => {
 
   it("labels formation duration from the detected span", () => {
     assert.match(formationDurationLabel(stub("forming")), /Formation: ~\d+ wk · 2024-01-01 – 2024-03-01/);
+  });
+
+  it("dedupes stacked pivot callouts that share the same time and price", () => {
+    const pattern = stub("forming", {
+      kind: "ascending-triangle",
+      pivots: [
+        { index: 10, time: "2026-06-25", price: 106.37, kind: "low" },
+        { index: 18, time: "2026-07-10", price: 140, kind: "high" },
+        { index: 28, time: "2026-08-04", price: 118, kind: "low" },
+        { index: 36, time: "2026-08-20", price: 139.5, kind: "high" },
+      ],
+    });
+    const specs = patternCalloutSpecs(pattern);
+    const support = specs.filter((spec) => spec.time === "2026-06-25" && spec.price === 106.37);
+    assert.equal(support.length, 1);
+    assert.match(support[0]!.lines[0]!, /T1/);
+    assert.match(support[0]!.lines[0]!, /support/i);
+    const merged = dedupeCalloutSpecs([
+      { time: "2026-06-25", price: 106.37, lines: ["First support", "2026-06-25  $106.37"] },
+      { time: "2026-06-25", price: 106.37, lines: ["T1", "2026-06-25  $106.37"] },
+    ]);
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0]!.lines[0], "T1 · First support");
+  });
+
+  it("keeps callout boxes out of the top readout and bottom duration reserves", () => {
+    const size = measureCalloutBox(["First support", "2026-06-25  $106.37"]);
+    const clamped = clampCalloutBoxes(
+      [
+        { x: 12, y: 4, width: size.width, height: size.height, lines: ["First support"] },
+        { x: 16, y: 220, width: size.width, height: size.height, lines: ["T1"] },
+      ],
+      { width: 320, height: 240 },
+      { topReserve: PATTERN_CALLOUT_TOP_RESERVE, bottomReserve: PATTERN_CALLOUT_BOTTOM_RESERVE },
+    );
+    assert.equal(clamped.length, 2);
+    for (const box of clamped) {
+      assert.ok(box.y >= PATTERN_CALLOUT_TOP_RESERVE);
+      assert.ok(box.y + box.height <= 240 - PATTERN_CALLOUT_BOTTOM_RESERVE);
+    }
+    assert.equal(
+      clamped[0]!.x < clamped[1]!.x + clamped[1]!.width &&
+        clamped[0]!.x + clamped[0]!.width > clamped[1]!.x &&
+        clamped[0]!.y < clamped[1]!.y + clamped[1]!.height &&
+        clamped[0]!.y + clamped[0]!.height > clamped[1]!.y,
+      false,
+    );
+  });
+
+  it("hides gold callout boxes when bubbles are off and still labels the duration bracket", () => {
+    const pattern = stub("forming", {
+      kind: "double-bottom",
+      pivots: [
+        { index: 10, time: "2024-01-10", price: 88, kind: "low" },
+        { index: 22, time: "2024-01-22", price: 100, kind: "high" },
+        { index: 34, time: "2024-02-03", price: 88.4, kind: "low" },
+      ],
+    });
+    const projector: Projector = {
+      width: 400,
+      height: 240,
+      plotWidth: 360,
+      x: () => 80,
+      y: () => 120,
+    };
+    assert.equal(layoutPatternCallouts(pattern, projector, false).length, 0);
+    assert.ok(layoutPatternCallouts(pattern, projector, true).length > 0);
+    assert.match(formationDurationLabel(pattern), /Formation:/);
   });
 });

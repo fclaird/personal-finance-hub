@@ -3,10 +3,10 @@ export type OverlaySize = { width: number; height: number };
 export type OverlayPoint = { left: number; top: number };
 export type OverlayOffset = { dx: number; dy: number };
 
-/** Matches the readout `max-w-[min(420px,70%)]` cap so clamp uses the painted width. */
-export const PATTERN_READOUT_WIDTH = 420;
-export const PATTERN_READOUT_HEIGHT = 32;
-export const PATTERN_READOUT_MAX_FRACTION = 0.7;
+/** Matches the readout cap so clamp uses the painted width, including stepper / Mute / Bubbles. */
+export const PATTERN_READOUT_WIDTH = 640;
+export const PATTERN_READOUT_HEIGHT = 36;
+export const PATTERN_READOUT_MAX_FRACTION = 0.92;
 export const PATTERN_CARD_WIDTH = 360;
 /** Tall enough for the explanation card after the volatility line (~556px live). */
 export const PATTERN_CARD_HEIGHT = 560;
