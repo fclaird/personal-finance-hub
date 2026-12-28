@@ -57,7 +57,11 @@ export function ChartToolbar({
       <ToolButton active={magnet} label="Magnet snap to OHLC (Alt+G)" onClick={() => onMagnet(!magnet)}>
         ⌖
       </ToolButton>
-      <ToolButton active={locked} label="Lock drawings (Alt+L)" onClick={() => onLocked(!locked)}>
+      <ToolButton
+        active={locked}
+        label={locked ? "Unlock drawings to edit (Alt+L)" : "Lock drawings (Alt+L)"}
+        onClick={() => onLocked(!locked)}
+      >
         {locked ? "🔒" : "🔓"}
       </ToolButton>
       <ToolButton active={hidden} label="Hide drawings (Alt+V)" onClick={() => onHidden(!hidden)}>

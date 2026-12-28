@@ -242,6 +242,7 @@ export function paintDrawings(
   drawings: readonly Drawing[],
   selectedId: string | null,
   p: Projector,
+  locked = false,
 ) {
   ctx.save();
   ctx.font = "12px ui-sans-serif, system-ui, sans-serif";
@@ -324,7 +325,7 @@ export function paintDrawings(
       }
     }
   }
-  if (selectedId) {
+  if (selectedId && !locked) {
     const selected = drawings.find((drawing) => drawing.id === selectedId);
     if (selected) {
       ctx.setLineDash([]);

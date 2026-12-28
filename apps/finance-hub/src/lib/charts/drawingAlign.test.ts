@@ -225,6 +225,16 @@ describe("editing a drawing on another timeframe", () => {
   });
 });
 
+/** lightweight-charts 5.3.0 returns 0 for any non-integer logical index. Integer bars still map off-screen. */
+function lwc53LogicalToCoordinate(
+  logical: number,
+  opts: { first?: number; origin: number; spacing: number },
+): number | null {
+  if (!Number.isInteger(logical)) return 0;
+  const first = opts.first ?? 0;
+  return opts.origin + (logical - first) * opts.spacing;
+}
+
 describe("screen coordinate for an off-series anchor", () => {
   it("keeps a finite x when the scale cannot see the logical index", () => {
     const onScale = coordinateFromLogical(4.5, (logical) => logical * 10);
@@ -232,6 +242,89 @@ describe("screen coordinate for an off-series anchor", () => {
     const off = coordinateFromLogical(-780, (logical) => (logical === 0 ? 100 : logical === 1 ? 108 : null));
     assert.equal(off, 100 + (108 - 100) * -780);
     assert.equal(coordinateFromLogical(Number.NaN, () => 0), null);
+  });
+
+  it("interpolates fractional indices instead of pinning them to the left edge", () => {
+    const scale = { origin: 40, spacing: 12 };
+    const toX = (logical: number) => lwc53LogicalToCoordinate(logical, scale);
+    assert.equal(toX(2.4), 0);
+    const mid = coordinateFromLogical(2.4, toX);
+    assert.equal(mid, 40 + 2.4 * 12);
+    assert.notEqual(mid, 0);
+
+    const a = coordinateFromLogical(3, toX);
+    const b = coordinateFromLogical(7.5, toX);
+    assert.equal(a, 40 + 3 * 12);
+    assert.equal(b, 40 + 7.5 * 12);
+    const rolled = { ...scale, origin: 10 };
+    const toRolled = (logical: number) => lwc53LogicalToCoordinate(logical, rolled);
+    assert.equal(coordinateFromLogical(3, toRolled), 10 + 3 * 12);
+    assert.equal(coordinateFromLogical(7.5, toRolled), 10 + 7.5 * 12);
+    const slopeBefore = (b! - a!) / (7.5 - 3);
+    const slopeAfter =
+      (coordinateFromLogical(7.5, toRolled)! - coordinateFromLogical(3, toRolled)!) / (7.5 - 3);
+    assert.equal(slopeBefore, 12);
+    assert.equal(slopeAfter, 12);
+  });
+
+  it("places daily-drawn endpoints on weekly and monthly bars without a left-edge pin", () => {
+    const weekly = weekStarts("2024-01-01", 10);
+    const monthly = monthStarts("2024-01-01", 6);
+    const weekScale = { origin: 24, spacing: 18 };
+    const monthScale = { origin: 16, spacing: 28 };
+    const weekX = (logical: number) => lwc53LogicalToCoordinate(logical, weekScale);
+    const monthX = (logical: number) => lwc53LogicalToCoordinate(logical, monthScale);
+
+    const monday = drawingLogicalIndex("2024-01-08", bars(weekly), "1wk");
+    const wednesday = drawingLogicalIndex("2024-01-03", bars(weekly), "1wk");
+    assert.equal(monday, 1);
+    assert.ok(wednesday != null && !Number.isInteger(wednesday));
+    assert.equal(weekX(wednesday!), 0);
+    assert.equal(coordinateFromLogical(monday!, weekX), 24 + 1 * 18);
+    assert.equal(coordinateFromLogical(wednesday!, weekX), 24 + wednesday! * 18);
+
+    const monthStart = drawingLogicalIndex("2024-03-01", bars(monthly), "1mo");
+    const midMonth = drawingLogicalIndex("2024-01-15", bars(monthly), "1mo");
+    assert.equal(monthStart, 2);
+    assert.ok(midMonth != null && !Number.isInteger(midMonth));
+    assert.equal(monthX(midMonth!), 0);
+    assert.equal(coordinateFromLogical(monthStart!, monthX), 16 + 2 * 28);
+    assert.equal(coordinateFromLogical(midMonth!, monthX), 16 + midMonth! * 28);
+
+    const zoomedWeek = { ...weekScale, origin: 8, spacing: 30 };
+    const zoomedX = (logical: number) => lwc53LogicalToCoordinate(logical, zoomedWeek);
+    const left = coordinateFromLogical(wednesday!, zoomedX)!;
+    const right = coordinateFromLogical(monday!, zoomedX)!;
+    assert.ok(Math.abs((right - left) / (monday! - wednesday!) - 30) < 1e-9);
+  });
+
+  it("extrapolates a fractional off-screen index from whole-bar spacing", () => {
+    const scale = { origin: 50, spacing: 10 };
+    const toX = (logical: number) => lwc53LogicalToCoordinate(logical, scale);
+    assert.equal(toX(-2.25), 0);
+    const before = coordinateFromLogical(-2.25, toX);
+    assert.equal(before, 50 + -2.25 * 10);
+    assert.notEqual(before, 0);
+
+    const after = coordinateFromLogical(10.4, toX);
+    assert.equal(after, 50 + 10.4 * 10);
+
+    const scrolled = { first: 4, origin: 20, spacing: 14 };
+    const scrolledX = (logical: number) => lwc53LogicalToCoordinate(logical, scrolled);
+    assert.equal(scrolledX(1.5), 0);
+    const offLeft = coordinateFromLogical(1.5, scrolledX);
+    assert.equal(offLeft, 20 + (1.5 - 4) * 14);
+    const stillOn = coordinateFromLogical(6, scrolledX);
+    assert.equal(stillOn, 20 + (6 - 4) * 14);
+
+    const sparse = (logical: number) => {
+      if (!Number.isInteger(logical)) return 0;
+      if (logical === 0) return 50;
+      if (logical === 1) return 60;
+      return null;
+    };
+    assert.equal(coordinateFromLogical(-2.25, sparse), 50 + (60 - 50) * -2.25);
+    assert.equal(coordinateFromLogical(10.4, sparse), 50 + (60 - 50) * 10.4);
   });
 
   it("looks up 5000 anchors on a 2500-bar series well under 150ms", () => {
