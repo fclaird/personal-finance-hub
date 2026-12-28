@@ -21,22 +21,30 @@ export function ChartSidePanel({
   watchlist,
   mode,
   alerts = [],
+  mutedAlerts = [],
+  showMuted = false,
   onToggleMode,
   onPick,
   onAdd,
   onRemove,
   onPickAlert,
+  onToggleShowMuted,
+  onOpenMutePopup,
 }: {
   active: string;
   book: PanelRow[];
   watchlist: PanelRow[];
   mode: ChangeMode;
   alerts?: readonly PatternBookAlertView[];
+  mutedAlerts?: readonly PatternBookAlertView[];
+  showMuted?: boolean;
   onToggleMode: () => void;
   onPick: (symbol: string) => void;
   onAdd: (symbol: string) => void;
   onRemove: (symbol: string) => void;
   onPickAlert?: (alert: PatternBookAlertView) => void;
+  onToggleShowMuted?: () => void;
+  onOpenMutePopup?: () => void;
 }) {
   const [draft, setDraft] = useState("");
   const activeRef = useRef<HTMLButtonElement | null>(null);
@@ -121,42 +129,75 @@ export function ChartSidePanel({
             />
           ))
         )}
-        {alerts.length > 0 ? (
-          <>
-            <SectionLabel>Alerts</SectionLabel>
-            {alerts.map((alert) => {
-              const tone = patternAlertTone(alert.direction, alert.target, alert.breakout);
-              return (
-                <li key={alert.patternId} className="border-b border-zinc-800">
-                  <button
-                    type="button"
-                    data-pattern-alert-row={alert.patternId}
-                    onClick={() => (onPickAlert ? onPickAlert(alert) : onPick(alert.symbol))}
-                    className={
-                      "flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs text-zinc-100 hover:bg-zinc-900 " +
-                      (tone === "bearish"
-                        ? "pattern-alert-row-bearish"
-                        : tone === "bullish"
-                          ? "pattern-alert-row-bullish"
-                          : "pattern-alert-row-neutral")
-                    }
-                  >
-                    <span
-                      className={
-                        "pattern-alert-flash h-2.5 w-2.5 shrink-0 rounded-full " +
-                        (tone === "bearish" ? "bg-red-400" : tone === "bullish" ? "bg-emerald-400" : "bg-amber-300")
-                      }
-                      aria-hidden="true"
-                    />
-                    <span className="min-w-0 flex-1 truncate font-semibold">{alert.symbol}</span>
-                    <span className="truncate text-zinc-300">{alert.formation}</span>
-                    <span className="shrink-0 uppercase text-zinc-400">{alert.interval === "1wk" ? "1wk" : "1d"}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </>
-        ) : null}
+        <SectionLabel>Alerts</SectionLabel>
+        {alerts.length === 0 ? <li className="px-3 py-2 text-sm text-zinc-300">No live pattern alerts</li> : null}
+        {alerts.map((alert) => {
+          const tone = patternAlertTone(alert.direction, alert.target, alert.breakout);
+          return (
+            <li key={alert.patternId} className="border-b border-zinc-800">
+              <button
+                type="button"
+                data-pattern-alert-row={alert.patternId}
+                onClick={() => (onPickAlert ? onPickAlert(alert) : onPick(alert.symbol))}
+                className={
+                  "flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs text-zinc-100 hover:bg-zinc-900 " +
+                  (tone === "bearish"
+                    ? "pattern-alert-row-bearish"
+                    : tone === "bullish"
+                      ? "pattern-alert-row-bullish"
+                      : "pattern-alert-row-neutral")
+                }
+              >
+                <span
+                  className={
+                    "pattern-alert-flash h-2.5 w-2.5 shrink-0 rounded-full " +
+                    (tone === "bearish" ? "bg-red-400" : tone === "bullish" ? "bg-emerald-400" : "bg-amber-300")
+                  }
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 flex-1 truncate font-semibold">{alert.symbol}</span>
+                <span className="truncate text-zinc-300">{alert.formation}</span>
+                <span className="shrink-0 uppercase text-zinc-400">{alert.interval === "1wk" ? "1wk" : "1d"}</span>
+              </button>
+            </li>
+          );
+        })}
+        {showMuted
+          ? mutedAlerts.map((alert) => (
+              <li key={`muted-${alert.patternId}`} className="border-b border-zinc-800">
+                <button
+                  type="button"
+                  data-pattern-alert-row={alert.patternId}
+                  onClick={() => (onPickAlert ? onPickAlert(alert) : onPick(alert.symbol))}
+                  className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs text-zinc-300 hover:bg-zinc-900"
+                >
+                  <span className="min-w-0 flex-1 truncate font-semibold">{alert.symbol}</span>
+                  <span className="truncate">{alert.formation}</span>
+                  <span className="shrink-0 uppercase">Muted</span>
+                </button>
+              </li>
+            ))
+          : null}
+        <li className="border-b border-zinc-800 p-2">
+          <div className="flex flex-col gap-1">
+            <button
+              type="button"
+              data-pattern-show-muted
+              className="h-8 rounded border border-zinc-400 bg-zinc-900 px-2 text-left text-xs text-zinc-100"
+              onClick={() => onToggleShowMuted?.()}
+            >
+              {showMuted ? "Hide muted patterns" : "Show muted patterns"}
+            </button>
+            <button
+              type="button"
+              data-pattern-mute-manage
+              className="h-8 rounded border border-zinc-400 bg-zinc-900 px-2 text-left text-xs text-zinc-100"
+              onClick={() => onOpenMutePopup?.()}
+            >
+              Manage muted patterns
+            </button>
+          </div>
+        </li>
       </ul>
     </aside>
   );

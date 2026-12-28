@@ -1,9 +1,12 @@
 import { distToSegment } from "@/lib/charts/drawings";
+import { formatPx } from "@/lib/charts/format";
 import { timeBarsAhead } from "@/lib/charts/futureDraw";
+import { formatPatternDate } from "@/lib/charts/patternHelp";
 import {
   isStraightEdgedPattern,
   patternBadgeLabel,
   patternIsHistorical,
+  patternLabel,
   patternTargetText,
   type ChartPattern,
 } from "@/lib/charts/patterns";
@@ -18,11 +21,18 @@ const LABEL = "#f4f4f5";
 const BADGE_FILL = "rgba(19, 23, 34, 0.92)";
 const BADGE_STROKE = "rgba(196, 181, 253, 0.85)";
 const CONFIRM_PATH = "rgba(103, 232, 249, 0.92)";
+const FILL = "rgba(196, 181, 253, 0.16)";
+const FORMING_LEG = "rgba(253, 224, 71, 0.98)";
+const CALLOUT_FILL = "rgba(19, 23, 34, 0.94)";
+const CALLOUT_STROKE = "rgba(251, 191, 36, 0.95)";
 const FUTURE_BARS = 12;
 
 export const PATTERN_HIT_PX = 8;
 export const PATTERN_BADGE_HEIGHT = 24;
 export const PATTERN_BADGE_FONT = "14px ui-sans-serif, system-ui, sans-serif";
+export const PATTERN_CALLOUT_FONT = "11px ui-sans-serif, system-ui, sans-serif";
+
+export type PatternPaintVariant = "desktop" | "phone";
 
 export type PatternBadgeBox = {
   id: string;
@@ -33,6 +43,14 @@ export type PatternBadgeBox = {
   text: string;
 };
 
+export type PatternCalloutBox = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  lines: string[];
+};
+
 export type PatternHitLayout = {
   id: string;
   pattern: ChartPattern;
@@ -41,6 +59,12 @@ export type PatternHitLayout = {
   contour: Array<{ x: number; y: number }>;
   boundaries: Array<Array<{ x: number; y: number }>>;
   contractionArc: Array<{ x: number; y: number }>;
+};
+
+export type PatternCalloutSpec = {
+  time: ChartTime;
+  price: number;
+  lines: string[];
 };
 
 function xy(p: Projector, time: ChartPattern["contour"][number]["time"], price: number): { x: number; y: number } | null {
@@ -64,14 +88,16 @@ function measureBadgeWidth(text: string): number {
 
 function necklineSegment(pattern: ChartPattern, p: Projector): { x1: number; y1: number; x2: number; y2: number } | null {
   const neckStart = xy(p, pattern.neckline.start.time, pattern.neckline.start.price);
-  const neckEndX = p.x(pattern.endTime) ?? p.width - 8;
-  const neckEndY = p.y(pattern.neckline.end.price);
+  const plotRight = (p.plotWidth ?? p.width) - 4;
+  const shoulders = pattern.kind === "head-shoulders" || pattern.kind === "inverse-head-shoulders";
+  const neckEndX = shoulders ? plotRight : (p.x(pattern.endTime) ?? plotRight);
+  const neckEndY = shoulders ? (p.y(pattern.breakout) ?? p.y(pattern.neckline.end.price)) : p.y(pattern.neckline.end.price);
   if (!neckStart || neckEndY == null) return null;
   if (!clipY(neckStart.y, p.height) && !clipY(neckEndY, p.height)) return null;
   return {
     x1: neckStart.x,
     y1: neckStart.y,
-    x2: Math.min(p.width - 4, Math.max(neckEndX, neckStart.x + 24)),
+    x2: Math.min(plotRight, Math.max(neckEndX, neckStart.x + 24)),
     y2: neckEndY,
   };
 }
@@ -306,75 +332,432 @@ function drawFutureProjections(
   ctx.restore();
 }
 
+function pctLabel(part: number, whole: number): string | null {
+  if (!(whole > 0) || !Number.isFinite(part)) return null;
+  return `${((part / whole) * 100).toFixed(1)}%`;
+}
+
+function calloutLines(title: string, time: ChartTime, price: number, metric?: string | null): string[] {
+  const lines = [title, `${formatPatternDate(time)}  $${formatPx(price)}`];
+  if (metric) lines.push(metric);
+  return lines;
+}
+
+export function patternCalloutSpecs(pattern: ChartPattern): PatternCalloutSpec[] {
+  const specs: PatternCalloutSpec[] = [];
+  const push = (title: string, time: ChartTime | undefined, price: number | undefined, metric?: string | null) => {
+    if (time == null || price == null || !Number.isFinite(price)) return;
+    specs.push({ time, price, lines: calloutLines(title, time, price, metric) });
+  };
+
+  if (pattern.kind === "double-bottom" || pattern.kind === "double-top") {
+    const first = pattern.pivots[0];
+    const neck = pattern.pivots[1];
+    const second = pattern.pivots[2];
+    const peak = first && second ? (pattern.kind === "double-bottom" ? Math.min(first.price, second.price) : Math.max(first.price, second.price)) : first?.price;
+    const depth = peak && neck ? pctLabel(Math.abs(peak - neck.price), peak) : null;
+    push("Extreme 1", first?.time, first?.price);
+    push(pattern.kind === "double-bottom" ? "Peak / Neckline" : "Trough / Neckline", neck?.time, neck?.price, depth ? `Depth ${depth}` : null);
+    push("Extreme 2", second?.time, second?.price);
+    return specs;
+  }
+
+  if (pattern.kind === "head-shoulders" || pattern.kind === "inverse-head-shoulders") {
+    push("Left Shoulder", pattern.pivots[0]?.time, pattern.pivots[0]?.price);
+    push("Head", pattern.pivots[2]?.time, pattern.pivots[2]?.price);
+    push("Right Shoulder", pattern.pivots[4]?.time, pattern.pivots[4]?.price);
+    push("Neckline", pattern.pivots[1]?.time ?? pattern.neckline.start.time, pattern.pivots[1]?.price ?? pattern.neckline.start.price);
+    return specs;
+  }
+
+  if (
+    pattern.kind === "ascending-triangle" ||
+    pattern.kind === "descending-triangle" ||
+    pattern.kind === "symmetrical-triangle"
+  ) {
+    const highs = pattern.pivots.filter((pivot) => pivot.kind === "high");
+    const lows = pattern.pivots.filter((pivot) => pivot.kind === "low");
+    push("First resistance", highs[0]?.time, highs[0]?.price);
+    push("Last resistance", highs[highs.length - 1]?.time, highs[highs.length - 1]?.price);
+    push("First support", lows[0]?.time, lows[0]?.price);
+    push("Last support", lows[lows.length - 1]?.time, lows[lows.length - 1]?.price);
+    const steps = pattern.kind === "ascending-triangle" ? lows : pattern.kind === "descending-triangle" ? highs : [...highs, ...lows].sort((a, b) => a.index - b.index);
+    steps.slice(0, 3).forEach((pivot, index) => {
+      const prev = steps[index - 1];
+      const contraction = prev ? pctLabel(Math.abs(prev.price - pivot.price), Math.max(prev.price, pivot.price)) : null;
+      push(`T${index + 1}`, pivot.time, pivot.price, contraction ? `Contraction ${contraction}` : null);
+    });
+    const lastHigh = highs[highs.length - 1];
+    const lastLow = lows[lows.length - 1];
+    if (lastHigh && lastLow) {
+      push("Apex", lastHigh.time > lastLow.time ? lastHigh.time : lastLow.time, (lastHigh.price + lastLow.price) / 2);
+    }
+    return specs;
+  }
+
+  if (pattern.kind === "bull-flag" || pattern.kind === "bear-flag") {
+    const poleStart = pattern.pivots[0];
+    const poleEnd = pattern.pivots[1];
+    const flagHigh = pattern.pivots[2];
+    const flagLow = pattern.pivots[3];
+    const retrace =
+      poleStart && poleEnd && flagHigh && flagLow
+        ? pctLabel(
+            pattern.kind === "bull-flag" ? poleEnd.price - flagLow.price : flagHigh.price - poleEnd.price,
+            Math.abs(poleEnd.price - poleStart.price),
+          )
+        : null;
+    push("Pole start", poleStart?.time, poleStart?.price);
+    push(pattern.kind === "bull-flag" ? "Pole top" : "Pole bottom", poleEnd?.time, poleEnd?.price);
+    push("Flag high", flagHigh?.time, flagHigh?.price);
+    push("Flag low", flagLow?.time, flagLow?.price, retrace ? `Retrace ${retrace}` : null);
+    return specs;
+  }
+
+  if (pattern.kind === "flat-base") {
+    const highs = pattern.pivots.filter((pivot) => pivot.kind === "high");
+    const lows = pattern.pivots.filter((pivot) => pivot.kind === "low");
+    const ceiling = highs[0] ?? pattern.pivots[0];
+    const floor = lows[0] ?? pattern.pivots[1];
+    push("Ceiling", ceiling?.time, ceiling?.price);
+    push("Floor", floor?.time, floor?.price);
+    push("First touch", pattern.pivots[0]?.time, pattern.pivots[0]?.price);
+    push("Last touch", pattern.pivots[pattern.pivots.length - 1]?.time, pattern.pivots[pattern.pivots.length - 1]?.price);
+    return specs;
+  }
+
+  return specs;
+}
+
+export function measureCalloutBox(lines: readonly string[]): { width: number; height: number } {
+  const width = Math.max(92, Math.round(Math.max(...lines.map((line) => line.length), 8) * 6.2 + 14));
+  const height = 8 + lines.length * 13;
+  return { width, height };
+}
+
+function boxesOverlap(a: PatternCalloutBox, b: PatternCalloutBox): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+/** Keep gold callout boxes inside the plot and nudged off each other. */
+export function clampCalloutBoxes(
+  boxes: PatternCalloutBox[],
+  viewport: { width: number; height: number },
+  edge = 6,
+): PatternCalloutBox[] {
+  const placed: PatternCalloutBox[] = [];
+  for (const box of boxes) {
+    let x = Math.min(Math.max(edge, box.x), Math.max(edge, viewport.width - box.width - edge));
+    let y = Math.min(Math.max(edge, box.y), Math.max(edge, viewport.height - box.height - edge));
+    let guard = 0;
+    while (placed.some((other) => boxesOverlap({ ...box, x, y }, other)) && guard < 12) {
+      y += box.height + 4;
+      if (y + box.height > viewport.height - edge) {
+        y = edge;
+        x += 10;
+      }
+      x = Math.min(Math.max(edge, x), Math.max(edge, viewport.width - box.width - edge));
+      y = Math.min(Math.max(edge, y), Math.max(edge, viewport.height - box.height - edge));
+      guard += 1;
+    }
+    placed.push({ ...box, x, y });
+  }
+  return placed;
+}
+
+export function calloutBox(
+  ctx: CanvasRenderingContext2D,
+  box: PatternCalloutBox,
+): void {
+  ctx.save();
+  ctx.fillStyle = CALLOUT_FILL;
+  ctx.strokeStyle = CALLOUT_STROKE;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") ctx.roundRect(box.x, box.y, box.width, box.height, 4);
+  else ctx.rect(box.x, box.y, box.width, box.height);
+  ctx.fill();
+  ctx.stroke();
+  ctx.font = PATTERN_CALLOUT_FONT;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  box.lines.forEach((line, index) => {
+    ctx.fillStyle = index === 0 ? "#fde68a" : LABEL;
+    ctx.fillText(line, box.x + 6, box.y + 4 + index * 13);
+  });
+  ctx.restore();
+}
+
+export function formationDurationLabel(pattern: Pick<ChartPattern, "kind" | "interval" | "startIndex" | "endIndex" | "startTime" | "endTime">): string {
+  const bars = Math.max(1, pattern.endIndex - pattern.startIndex + 1);
+  const weeks = pattern.interval === "1wk" ? bars : Math.max(1, Math.round(bars / 5));
+  const span = weeks >= 9 ? `~${Math.max(1, Math.round(weeks / 4.3))} mo` : `~${weeks} wk`;
+  return `Formation: ${span} · ${formatPatternDate(pattern.startTime)} – ${formatPatternDate(pattern.endTime)}`;
+}
+
+export function durationBracket(
+  ctx: CanvasRenderingContext2D,
+  left: number,
+  right: number,
+  y: number,
+  label: string,
+  compact = false,
+): void {
+  const x1 = Math.min(left, right);
+  const x2 = Math.max(left, right);
+  ctx.save();
+  ctx.strokeStyle = "rgba(253, 224, 71, 0.9)";
+  ctx.fillStyle = LABEL;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x1, y - 6);
+  ctx.lineTo(x1, y);
+  ctx.lineTo(x2, y);
+  ctx.lineTo(x2, y - 6);
+  ctx.stroke();
+  ctx.font = compact ? "10px ui-sans-serif, system-ui, sans-serif" : "11px ui-sans-serif, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  const text = compact ? label.replace("Formation: ", "") : label;
+  ctx.fillText(text, (x1 + x2) / 2, y + 3);
+  ctx.restore();
+}
+
+function interiorPolygon(layout: PatternHitLayout): Array<{ x: number; y: number }> {
+  if (layout.boundaries.length >= 2) {
+    const flag = layout.pattern.kind === "bull-flag" || layout.pattern.kind === "bear-flag";
+    const upper = layout.boundaries[flag ? 1 : 0] ?? layout.boundaries[0]!;
+    const lower = layout.boundaries[flag ? 2 : 1] ?? layout.boundaries[1]!;
+    return [...upper, ...[...lower].reverse()];
+  }
+  if (layout.contour.length >= 3 && layout.neckline) {
+    return [
+      ...layout.contour,
+      { x: layout.neckline.x2, y: layout.neckline.y2 },
+      { x: layout.neckline.x1, y: layout.neckline.y1 },
+    ];
+  }
+  if (layout.contour.length >= 3) return layout.contour;
+  return [];
+}
+
+export function fillPatternInterior(ctx: CanvasRenderingContext2D, points: readonly { x: number; y: number }[]): void {
+  if (points.length < 3) return;
+  ctx.save();
+  ctx.fillStyle = FILL;
+  ctx.beginPath();
+  ctx.moveTo(points[0]!.x, points[0]!.y);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i]!.x, points[i]!.y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+export function highlightFormingFinalSegment(
+  ctx: CanvasRenderingContext2D,
+  points: readonly { x: number; y: number }[],
+): void {
+  if (points.length < 2) return;
+  const a = points[points.length - 2]!;
+  const b = points[points.length - 1]!;
+  ctx.save();
+  ctx.strokeStyle = FORMING_LEG;
+  ctx.lineWidth = 3.25;
+  ctx.setLineDash([]);
+  ctx.lineJoin = "miter";
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function formingHighlightPoints(layout: PatternHitLayout): Array<{ x: number; y: number }> {
+  if (layout.boundaries.length > 0) {
+    const last = layout.boundaries[layout.boundaries.length - 1]!;
+    if (last.length >= 2) return last;
+  }
+  return layout.contour;
+}
+
+function drawInlineName(
+  ctx: CanvasRenderingContext2D,
+  pattern: ChartPattern,
+  x: number,
+  y: number,
+): void {
+  ctx.save();
+  ctx.font = "12px ui-sans-serif, system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "bottom";
+  ctx.fillStyle = "rgba(19, 23, 34, 0.82)";
+  const text = patternLabel(pattern.kind);
+  const width = ctx.measureText(text).width;
+  ctx.fillRect(x - 2, y - 14, width + 6, 13);
+  ctx.fillStyle = "#fde68a";
+  ctx.fillText(text, x, y - 2);
+  ctx.restore();
+}
+
+function layoutCallouts(pattern: ChartPattern, p: Projector): PatternCalloutBox[] {
+  const boxes: PatternCalloutBox[] = [];
+  for (const spec of patternCalloutSpecs(pattern)) {
+    const point = xy(p, spec.time, spec.price);
+    if (!point) continue;
+    const size = measureCalloutBox(spec.lines);
+    boxes.push({
+      x: point.x + 8,
+      y: point.y - size.height - 8,
+      width: size.width,
+      height: size.height,
+      lines: spec.lines,
+    });
+  }
+  return clampCalloutBoxes(boxes, { width: p.plotWidth ?? p.width, height: p.height });
+}
+
+function paintCupHandle(
+  ctx: CanvasRenderingContext2D,
+  layout: PatternHitLayout,
+  p: Projector,
+  opts: { lastTime?: ChartTime; lastClose?: number; interval?: ChartInterval; badges?: boolean },
+) {
+  const pattern = layout.pattern;
+  const contour = layout.contour;
+  const historical = patternIsHistorical(pattern);
+  ctx.save();
+  ctx.globalAlpha = historical ? 0.62 : 1;
+  if (contour.length >= 2) {
+    ctx.save();
+    ctx.strokeStyle = CONTOUR;
+    ctx.lineWidth = 2.25;
+    ctx.setLineDash([]);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    strokeSmoothContour(ctx, contour);
+    ctx.restore();
+  }
+  if (layout.neckline) {
+    ctx.save();
+    ctx.strokeStyle = NECKLINE;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    ctx.moveTo(layout.neckline.x1, layout.neckline.y1);
+    ctx.lineTo(layout.neckline.x2, layout.neckline.y2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  const plotRight = (p.plotWidth ?? p.width) - 8;
+  const left = Math.max(8, contour[0]?.x ?? 8);
+  const right = Math.min(plotRight, Math.max(left + 48, (p.x(pattern.endTime) ?? plotRight) + 28));
+  const targetLabel = pattern.targetReached
+    ? patternTargetText(pattern)
+    : `Target $${pattern.target.toFixed(2)} (${pattern.targetPct >= 0 ? "+" : ""}${pattern.targetPct.toFixed(1)}%)`;
+  drawDashedLevel(ctx, p, pattern.target, left, right, TARGET, targetLabel);
+  drawDashedLevel(ctx, p, pattern.invalidation, left, right, INVALIDATION, `Inv $${pattern.invalidation.toFixed(2)}`);
+  if (!historical) drawFutureProjections(ctx, pattern, p, opts.lastTime, opts.lastClose, opts.interval);
+  ctx.restore();
+  if (opts.badges !== false && layout.badge) drawBadge(ctx, layout.badge);
+}
+
+function paintStraightFormation(
+  ctx: CanvasRenderingContext2D,
+  layout: PatternHitLayout,
+  p: Projector,
+  opts: {
+    lastTime?: ChartTime;
+    lastClose?: number;
+    interval?: ChartInterval;
+    badges?: boolean;
+    variant?: PatternPaintVariant;
+  },
+) {
+  const pattern = layout.pattern;
+  const contour = layout.contour;
+  const historical = patternIsHistorical(pattern);
+  const phone = opts.variant === "phone";
+  ctx.save();
+  ctx.globalAlpha = historical ? 0.62 : 1;
+
+  fillPatternInterior(ctx, interiorPolygon(layout));
+
+  ctx.save();
+  ctx.strokeStyle = CONTOUR;
+  ctx.lineWidth = 2.25;
+  ctx.setLineDash([]);
+  ctx.lineJoin = "miter";
+  ctx.lineCap = "butt";
+  if (layout.boundaries.length > 0) {
+    for (const line of layout.boundaries) strokeStraightContour(ctx, line);
+  } else if (contour.length >= 2) {
+    strokeStraightContour(ctx, contour);
+  }
+  if (layout.contractionArc.length >= 2) strokeStraightContour(ctx, layout.contractionArc);
+  ctx.restore();
+
+  if (pattern.status === "forming" || pattern.status === "developing") {
+    highlightFormingFinalSegment(ctx, formingHighlightPoints(layout));
+  }
+
+  if (layout.neckline) {
+    ctx.save();
+    ctx.strokeStyle = NECKLINE;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    ctx.moveTo(layout.neckline.x1, layout.neckline.y1);
+    ctx.lineTo(layout.neckline.x2, layout.neckline.y2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const plotRight = (p.plotWidth ?? p.width) - 8;
+  const startX = p.x(pattern.startTime) ?? contour[0]?.x ?? 8;
+  const endX = p.x(pattern.endTime) ?? contour[contour.length - 1]?.x ?? plotRight;
+  const left = Math.max(8, Math.min(startX, endX));
+  const right = Math.min(plotRight, Math.max(left + 48, Math.max(startX, endX)));
+  const targetLabel = pattern.targetReached
+    ? patternTargetText(pattern)
+    : `Target $${pattern.target.toFixed(2)} (${pattern.targetPct >= 0 ? "+" : ""}${pattern.targetPct.toFixed(1)}%)`;
+  drawDashedLevel(ctx, p, pattern.target, left, right, TARGET, targetLabel);
+  drawDashedLevel(ctx, p, pattern.invalidation, left, right, INVALIDATION, `Inv $${pattern.invalidation.toFixed(2)}`);
+  if (!historical) drawFutureProjections(ctx, pattern, p, opts.lastTime, opts.lastClose, opts.interval);
+
+  const nameY = Math.max(18, (layout.neckline?.y1 ?? contour[0]?.y ?? 24) - 8);
+  drawInlineName(ctx, pattern, left, nameY);
+  const lows = [
+    ...contour.map((point) => point.y),
+    ...layout.boundaries.flatMap((line) => line.map((point) => point.y)),
+  ].filter((value) => Number.isFinite(value));
+  const floor = lows.length ? Math.max(...lows) : p.height - 28;
+  durationBracket(ctx, left, right, Math.min(p.height - 18, floor + 16), formationDurationLabel(pattern), phone);
+
+  if (!phone) {
+    for (const box of layoutCallouts(pattern, p)) calloutBox(ctx, box);
+  }
+  ctx.restore();
+  if (!phone && opts.badges !== false && layout.badge) drawBadge(ctx, layout.badge);
+}
+
 /** Canvas overlay. Uses price/time coordinates only, so Lightweight Charts autoscale stays on the candles. */
 export function paintPatterns(
   ctx: CanvasRenderingContext2D,
   patterns: readonly ChartPattern[],
   p: Projector,
-  opts: { lastTime?: ChartTime; lastClose?: number; interval?: ChartInterval; badges?: boolean } = {},
+  opts: {
+    lastTime?: ChartTime;
+    lastClose?: number;
+    interval?: ChartInterval;
+    badges?: boolean;
+    variant?: PatternPaintVariant;
+  } = {},
 ) {
   if (!patterns.length) return;
   const layouts = layoutPatternHits(patterns, p);
   for (const layout of layouts) {
-    const pattern = layout.pattern;
-    const contour = layout.contour;
-    const historical = patternIsHistorical(pattern);
-    ctx.save();
-    ctx.globalAlpha = historical ? 0.62 : 1;
-    const straight = pattern.drawStyle === "straight" || isStraightEdgedPattern(pattern.kind);
-    if (straight && layout.boundaries.length > 0) {
-      ctx.save();
-      ctx.strokeStyle = CONTOUR;
-      ctx.lineWidth = 2.25;
-      ctx.setLineDash([]);
-      ctx.lineJoin = "miter";
-      ctx.lineCap = "butt";
-      for (const line of layout.boundaries) strokeStraightContour(ctx, line);
-      ctx.restore();
-      if (layout.contractionArc.length >= 2) {
-        ctx.save();
-        ctx.strokeStyle = CONTOUR;
-        ctx.lineWidth = 2;
-        ctx.setLineDash([]);
-        ctx.lineJoin = "round";
-        ctx.lineCap = "round";
-        strokeSmoothContour(ctx, layout.contractionArc);
-        ctx.restore();
-      }
-    } else if (contour.length >= 2) {
-      ctx.save();
-      ctx.strokeStyle = CONTOUR;
-      ctx.lineWidth = 2.25;
-      ctx.setLineDash([]);
-      ctx.lineJoin = "round";
-      ctx.lineCap = "round";
-      if (straight) strokeStraightContour(ctx, contour);
-      else strokeSmoothContour(ctx, contour);
-      ctx.restore();
-    }
-
-    if (layout.neckline) {
-      ctx.save();
-      ctx.strokeStyle = NECKLINE;
-      ctx.lineWidth = 2;
-      ctx.setLineDash([7, 5]);
-      ctx.beginPath();
-      ctx.moveTo(layout.neckline.x1, layout.neckline.y1);
-      ctx.lineTo(layout.neckline.x2, layout.neckline.y2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    const plotRight = (p.plotWidth ?? p.width) - 8;
-    const left = Math.max(8, contour[0]?.x ?? 8);
-    const right = Math.min(plotRight, Math.max(left + 48, (p.x(pattern.endTime) ?? plotRight) + 28));
-    const targetLabel = pattern.targetReached
-      ? patternTargetText(pattern)
-      : `Target $${pattern.target.toFixed(2)} (${pattern.targetPct >= 0 ? "+" : ""}${pattern.targetPct.toFixed(1)}%)`;
-    drawDashedLevel(ctx, p, pattern.target, left, right, TARGET, targetLabel);
-    drawDashedLevel(ctx, p, pattern.invalidation, left, right, INVALIDATION, `Inv $${pattern.invalidation.toFixed(2)}`);
-    if (!historical) drawFutureProjections(ctx, pattern, p, opts.lastTime, opts.lastClose, opts.interval);
-    ctx.restore();
-    if (opts.badges !== false && layout.badge) drawBadge(ctx, layout.badge);
+    if (layout.pattern.kind === "cup-handle") paintCupHandle(ctx, layout, p, opts);
+    else paintStraightFormation(ctx, layout, p, opts);
   }
 }

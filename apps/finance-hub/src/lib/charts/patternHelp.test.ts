@@ -234,6 +234,13 @@ describe("pattern help copy", () => {
     assert.equal(card.fitNote, PATTERN_FIT_DISCLAIMER);
     assert.match(card.reliability, /shape-fit score, not a guessed win rate/);
     assert.equal(patternFitScore(0.85), "85/100");
+    assert.deepEqual(card.shapeFlags, []);
+    assert.ok(card.callouts.some((line) => /Extreme 1/.test(line)));
+  });
+
+  it("surfaces shape flags on the hover card", () => {
+    const card = patternHelpCard(stubPattern("double-top", "forming", { shapeFlags: ["Volume not confirmed", "Stale: 9 weeks since completion"] }));
+    assert.deepEqual(card.shapeFlags, ["Volume not confirmed", "Stale: 9 weeks since completion"]);
   });
 
   it("marks a reached target and keeps bearish percents negative until then", () => {

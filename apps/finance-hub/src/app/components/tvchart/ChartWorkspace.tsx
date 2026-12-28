@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { ChartHelpButton, ChartHelpPopup, useChartHelp } from "@/app/components/tvchart/ChartHelpPopup";
@@ -68,7 +68,17 @@ import type { ListExtendedBadge, PanelRow } from "@/app/components/tvchart/Chart
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/charts/palette";
 import { atr14PctFromCandles, detectChartPatterns, parseChartPatterns, type ChartPattern } from "@/lib/charts/patterns";
 import { PatternBookAlertCard, type PatternBookAlertView } from "@/app/components/tvchart/PatternBookAlertCard";
+import { PatternMutePopup } from "@/app/components/tvchart/PatternMutePopup";
 import { patternAlertsForSymbol } from "@/lib/charts/patternHelp";
+import {
+  commitPatternMuteState,
+  emptyPatternMuteState,
+  patternMuteSnapshot,
+  readPatternMuteState,
+  subscribePatternMute,
+  visibleMutedAlerts,
+  visibleMutedPatterns,
+} from "@/lib/charts/patternMute";
 import { resolveChartInterval } from "@/lib/charts/intervals";
 
 const RECENT_KEY = "fh.chart.recent.v1";
@@ -144,6 +154,9 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
   const [earningsDates, setEarningsDates] = useState<string[]>([]);
   const [bookAlerts, setBookAlerts] = useState<PatternBookAlertView[]>([]);
   const [cachedPatterns, setCachedPatterns] = useState<ChartPattern[] | null>(null);
+  const [muteOpen, setMuteOpen] = useState(false);
+  const muteJson = useSyncExternalStore(subscribePatternMute, patternMuteSnapshot, () => JSON.stringify(emptyPatternMuteState()));
+  const muteState = useMemo(() => readPatternMuteState({ getItem: () => muteJson }), [muteJson]);
   const help = useChartHelp();
   useEffect(() => {
     documentRef.current = document;
@@ -709,6 +722,15 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     const marketAtrPct = spyBars.length >= 15 ? atr14PctFromCandles(spyBars) : undefined;
     return detectChartPatterns(displayCandles, interval, marketAtrPct && marketAtrPct > 0 ? { marketAtrPct } : undefined);
   }, [cachedPatterns, displayCandles, interval, settings.patterns.visible, spyCandles]);
+  const visibleChartPatterns = useMemo(
+    () => visibleMutedPatterns(chartPatterns, muteState),
+    [chartPatterns, muteState],
+  );
+  const liveBookAlerts = useMemo(() => visibleMutedAlerts(bookAlerts, muteState), [bookAlerts, muteState]);
+  const mutedBookAlerts = useMemo(
+    () => bookAlerts.filter((alert) => !liveBookAlerts.some((live) => live.patternId === alert.patternId)),
+    [bookAlerts, liveBookAlerts],
+  );
   const expiryGuides = useMemo(() => {
     if (!settings.book.visible || !book) return [];
     const seen = new Set<string>();
@@ -1159,7 +1181,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
         onHoverLeave={help.leaveHover}
       />
       {(() => {
-        const scoped = patternAlertsForSymbol(bookAlerts, symbol);
+        const scoped = patternAlertsForSymbol(liveBookAlerts, symbol);
         const alert = scoped[0];
         if (!alert) return null;
         return (
@@ -1260,7 +1282,7 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
                   homilyHvn={homilyFlags.hvn ? homily.hvn : []}
                   homilyCyq={homilyFlags.cyq ? homily.cyq : null}
                   homilySqueeze={homilyFlags.squeeze ? homily.squeeze : []}
-                  patterns={chartPatterns}
+                  patterns={visibleChartPatterns}
                   patternsVisible={settings.patterns.visible}
                   marketSurge={marketSurgePaint}
                 />
@@ -1315,7 +1337,11 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
             book={bookRows}
             watchlist={watchRows}
             mode={changeMode}
-            alerts={bookAlerts}
+            alerts={liveBookAlerts}
+            mutedAlerts={mutedBookAlerts}
+            showMuted={muteState.showMuted}
+            onToggleShowMuted={() => commitPatternMuteState({ ...muteState, showMuted: !muteState.showMuted })}
+            onOpenMutePopup={() => setMuteOpen(true)}
             onToggleMode={() => setChangeMode((current) => (current === "percent" ? "dollars" : "percent"))}
             onPick={(next) => router.push(`/charts/${encodeURIComponent(next)}`)}
             onPickAlert={(alert) =>
@@ -1344,6 +1370,13 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
           />
         </div>
       )}
+      <PatternMutePopup
+        open={muteOpen}
+        state={muteState}
+        detected={chartPatterns}
+        onChange={commitPatternMuteState}
+        onClose={() => setMuteOpen(false)}
+      />
     </div>
   );
 }
