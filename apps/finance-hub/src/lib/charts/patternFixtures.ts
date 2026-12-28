@@ -48,7 +48,7 @@ export function cupHandleFixture(
   const rise = opts.weekly ? 4 : 10;
   for (let i = 1; i <= rise; i++) push(lerp(86, 100, i / rise), 1_250_000);
 
-  const cupLen = opts.weekly ? 12 : 48;
+  const cupLen = opts.weekly ? 20 : 48;
   const depth = opts.depth ?? 22;
   for (let i = 1; i <= cupLen; i++) {
     const t = i / cupLen;
@@ -60,7 +60,7 @@ export function cupHandleFixture(
     push(price, t < 0.55 ? 1_350_000 : 1_050_000);
   }
 
-  const handleLen = opts.weekly ? 4 : 8;
+  const handleLen = opts.weekly ? 5 : 8;
   const handleLow = 100 - (opts.handlePull ?? 7.8);
   for (let i = 1; i <= handleLen; i++) {
     const t = i / handleLen;

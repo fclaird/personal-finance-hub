@@ -707,8 +707,11 @@ export function ChartWorkspace({ ticker }: { ticker: string }) {
     if (cachedPatterns) return cachedPatterns;
     const spyBars = interval === "1wk" ? aggregateCandles(spyCandles, "1wk") : spyCandles;
     const marketAtrPct = spyBars.length >= 15 ? atr14PctFromCandles(spyBars) : undefined;
-    return detectChartPatterns(displayCandles, interval, marketAtrPct && marketAtrPct > 0 ? { marketAtrPct } : undefined);
-  }, [cachedPatterns, displayCandles, interval, settings.patterns.visible, spyCandles]);
+    return detectChartPatterns(displayCandles, interval, {
+      ...(marketAtrPct && marketAtrPct > 0 ? { marketAtrPct } : {}),
+      dailyCandles: interval === "1wk" ? (dailyCandles ?? undefined) : undefined,
+    });
+  }, [cachedPatterns, dailyCandles, displayCandles, interval, settings.patterns.visible, spyCandles]);
   const expiryGuides = useMemo(() => {
     if (!settings.book.visible || !book) return [];
     const seen = new Set<string>();

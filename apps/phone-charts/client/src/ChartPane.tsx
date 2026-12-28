@@ -118,8 +118,8 @@ export function ChartPane({
   const ichimokuSettingsRef = useRef(resolvePhoneIchimoku(ichimoku));
   const patterns = useMemo(() => {
     if (!patternsOn || (interval !== "1d" && interval !== "1wk")) return [];
-    return detectChartPatterns(bars, interval);
-  }, [bars, interval, patternsOn]);
+    return detectChartPatterns(bars, interval, interval === "1wk" ? { dailyCandles: dailyBars } : undefined);
+  }, [bars, dailyBars, interval, patternsOn]);
   const patternsRef = useRef(patterns);
   const [profile, setProfile] = useState<ReturnType<typeof volumeProfile>>([]);
   const [ready, setReady] = useState(0);
@@ -402,6 +402,7 @@ export function ChartPane({
         lastClose: lastBar?.close,
         interval: intervalRef.current,
         badges: false,
+        compact: true,
       });
     }
   }
