@@ -150,9 +150,14 @@ export function patternWhyDrawn(pattern: ChartPattern): string {
     const depthPct = cup && rim > 0 ? (rim - cup.price) / rim : null;
     const depth = depthPct != null ? `${(depthPct * 100).toFixed(1)}%` : null;
     const rimGap = left && right && rim > 0 ? pct(Math.abs(left.price - right.price), rim) : null;
+    const meta = pattern.cupHandle;
     const bits = [
-      `Left rim ${pivotText(left)}, cup low ${pivotText(cup)}, right rim ${pivotText(right)}, handle low ${pivotText(handle)}.`,
-      depth ? `Cup depth is ${depth} of the rim.` : null,
+      meta
+        ? `Left rim ${px(meta.leftRim.price)} on ${formatPatternDate(meta.leftRim.time)}, cup low ${px(meta.cupLow.price)} on ${formatPatternDate(meta.cupLow.time)} (${(meta.cupLow.depthPct * 100).toFixed(1)}% depth), right rim ${px(meta.rightRim.price)} on ${formatPatternDate(meta.rightRim.time)}, handle low ${px(meta.handleLow.price)} on ${formatPatternDate(meta.handleLow.time)} (${(meta.handleLow.pullbackPct * 100).toFixed(1)}% pullback).`
+        : `Left rim ${pivotText(left)}, cup low ${pivotText(cup)}, right rim ${pivotText(right)}, handle low ${pivotText(handle)}.`,
+      meta?.baseDuration.label ? `${meta.baseDuration.label}.` : null,
+      ...(meta?.notes ?? []),
+      depth && !meta ? `Cup depth is ${depth} of the rim.` : null,
       depthPct != null && depthPct > 0.4
         ? `Deep high-beta base (${Math.round(depthPct * 100)}%) — watch for overhead supply near the rim.`
         : null,

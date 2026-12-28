@@ -121,10 +121,10 @@ export function ChartPane({
   const ichimokuSettingsRef = useRef(resolvePhoneIchimoku(ichimoku));
   const patterns = useMemo(() => {
     if (!patternsOn || (interval !== "1d" && interval !== "1wk")) return [];
-    const detected = detectChartPatterns(bars, interval);
+    const detected = detectChartPatterns(bars, interval, interval === "1wk" ? { dailyCandles: dailyBars } : undefined);
     const mute = typeof window === "undefined" ? { kinds: [], ids: [], showMuted: false } : readPatternMuteState(window.localStorage);
     return visibleMutedPatterns(detected, mute);
-  }, [bars, interval, patternsOn, muteTick]);
+  }, [bars, dailyBars, interval, patternsOn, muteTick]);
   const patternsRef = useRef(patterns);
   const [profile, setProfile] = useState<ReturnType<typeof volumeProfile>>([]);
   const [ready, setReady] = useState(0);
