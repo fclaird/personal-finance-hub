@@ -30,12 +30,7 @@ export function PatternAlertCard({
 }) {
   const tone = phoneAlertTone(alert);
   const border = tone === "bearish" ? "#f87171" : tone === "bullish" ? "#6ee7b7" : "#fde68a";
-  const glow =
-    tone === "bearish"
-      ? "0 0 32px rgba(248, 113, 113, 0.62)"
-      : tone === "bullish"
-        ? "0 0 32px rgba(52, 211, 153, 0.62)"
-        : "0 0 28px rgba(251, 191, 36, 0.5)";
+  const glow = "0 8px 20px rgba(0, 0, 0, 0.35)";
   const kicker = tone === "bearish" ? "#fecaca" : tone === "bullish" ? "#a7f3d0" : "#fde68a";
   const bias = tone === "bearish" ? "Bearish" : tone === "bullish" ? "Bullish" : "Neutral";
   return (
@@ -47,7 +42,7 @@ export function PatternAlertCard({
         position: "absolute",
         inset: "12px 10px auto",
         zIndex: 40,
-        border: `2px solid ${border}`,
+        border: `1px solid ${border}`,
         background: "#09090b",
         color: "#fafafa",
         borderRadius: 14,

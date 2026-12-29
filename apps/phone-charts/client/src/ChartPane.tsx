@@ -23,6 +23,7 @@ import { extendedHoursLine } from "@/lib/charts/extendedHoursLine";
 import { listExtendedPhase } from "@/lib/charts/extendedQuote";
 import { phoneExtendedGuide } from "./phoneExtendedGuide";
 import { strikeMark } from "@/lib/charts/strikeMark";
+import { phoneStrikeLabel } from "./householdBrief";
 import type { ChartCandle, ChartInterval, ChartTime } from "@/lib/charts/types";
 import {
   initialChartVisibleRange,
@@ -592,28 +593,13 @@ export function ChartPane({
             >
               ◀
             </button>
-            <span className="pattern-step-label" data-pattern-step-label>
-              {patternStepperLabel(activePatternIndex, patterns.length)}
-            </span>
-            <button
-              type="button"
-              className="pattern-chip"
-              aria-label="Next pattern"
-              data-pattern-step="next"
-              onClick={(event) => {
-                event.stopPropagation();
-                setPatternIndex(stepPatternIndex(activePatternIndex, patterns.length, 1));
-              }}
-            >
-              ▶
-            </button>
           </div>
           <button
             type="button"
             className="pattern-readout-main"
             aria-haspopup="dialog"
             aria-expanded={patternInfoOpen}
-            aria-label={`${patternReadout(activePattern)}. Hold for pattern details`}
+            aria-label={`${patternReadout(activePattern)}. Pattern details`}
             onPointerDown={(event) => {
               if (event.pointerType === "mouse" && event.button !== 0) return;
               event.stopPropagation();
@@ -644,8 +630,24 @@ export function ChartPane({
             }}
             onContextMenu={(event) => event.preventDefault()}
           >
-            <span className="pattern-readout-text">{patternReadout(activePattern)}</span>
-            <span className="pattern-readout-hint">Hold</span>
+            <span className="pattern-readout-text" data-pattern-step-label>
+              {patternStepperLabel(activePatternIndex, patterns.length)} · {patternReadout(activePattern)}
+            </span>
+            <span className="pattern-info-glyph" aria-hidden="true">
+              i
+            </span>
+          </button>
+          <button
+            type="button"
+            className="pattern-chip"
+            aria-label="Next pattern"
+            data-pattern-step="next"
+            onClick={(event) => {
+              event.stopPropagation();
+              setPatternIndex(stepPatternIndex(activePatternIndex, patterns.length, 1));
+            }}
+          >
+            ▶
           </button>
           <button
             type="button"
@@ -760,7 +762,7 @@ function placePhoneLines(bag: Bag, lines: readonly PhoneLine[], plotHeight: numb
         lineWidth: 2,
         lineStyle: bag.lwc.LineStyle.Dashed,
         axisLabelVisible: true,
-        title: mark.label,
+        title: phoneStrikeLabel(line),
       }),
     );
   }

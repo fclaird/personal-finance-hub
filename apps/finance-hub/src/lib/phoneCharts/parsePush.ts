@@ -9,6 +9,7 @@ import {
   phoneSymbol,
   type PhoneBookRow,
   type PhoneCandleBook,
+  type PhoneCatalyst,
   type PhoneInterval,
   type PhoneCost,
   type PhoneDrawingBook,
@@ -20,6 +21,7 @@ import {
   type PhonePerfSlice,
   type PhonePatternAlert,
   type PhonePerformance,
+  type PhonePosture,
   type PhonePush,
   type PhoneQuote,
   type PhoneSnapshot,
@@ -48,6 +50,10 @@ const SENSITIVE_KEYS = new Set([
   "shares",
   "notional",
   "account_id",
+  "balance",
+  "balances",
+  "cashusd",
+  "networth",
 ]);
 
 export function findSensitiveKey(value: unknown): string | null {
@@ -143,7 +149,9 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
       const right = line.right === "C" || line.right === "P" ? line.right : null;
       const side = line.side === "long" || line.side === "short" ? line.side : null;
       if (price == null || !(price > 0) || right == null || side == null) return null;
-      lines.push({ price, right, side });
+      const expiration =
+        typeof line.expiration === "string" && /^\d{4}-\d{2}-\d{2}$/.test(line.expiration) ? line.expiration : undefined;
+      lines.push(expiration ? { price, right, side, expiration } : { price, right, side });
     }
     let share: number | undefined;
     if (row.share != null) {
@@ -171,6 +179,10 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
   const snapshot: PhoneSnapshot = { asOf: snapshotRaw.asOf, book, watchlist };
   const quotes = parseQuotes(snapshotRaw.quotes);
   if (quotes) snapshot.quotes = quotes;
+  const catalysts = parsePhoneCatalysts(snapshotRaw.catalysts);
+  if (catalysts) snapshot.catalysts = catalysts;
+  const posture = parsePhonePosture(snapshotRaw.posture);
+  if (posture) snapshot.posture = posture;
   const candles: PhoneCandleBook = {};
   const candleRaw = body.candles && typeof body.candles === "object" ? (body.candles as Record<string, unknown>) : {};
   const symbols = Object.keys(candleRaw).slice(0, PHONE_SYMBOL_CAP);
@@ -206,6 +218,67 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
     ...(performance ? { performance } : {}),
     ...(alerts ? { alerts } : {}),
   };
+}
+
+function pctField(value: unknown): number | null {
+  const n = num(value);
+  if (n == null || n < 0 || n > 100) return null;
+  return Math.round(n * 10) / 10;
+}
+
+export function parsePhoneCatalysts(raw: unknown): PhoneCatalyst[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: PhoneCatalyst[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.slice(0, 16)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    const symbol = typeof row.symbol === "string" ? phoneSymbol(row.symbol) : null;
+    const date = typeof row.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.date) ? row.date : null;
+    if (!symbol || !date) continue;
+    const key = `${symbol}:${date}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const timingRaw = typeof row.timing === "string" ? row.timing.trim().toUpperCase() : "";
+    const timing = timingRaw === "BMO" || timingRaw === "AMC" || timingRaw === "DMH" ? timingRaw : undefined;
+    out.push(timing ? { symbol, date, timing } : { symbol, date });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function parsePhonePosture(raw: unknown): PhonePosture | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const row = raw as Record<string, unknown>;
+  const liquidCashPct = pctField(row.liquidCashPct);
+  const top3ConcentrationPct = pctField(row.top3ConcentrationPct);
+  const equitiesPct = pctField(row.equitiesPct);
+  const cashPct = pctField(row.cashPct);
+  const retirementPct = pctField(row.retirementPct);
+  const plan529Pct = pctField(row.plan529Pct);
+  if (
+    liquidCashPct == null ||
+    top3ConcentrationPct == null ||
+    equitiesPct == null ||
+    cashPct == null ||
+    retirementPct == null ||
+    plan529Pct == null
+  ) {
+    return undefined;
+  }
+  const posture: PhonePosture = {
+    liquidCashPct,
+    top3ConcentrationPct,
+    equitiesPct,
+    cashPct,
+    retirementPct,
+    plan529Pct,
+  };
+  if (row.realEstatePct != null) {
+    const realEstatePct = pctField(row.realEstatePct);
+    if (realEstatePct == null) return undefined;
+    posture.realEstatePct = realEstatePct;
+  }
+  return posture;
 }
 
 export function parsePhonePatternAlerts(raw: unknown): PhonePatternAlert[] | undefined {

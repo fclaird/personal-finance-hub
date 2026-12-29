@@ -10,6 +10,30 @@ export type PhoneLine = {
   price: number;
   right: "C" | "P";
   side: "long" | "short";
+  /** Contract expiry `YYYY-MM-DD`. Omitted on older bundles. Not a quantity or dollar amount. */
+  expiration?: string;
+};
+
+/** Upcoming book earnings. Dates and symbols only. */
+export type PhoneCatalyst = {
+  symbol: string;
+  date: string;
+  timing?: string;
+};
+
+/**
+ * Household posture as percentages only (0–100).
+ * No dollar balances, share counts, quantities, or account ids.
+ */
+export type PhonePosture = {
+  liquidCashPct: number;
+  top3ConcentrationPct: number;
+  equitiesPct: number;
+  cashPct: number;
+  retirementPct: number;
+  plan529Pct: number;
+  /** Present only when every active property has an official value. */
+  realEstatePct?: number;
 };
 
 export type PhoneCost = {
@@ -56,6 +80,10 @@ export type PhoneSnapshot = {
   book: PhoneBookRow[];
   watchlist: string[];
   quotes?: Record<string, PhoneQuote>;
+  /** Held equities and option underlyings with earnings in the next 14 days. */
+  catalysts?: PhoneCatalyst[];
+  /** Percentage-only household posture. Omitted on older bundles. */
+  posture?: PhonePosture;
 };
 
 export type PhoneSeries = {
