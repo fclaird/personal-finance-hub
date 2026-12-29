@@ -211,21 +211,6 @@ function termSplitFromMatches(
   return { holdingTerm, acquiredYmd: oldest, holdingDays, shortTerm, longTerm };
 }
 
-function signedColumnQuantity(
-  quantity: number | null,
-  instruction: string | null,
-  positionEffect: string | null,
-): number | null {
-  if (quantity == null || !Number.isFinite(quantity) || quantity === 0) return null;
-  if (quantity < 0) return quantity;
-  const inst = (instruction ?? "").toUpperCase();
-  if (inst.startsWith("SELL")) return -Math.abs(quantity);
-  if (inst.startsWith("BUY")) return Math.abs(quantity);
-  const effect = (positionEffect ?? "").toUpperCase();
-  if (effect === "CLOSING") return -Math.abs(quantity);
-  return Math.abs(quantity);
-}
-
 function fifoLotKey(accountId: string, symbol: string): string {
   return `${accountId}::${symbol}`;
 }
@@ -270,14 +255,10 @@ export function loadRealizedTrades(
     .prepare(
       `
       SELECT b.id, b.account_id, b.trade_date, b.transaction_type, b.description, b.raw_json, b.symbol,
-             b.position_effect, b.quantity, b.price, b.instruction, b.leg_count,
-             json_extract(b.raw_json, '$.gainLoss') AS gain_loss,
-             json_extract(b.raw_json, '$.time') AS trade_time,
              a.name AS account_name, a.nickname AS account_nickname, a.account_bucket AS account_bucket
       FROM broker_transactions b
       JOIN accounts a ON a.id = b.account_id
       WHERE b.trade_date <= @endYmd
-        AND (b.transaction_type = 'TRADE' OR b.transaction_type IS NULL)
         AND ${flavorSql}
       ORDER BY b.trade_date ASC, b.id ASC
     `,
@@ -290,13 +271,6 @@ export function loadRealizedTrades(
     description: string | null;
     raw_json: string;
     symbol: string | null;
-    position_effect: string | null;
-    quantity: number | null;
-    price: number | null;
-    instruction: string | null;
-    leg_count: number | null;
-    gain_loss: number | null;
-    trade_time: string | null;
     account_name: string;
     account_nickname: string | null;
     account_bucket: string | null;
@@ -315,49 +289,21 @@ export function loadRealizedTrades(
     const inWindow = row.trade_date >= startYmd && row.trade_date <= endYmd;
     if (inWindow) sawTradeInWindow = true;
 
-    const signedQty = signedColumnQuantity(row.quantity, row.instruction, row.position_effect);
-    const columnLeg =
-      (row.leg_count == null || row.leg_count <= 1) &&
-      row.symbol &&
-      row.position_effect &&
-      signedQty != null &&
-      row.price != null
-        ? ({
-            instruction: row.instruction ?? undefined,
-            positionEffect: row.position_effect,
-            quantity: signedQty,
-            amount: signedQty,
-            price: row.price,
-            cost: row.price * signedQty,
-            instrument: { symbol: row.symbol },
-          } satisfies SchwabTxnItem)
-        : null;
-
-    let raw: SchwabTxnRaw | null = null;
-    if (!columnLeg) {
-      try {
-        raw = JSON.parse(row.raw_json) as SchwabTxnRaw;
-      } catch {
-        if (inWindow) ledgerComplete = false;
-        continue;
-      }
+    let raw: SchwabTxnRaw;
+    try {
+      raw = JSON.parse(row.raw_json) as SchwabTxnRaw;
+    } catch {
+      if (inWindow) ledgerComplete = false;
+      continue;
     }
 
     const scope = realizedGainScopeForAccount(row.account_name, row.account_nickname, row.account_bucket);
     const taxBucket = taxBucketFromAccount(row.account_name, row.account_nickname, row.account_bucket);
     const accountLabel = accountDisplayLabel(row.account_nickname, row.account_name);
-    const tradedAt = raw
-      ? tradedAtFromRaw(raw)
-      : row.trade_time && row.trade_time.length > 10
-        ? new Date(row.trade_time).toISOString()
-        : null;
+    const tradedAt = tradedAtFromRaw(raw);
 
-    const topGain = row.gain_loss != null && Number.isFinite(row.gain_loss)
-      ? row.gain_loss
-      : raw
-        ? pickGainLoss(raw as SchwabTxnRaw & Record<string, unknown>)
-        : null;
-    const legs = columnLeg ? [columnLeg] : securityLegsOf(raw!);
+    const topGain = pickGainLoss(raw as SchwabTxnRaw & Record<string, unknown>);
+    const legs = securityLegsOf(raw);
     const fifoTradesForRow: RealizedTradeRow[] = [];
 
     // Always apply OPENING/CLOSING legs to the FIFO book, including trades before
@@ -405,7 +351,7 @@ export function loadRealizedTrades(
             scope,
             taxBucket,
             symbol: sym,
-            description: row.description ?? ("description" in (leg.instrument ?? {}) ? (leg.instrument as { description?: string }).description ?? null : null),
+            description: row.description ?? leg.instrument?.description ?? null,
             realizedDollars: null,
             acquiredYmd: null,
             holdingDays: null,
@@ -438,7 +384,7 @@ export function loadRealizedTrades(
         scope,
         taxBucket,
         symbol: sym,
-        description: row.description ?? ("description" in (leg.instrument ?? {}) ? (leg.instrument as { description?: string }).description ?? null : null),
+        description: row.description ?? leg.instrument?.description ?? null,
         realizedDollars: matched.complete ? matched.gain : null,
         acquiredYmd: split.acquiredYmd,
         holdingDays: split.holdingDays,
