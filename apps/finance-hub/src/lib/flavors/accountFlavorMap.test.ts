@@ -117,6 +117,7 @@ describe("peyton scoped queries", () => {
     assert.deepEqual(rorieBook, legacy);
     assert.deepEqual(peytonBook, [PEYTON_ACCOUNT_ID]);
     assert.match(dividendAccountWhereSql("main"), /schwab_%/);
+    assert.match(dividendAccountWhereSql("main"), /manual_%/);
     assert.match(dividendAccountWhereSql("peyton"), new RegExp(`IN \\('${PEYTON_ACCOUNT_ID}'\\)`));
   });
 });

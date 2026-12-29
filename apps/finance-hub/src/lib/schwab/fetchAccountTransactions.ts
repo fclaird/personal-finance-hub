@@ -123,7 +123,10 @@ export type FetchSchwabTransactionsChunkedDeps = {
   endCapIso?: string;
   fetchWindow?: SchwabTransactionWindowFetcher;
   chunkDays?: number;
+  types?: string;
 };
+
+export const SCHWAB_SYNC_TRANSACTION_TYPES = "TRADE,DIVIDEND_OR_INTEREST";
 
 async function resolveTransactionEndCapIso(): Promise<string> {
   const localNy = schwabCalendarTodayIso();
@@ -143,7 +146,11 @@ export async function fetchSchwabTransactionsChunked(
   deps?: FetchSchwabTransactionsChunkedDeps,
 ): Promise<{ chunks: number }> {
   const endCap = deps?.endCapIso ?? (await resolveTransactionEndCapIso());
-  const fetchWindow = deps?.fetchWindow ?? fetchSchwabTransactionsWindow;
+  const types = deps?.types ?? SCHWAB_SYNC_TRANSACTION_TYPES;
+  const fetchWindow =
+    deps?.fetchWindow ??
+    ((accountHash, startDate, endDate, maxCalendarIso) =>
+      fetchSchwabTransactionsWindow(accountHash, startDate, endDate, maxCalendarIso, types));
   const windows = schwabTransactionChunkWindows(endCap, lookbackDays, deps?.chunkDays ?? CHUNK_DAYS);
   const seen = new Set<string>();
 

@@ -10,6 +10,7 @@ type SchwabStatus =
 
 export function LiveStatusBanner() {
   const [status, setStatus] = useState<SchwabStatus | null>(null);
+  const [stale, setStale] = useState(false);
 
   async function load() {
     try {
@@ -18,6 +19,13 @@ export function LiveStatusBanner() {
       setStatus(json);
     } catch (e) {
       setStatus({ ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
+    try {
+      const healthResp = await fetch("/api/connections/health", { cache: "no-store" });
+      const health = (await healthResp.json()) as { ok?: boolean; stale?: boolean };
+      setStale(Boolean(health.ok && health.stale));
+    } catch {
+      setStale(false);
     }
   }
 
@@ -31,6 +39,19 @@ export function LiveStatusBanner() {
     if (status.ok === false) return `Schwab status error: ${status.error}`;
     return "Schwab is not connected.";
   }, [status]);
+
+  if (!problem && stale) {
+    return (
+      <div className="border-b border-amber-500/40 bg-amber-950/70 text-amber-50">
+        <div className="flex w-full items-center justify-between gap-4 py-1.5 pl-5 pr-7 text-[13px] leading-snug">
+          <div className="min-w-0 truncate">Some household data looks stale. Check Connections & Data Health.</div>
+          <Link href="/connections" className="shrink-0 rounded-full bg-white/10 px-3 py-1 text-[12px] font-semibold hover:bg-white/20">
+            Connections
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (!problem) return null;
 

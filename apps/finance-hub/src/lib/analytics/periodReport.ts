@@ -16,8 +16,14 @@ import { ensureBenchmarkHistory } from "@/lib/market/benchmarks";
 import { securityLegsOf, type SchwabTxnItem, type SchwabTxnRaw } from "@/lib/schwab/transactionNormalize";
 import { fetchSchwabSessionNetCashFlow } from "@/lib/terminal/portfolioCashFlows";
 import { closeOnOrBefore, lastPointOnOrBefore, portfolioAsOfIsoDate } from "@/lib/portfolio/snapshots";
+import { holdingTermForDates, type HoldingTerm } from "@/lib/tax/holdingPeriod";
+import { taxBucketFromAccount, type TaxBucket } from "@/lib/tax/taxScope";
+import { flagWashSales, type WashSaleLotEvent } from "@/lib/tax/washSale";
+import { nyYmd } from "@/lib/market/usEquitySession";
+import { bucketFromAccount } from "@/lib/accountBuckets";
+import { latestSnapshotIdForAccount } from "@/lib/holdings/latestSnapshots";
 
-/** Joint brokerage is the only realized bucket on Reports. Other accounts stay out of the lists. */
+/** Joint brokerage is the taxable realized bucket. Retirement / 529 stay tax-sheltered. */
 export type RealizedGainScope = "joint_brokerage" | "retirement";
 
 export type RealizedTradeRow = {
@@ -27,9 +33,17 @@ export type RealizedTradeRow = {
   accountId: string;
   accountLabel: string;
   scope: RealizedGainScope;
+  taxBucket: TaxBucket;
   symbol: string | null;
   description: string | null;
   realizedDollars: number | null;
+  acquiredYmd: string | null;
+  holdingDays: number | null;
+  holdingTerm: HoldingTerm;
+  shortTermDollars: number | null;
+  longTermDollars: number | null;
+  washSale: boolean;
+  washSaleIra: boolean;
 };
 
 export type PeriodReportMetrics = {
@@ -39,8 +53,14 @@ export type PeriodReportMetrics = {
   plDollars: number | null;
   plPct: number | null;
   sessionCashFlow: number | null;
-  /** Joint-brokerage realized dollars. Null when the ledger is incomplete and empty. */
+  /** Taxable (joint brokerage) realized dollars. Null when the ledger is incomplete and empty. */
   realizedDollars: number | null;
+  realizedTaxableDollars: number | null;
+  realizedShelteredDollars: number | null;
+  realizedShortTermDollars: number | null;
+  realizedLongTermDollars: number | null;
+  washSaleCount: number;
+  unrealizedTaxableLosses: number | null;
   /** "Period P&L" when a print exists on the start anchor; otherwise "since <date>". */
   plTitle: string;
   vsSpy: number | null;
@@ -55,6 +75,15 @@ const JOINT_BROKERAGE_NICKNAME = "joint_brokerage";
 /** Classify realized P&L bucket from account nickname (`joint_brokerage` vs everything else). */
 export function realizedGainScopeForNickname(nickname: string | null | undefined): RealizedGainScope {
   return (nickname ?? "").trim().toLowerCase() === JOINT_BROKERAGE_NICKNAME ? "joint_brokerage" : "retirement";
+}
+
+export function realizedGainScopeForAccount(
+  name: string,
+  nickname: string | null | undefined,
+  accountBucket?: string | null,
+): RealizedGainScope {
+  if ((nickname ?? "").trim().toLowerCase() === JOINT_BROKERAGE_NICKNAME) return "joint_brokerage";
+  return taxBucketFromAccount(name, nickname, accountBucket) === "taxable" ? "joint_brokerage" : "retirement";
 }
 
 function accountDisplayLabel(nickname: string | null, name: string): string {
@@ -107,24 +136,33 @@ function legPerUnit(leg: SchwabTxnItem): number | null {
   return Math.abs(cost) / Math.abs(qty);
 }
 
-type FifoLot = { qty: number; perUnit: number };
+export type FifoLot = { qty: number; perUnit: number; acquiredYmd?: string | null };
+
+export type FifoMatch = {
+  qty: number;
+  gain: number;
+  acquiredYmd: string | null;
+};
 
 /** Match a CLOSING leg against OPENING lots (FIFO). Exported for tests. */
-export function fifoRealizedForClosingLeg(
+export function fifoMatchClosingLeg(
   lots: FifoLot[],
   closeQty: number,
   closePerUnit: number,
-): { gain: number; complete: boolean } {
+): { gain: number; complete: boolean; matches: FifoMatch[] } {
   let remaining = closeQty;
   let gain = 0;
+  const matches: FifoMatch[] = [];
 
   while (Math.abs(remaining) > 1e-9) {
-    if (lots.length === 0) return { gain, complete: false };
+    if (lots.length === 0) return { gain, complete: false, matches };
     const lot = lots[0]!;
-    if (lot.qty * remaining > 0) return { gain, complete: false };
+    if (lot.qty * remaining > 0) return { gain, complete: false, matches };
     const matched = Math.sign(remaining) * Math.min(Math.abs(lot.qty), Math.abs(remaining));
-    if (lot.qty > 0) gain += (closePerUnit - lot.perUnit) * Math.abs(matched);
-    else gain += (lot.perUnit - closePerUnit) * Math.abs(matched);
+    const piece =
+      lot.qty > 0 ? (closePerUnit - lot.perUnit) * Math.abs(matched) : (lot.perUnit - closePerUnit) * Math.abs(matched);
+    gain += piece;
+    matches.push({ qty: Math.abs(matched), gain: piece, acquiredYmd: lot.acquiredYmd ?? null });
 
     // `matched` already has the closing quantity's sign (opposite the lot).
     // Adding it reduces the lot toward zero; subtracting it doubled leftovers.
@@ -133,18 +171,55 @@ export function fifoRealizedForClosingLeg(
     if (Math.abs(lot.qty) < 1e-9) lots.shift();
   }
 
-  return { gain, complete: true };
+  return { gain, complete: true, matches };
+}
+
+export function fifoRealizedForClosingLeg(
+  lots: FifoLot[],
+  closeQty: number,
+  closePerUnit: number,
+): { gain: number; complete: boolean } {
+  const { gain, complete } = fifoMatchClosingLeg(lots, closeQty, closePerUnit);
+  return { gain, complete };
+}
+
+function termSplitFromMatches(
+  matches: FifoMatch[],
+  soldYmd: string,
+): { holdingTerm: HoldingTerm; acquiredYmd: string | null; holdingDays: number | null; shortTerm: number; longTerm: number } {
+  let shortTerm = 0;
+  let longTerm = 0;
+  let sawShort = false;
+  let sawLong = false;
+  let oldest: string | null = null;
+  for (const match of matches) {
+    const term = holdingTermForDates(match.acquiredYmd, soldYmd);
+    if (term === "short") {
+      shortTerm += match.gain;
+      sawShort = true;
+    } else if (term === "long") {
+      longTerm += match.gain;
+      sawLong = true;
+    }
+    if (match.acquiredYmd && (!oldest || match.acquiredYmd < oldest)) oldest = match.acquiredYmd;
+  }
+  const holdingTerm: HoldingTerm = sawShort && sawLong ? "unknown" : sawLong ? "long" : sawShort ? "short" : "unknown";
+  const holdingDays =
+    oldest != null
+      ? Math.round((Date.parse(`${soldYmd}T12:00:00Z`) - Date.parse(`${oldest}T12:00:00Z`)) / 86_400_000)
+      : null;
+  return { holdingTerm, acquiredYmd: oldest, holdingDays, shortTerm, longTerm };
 }
 
 function fifoLotKey(accountId: string, symbol: string): string {
   return `${accountId}::${symbol}`;
 }
 
-function openingLotFromLeg(leg: SchwabTxnItem): FifoLot | null {
+function openingLotFromLeg(leg: SchwabTxnItem, acquiredYmd: string): FifoLot | null {
   const qty = legQty(leg);
   const perUnit = legPerUnit(leg);
   if (qty == null || perUnit == null || Math.abs(qty) < 1e-9) return null;
-  return { qty, perUnit };
+  return { qty, perUnit, acquiredYmd };
 }
 
 function tradedAtFromRaw(raw: SchwabTxnRaw): string | null {
@@ -180,7 +255,7 @@ export function loadRealizedTrades(
     .prepare(
       `
       SELECT b.id, b.account_id, b.trade_date, b.transaction_type, b.description, b.raw_json, b.symbol,
-             a.name AS account_name, a.nickname AS account_nickname
+             a.name AS account_name, a.nickname AS account_nickname, a.account_bucket AS account_bucket
       FROM broker_transactions b
       JOIN accounts a ON a.id = b.account_id
       WHERE b.trade_date <= @endYmd
@@ -198,10 +273,12 @@ export function loadRealizedTrades(
     symbol: string | null;
     account_name: string;
     account_nickname: string | null;
+    account_bucket: string | null;
   }>;
 
   const lots = new Map<string, FifoLot[]>();
   const trades: RealizedTradeRow[] = [];
+  const purchases: WashSaleLotEvent[] = [];
   let ledgerComplete = true;
   let sawTradeInWindow = false;
 
@@ -220,7 +297,8 @@ export function loadRealizedTrades(
       continue;
     }
 
-    const scope = realizedGainScopeForNickname(row.account_nickname);
+    const scope = realizedGainScopeForAccount(row.account_name, row.account_nickname, row.account_bucket);
+    const taxBucket = taxBucketFromAccount(row.account_name, row.account_nickname, row.account_bucket);
     const accountLabel = accountDisplayLabel(row.account_nickname, row.account_name);
     const tradedAt = tradedAtFromRaw(raw);
 
@@ -237,11 +315,21 @@ export function loadRealizedTrades(
 
       const key = fifoLotKey(row.account_id, sym);
       if (effect === "OPENING") {
-        const lot = openingLotFromLeg(leg);
+        const lot = openingLotFromLeg(leg, row.trade_date);
         if (lot) {
           const bucket = lots.get(key) ?? [];
           bucket.push(lot);
           lots.set(key, bucket);
+          if (lot.qty > 0) {
+            purchases.push({
+              accountId: row.account_id,
+              accountLabel,
+              taxBucket,
+              symbol: sym,
+              tradeDate: row.trade_date,
+              quantity: lot.qty,
+            });
+          }
         }
         continue;
       }
@@ -260,9 +348,17 @@ export function loadRealizedTrades(
             accountId: row.account_id,
             accountLabel,
             scope,
+            taxBucket,
             symbol: sym,
             description: row.description ?? leg.instrument?.description ?? null,
             realizedDollars: null,
+            acquiredYmd: null,
+            holdingDays: null,
+            holdingTerm: "unknown",
+            shortTermDollars: null,
+            longTermDollars: null,
+            washSale: false,
+            washSaleIra: false,
           });
         }
         continue;
@@ -270,12 +366,13 @@ export function loadRealizedTrades(
 
       const bucket = lots.get(key) ?? [];
       const workingLots = bucket.map((l) => ({ ...l }));
-      const { gain, complete } = fifoRealizedForClosingLeg(workingLots, qty, perUnit);
+      const matched = fifoMatchClosingLeg(workingLots, qty, perUnit);
       lots.set(key, workingLots);
 
       if (!inWindow) continue;
 
-      if (!complete) ledgerComplete = false;
+      if (!matched.complete) ledgerComplete = false;
+      const split = termSplitFromMatches(matched.matches, row.trade_date);
 
       fifoTradesForRow.push({
         id: `${row.id}:${sym}`,
@@ -284,13 +381,22 @@ export function loadRealizedTrades(
         accountId: row.account_id,
         accountLabel,
         scope,
+        taxBucket,
         symbol: sym,
         description: row.description ?? leg.instrument?.description ?? null,
-        realizedDollars: complete ? gain : null,
+        realizedDollars: matched.complete ? matched.gain : null,
+        acquiredYmd: split.acquiredYmd,
+        holdingDays: split.holdingDays,
+        holdingTerm: split.holdingTerm,
+        shortTermDollars: matched.complete ? split.shortTerm : null,
+        longTermDollars: matched.complete ? split.longTerm : null,
+        washSale: false,
+        washSaleIra: false,
       });
     }
 
     if (topGain != null && inWindow && Math.abs(topGain) >= 1e-9) {
+      const fifoHint = fifoTradesForRow[0];
       trades.push({
         id: row.id,
         tradeDate: row.trade_date,
@@ -298,9 +404,17 @@ export function loadRealizedTrades(
         accountId: row.account_id,
         accountLabel,
         scope,
+        taxBucket,
         symbol: row.symbol,
         description: row.description,
         realizedDollars: topGain,
+        acquiredYmd: fifoHint?.acquiredYmd ?? null,
+        holdingDays: fifoHint?.holdingDays ?? null,
+        holdingTerm: fifoHint?.holdingTerm ?? "unknown",
+        shortTermDollars: fifoHint?.shortTermDollars ?? null,
+        longTermDollars: fifoHint?.longTermDollars ?? null,
+        washSale: false,
+        washSaleIra: false,
       });
       continue;
     }
@@ -309,6 +423,25 @@ export function loadRealizedTrades(
   }
 
   if (!sawTradeInWindow) ledgerComplete = false;
+
+  const washFlags = flagWashSales(
+    trades.map((trade) => ({
+      id: trade.id,
+      accountId: trade.accountId,
+      taxBucket: trade.taxBucket,
+      symbol: trade.symbol,
+      tradeDate: trade.tradeDate,
+      realizedDollars: trade.realizedDollars,
+    })),
+    purchases,
+  );
+  const washById = new Map(washFlags.map((flag) => [flag.tradeId, flag]));
+  for (const trade of trades) {
+    const flag = washById.get(trade.id);
+    if (!flag) continue;
+    trade.washSale = true;
+    trade.washSaleIra = flag.iraRepurchase;
+  }
 
   trades.sort((a, b) => b.tradeDate.localeCompare(a.tradeDate) || b.id.localeCompare(a.id));
   return { trades, ledgerComplete };
@@ -380,16 +513,123 @@ export function computeBenchmarkPeriodPct(
 }
 
 
+function sumScoped(trades: RealizedTradeRow[], pred: (trade: RealizedTradeRow) => boolean): number | null {
+  return sumRealizedDollars(trades.filter(pred));
+}
+
+export function unrealizedTaxableLosses(db: Database.Database, flavor: FlavorId): number | null {
+  const accounts = db
+    .prepare(
+      `SELECT id, name, nickname, account_bucket AS accountBucket FROM accounts WHERE id NOT LIKE 'demo_%'`,
+    )
+    .all() as Array<{ id: string; name: string; nickname: string | null; accountBucket: string | null }>;
+  let loss = 0;
+  let saw = false;
+  for (const account of accounts) {
+    if (taxBucketFromAccount(account.name, account.nickname, account.accountBucket) !== "taxable") continue;
+    if (bucketFromAccount(account.name, account.nickname, account.accountBucket) !== "brokerage") continue;
+    const snapshotId = latestSnapshotIdForAccount(db, account.id);
+    if (!snapshotId) continue;
+    const rows = db
+      .prepare(
+        `
+        SELECT p.quantity, p.price, p.market_value AS marketValue, p.metadata_json AS metadataJson
+        FROM positions p
+        JOIN securities s ON s.id = p.security_id
+        WHERE p.snapshot_id = ? AND s.security_type != 'cash'
+      `,
+      )
+      .all(snapshotId) as Array<{
+      quantity: number;
+      price: number | null;
+      marketValue: number | null;
+      metadataJson: string | null;
+    }>;
+    for (const row of rows) {
+      const mv = row.marketValue;
+      if (mv == null || !Number.isFinite(mv) || row.price == null || !Number.isFinite(row.price)) continue;
+      const cost = row.price * row.quantity;
+      const pnl = mv - cost;
+      if (pnl < 0) {
+        loss += pnl;
+        saw = true;
+      }
+    }
+  }
+  void flavor;
+  return saw ? Math.round(loss * 100) / 100 : 0;
+}
+
+export function realizedTradesCsv(trades: RealizedTradeRow[]): string {
+  const header = [
+    "tradeDate",
+    "account",
+    "taxBucket",
+    "symbol",
+    "description",
+    "realizedDollars",
+    "holdingTerm",
+    "holdingDays",
+    "acquiredYmd",
+    "shortTermDollars",
+    "longTermDollars",
+    "washSale",
+    "washSaleIra",
+  ];
+  const escape = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const lines = [header.join(",")];
+  for (const trade of trades) {
+    lines.push(
+      [
+        trade.tradeDate,
+        escape(trade.accountLabel),
+        trade.taxBucket,
+        trade.symbol ?? "",
+        escape(trade.description ?? ""),
+        trade.realizedDollars ?? "",
+        trade.holdingTerm,
+        trade.holdingDays ?? "",
+        trade.acquiredYmd ?? "",
+        trade.shortTermDollars ?? "",
+        trade.longTermDollars ?? "",
+        trade.washSale ? "1" : "0",
+        trade.washSaleIra ? "1" : "0",
+      ].join(","),
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function parseTaxYear(raw: string | null | undefined, now = new Date()): number | null {
+  if (!raw?.trim()) return null;
+  const year = Number(raw);
+  const current = Number(nyYmd(now).slice(0, 4));
+  if (!Number.isInteger(year) || year < 2000 || year > current) return null;
+  return year;
+}
+
 export async function computePeriodReport(options: {
   period: PeriodKind;
   flavor?: FlavorId;
   db?: Database.Database;
   now?: Date;
+  taxYear?: number | null;
 }): Promise<PeriodReportResult> {
   const db = options.db ?? getDb();
   const flavor = options.flavor ?? "main";
   const now = options.now ?? new Date();
-  const window = resolvePeriodWindow(options.period, now);
+  let window = resolvePeriodWindow(options.period, now);
+  if (options.taxYear != null) {
+    const today = nyYmd(now);
+    const currentYear = Number(today.slice(0, 4));
+    const endYmd = options.taxYear === currentYear ? today : `${options.taxYear}-12-31`;
+    window = {
+      period: "ytd",
+      startYmd: `${options.taxYear}-01-01`,
+      endYmd,
+      startAnchorYmd: `${options.taxYear - 1}-12-31`,
+    };
+  }
 
   const series = getGlanceAlignedPortfolioValueSeriesByBucket("combined", db, flavor);
   const latest = series.length ? series[series.length - 1]! : null;
@@ -408,8 +648,12 @@ export async function computePeriodReport(options: {
   );
   const plTitle = periodPlTitle(baseline, window.endYmd);
 
-  await ensureBenchmarkHistory("SPY", window.endYmd);
-  await ensureBenchmarkHistory("QQQ", window.endYmd);
+  try {
+    await ensureBenchmarkHistory("SPY", window.endYmd);
+    await ensureBenchmarkHistory("QQQ", window.endYmd);
+  } catch {
+    // Local realized / tax splits still render when Schwab benchmark history is unavailable.
+  }
 
   const spyPct = computeBenchmarkPeriodPct(db, "SPY", window.startAnchorYmd, window.endYmd);
   const qqqPct = computeBenchmarkPeriodPct(db, "QQQ", window.startAnchorYmd, window.endYmd);
@@ -424,9 +668,21 @@ export async function computePeriodReport(options: {
     const weeks = window.period === "weekly" ? [futuresWeekContaining(now)] : rollingFuturesWeeks(now, 5);
     trades = trades.filter((trade) => tradeFallsInWeeks(trade, weeks));
   }
-  trades = trades.filter((trade) => trade.scope === "joint_brokerage");
-  const realizedRaw = sumRealizedDollars(trades);
+  const taxableTrades = trades.filter((trade) => trade.taxBucket === "taxable");
+  const shelteredTrades = trades.filter((trade) => trade.taxBucket === "tax_sheltered");
+  const realizedRaw = sumRealizedDollars(taxableTrades);
   const realizedDollars = realizedRaw != null ? realizedRaw : ledgerComplete ? 0 : null;
+  const realizedTaxableDollars = realizedDollars;
+  const shelteredRaw = sumRealizedDollars(shelteredTrades);
+  const realizedShelteredDollars = shelteredRaw != null ? shelteredRaw : ledgerComplete ? 0 : null;
+  const realizedShortTermDollars = taxableTrades.some((trade) => trade.shortTermDollars != null)
+    ? Math.round(taxableTrades.reduce((sum, trade) => sum + (trade.shortTermDollars ?? 0), 0) * 100) / 100
+    : sumScoped(taxableTrades, (trade) => trade.holdingTerm === "short");
+  const realizedLongTermDollars = taxableTrades.some((trade) => trade.longTermDollars != null)
+    ? Math.round(taxableTrades.reduce((sum, trade) => sum + (trade.longTermDollars ?? 0), 0) * 100) / 100
+    : sumScoped(taxableTrades, (trade) => trade.holdingTerm === "long");
+  const washSaleCount = trades.filter((trade) => trade.washSale).length;
+  const unrealizedLosses = unrealizedTaxableLosses(db, flavor);
   const footnotes: string[] = [];
   if (window.period !== "daily") {
     footnotes.push(
@@ -456,6 +712,12 @@ export async function computePeriodReport(options: {
       plPct: plPct != null ? Math.round(plPct * 100) / 100 : null,
       sessionCashFlow,
       realizedDollars,
+      realizedTaxableDollars,
+      realizedShelteredDollars,
+      realizedShortTermDollars,
+      realizedLongTermDollars,
+      washSaleCount,
+      unrealizedTaxableLosses: unrealizedLosses,
       plTitle,
       vsSpy,
       vsQqq,
@@ -467,6 +729,11 @@ export async function computePeriodReport(options: {
     tradeLedgerComplete: ledgerComplete,
     footnotes,
   };
+}
+
+export function taxYearsAvailable(now = new Date()): number[] {
+  const current = Number(nyYmd(now).slice(0, 4));
+  return [current - 1, current];
 }
 
 export function parsePeriodReportQuery(periodRaw: string | null | undefined): PeriodKind {

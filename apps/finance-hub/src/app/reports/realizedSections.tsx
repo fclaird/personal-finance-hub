@@ -32,6 +32,10 @@ export type ReportTrade = {
   symbol: string | null;
   description: string | null;
   realizedDollars: number | null;
+  taxBucket?: "taxable" | "tax_sheltered";
+  holdingTerm?: "short" | "long" | "unknown";
+  washSale?: boolean;
+  washSaleIra?: boolean;
 };
 
 const SHOW_WEEKEND_KEY = "fh-reports-show-weekend";
@@ -127,6 +131,7 @@ function RealizedTradeTable({ trades, masked }: { trades: ReportTrade[]; masked:
             <th className="px-3 py-2">Account</th>
             <th className="px-3 py-2">Symbol</th>
             <th className="px-3 py-2">Description</th>
+            <th className="px-3 py-2">Term</th>
             <th className="px-3 py-2 text-right">Realized</th>
           </tr>
         </thead>
@@ -137,6 +142,14 @@ function RealizedTradeTable({ trades, masked }: { trades: ReportTrade[]; masked:
               <td className="px-3 py-2 font-medium">{trade.symbol ?? "—"}</td>
               <td className="max-w-md truncate px-3 py-2 text-zinc-600 dark:text-zinc-300">
                 {trade.description ?? "—"}
+                {trade.washSale ? (
+                  <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950 dark:bg-amber-500/20 dark:text-amber-100">
+                    {trade.washSaleIra ? "WASH · IRA" : "WASH"}
+                  </span>
+                ) : null}
+              </td>
+              <td className="whitespace-nowrap px-3 py-2 text-zinc-600 dark:text-zinc-300">
+                {trade.holdingTerm === "long" ? "LT" : trade.holdingTerm === "short" ? "ST" : "—"}
               </td>
               <td
                 className={`whitespace-nowrap px-3 py-2 text-right tabular-nums ${

@@ -47,7 +47,8 @@ export type BuildSchwabDividendBookOptions = {
  */
 export function dividendAccountWhereSql(flavor?: FlavorId): string {
   if (flavor && flavorIncludesPosterityAccount(flavor)) return accountsInFlavorWhereSql(flavor, "a");
-  return `a.id LIKE 'schwab_%' AND ${notPosterityWhereSql("a")}`;
+  if (flavor === "rorie") return `a.id LIKE 'schwab_%' AND ${notPosterityWhereSql("a")}`;
+  return `(a.id LIKE 'schwab_%' OR a.id LIKE 'manual_%') AND ${notPosterityWhereSql("a")}`;
 }
 
 export type SchwabDividendBookRow = EnrichedHoldingRow & {

@@ -101,7 +101,8 @@ function upsertTransaction(
 }
 
 /**
- * Sync TRADE transactions from Schwab into `broker_transactions`, update account hash map, reclassify rows touched.
+ * Sync TRADE and dividend/interest transactions from Schwab into `broker_transactions`.
+ * TRADE rows are reclassified; dividend cash is stored for posted-income totals.
  */
 export async function syncSchwabBrokerTransactions(options?: {
   lookbackDays?: number;
@@ -164,7 +165,7 @@ export async function syncSchwabBrokerTransactions(options?: {
           continue;
         }
         transactionsUpserted++;
-        touchedIds.add(wrote);
+        if ((norm.transaction_type ?? "TRADE").toUpperCase() === "TRADE") touchedIds.add(wrote);
         await pace();
       }
     });

@@ -18,7 +18,11 @@ Base: `https://127.0.0.1:3000` (or Electron `3049`). When `FINANCE_HUB_API_KEY` 
 | `/api/exposure` | Underlying exposure rollup. The fortress simulator reads this only when a person copies share counts. It does not add an order route or a write. |
 | `/api/fortress/adjusted-returns` | Yahoo chart adjclose for 1 to 12 tickers plus a benchmark (`?symbols=&benchmark=SPY`). Cached as provider `yahoo-adjusted`. Does not write `price_points` and does not place orders. |
 | `/api/allocation` | Allocation |
-| `/api/reports` | Period P&L / realized |
+| `/api/reports` | Period P&L / realized, with taxable vs tax-sheltered splits (`?taxYear=&format=csv`) |
+| `/api/reports/continuity` | Printable family continuity snapshot |
+| `/api/household/summary` | Household net worth strip and 7–14 day book catalysts |
+| `/api/family` | Family / Kids sleeves for Rorie, Peyton, and the Vanguard 529 |
+| `/api/connections/health` | Data-freshness list and account inventory |
 | `/api/quotes` | Quotes |
 | `/api/performance` | Performance |
 | `/api/accounts` | Accounts |

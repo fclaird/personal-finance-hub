@@ -63,6 +63,10 @@ type Property = {
   readings: Reading[];
   series: SeriesPoint[];
   officialValue: number | null;
+  estimatedValue?: number | null;
+  valueIsEstimate?: boolean;
+  ltvPct?: number | null;
+  monthlyCarryingCost?: number | null;
   loanBalance: number;
 };
 
@@ -72,11 +76,12 @@ type Payload = {
   investableNote?: string | null;
   hpiFetchedAt?: string | null;
   netWorth?: {
-    status: "ready" | "incomplete";
+    status: "ready" | "estimated" | "incomplete";
     investable: number;
     realEstateAssets: number | null;
     mortgage: number;
     netWorth: number | null;
+    estimated?: boolean;
   };
   properties?: Property[];
 };
@@ -259,7 +264,10 @@ export default function RealEstatePage() {
               <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
                 <div>
                   <dt className="text-zinc-500">Official value</dt>
-                  <dd className="font-medium">{usd(property.officialValue, privacy.masked)}</dd>
+                  <dd className="font-medium">
+                    {usd(property.officialValue ?? property.estimatedValue ?? null, privacy.masked)}
+                    {property.valueIsEstimate ? <span className="ml-1 text-xs">est.</span> : null}
+                  </dd>
                 </div>
                 <div>
                   <dt className="text-zinc-500">Loan</dt>
@@ -268,8 +276,22 @@ export default function RealEstatePage() {
                 <div>
                   <dt className="text-zinc-500">Equity</dt>
                   <dd className="font-medium">
-                    {usd(property.officialValue == null ? null : property.officialValue - property.loanBalance, privacy.masked)}
+                    {usd(
+                      (property.officialValue ?? property.estimatedValue) == null
+                        ? null
+                        : (property.officialValue ?? property.estimatedValue)! - property.loanBalance,
+                      privacy.masked,
+                    )}
+                    {property.valueIsEstimate ? <span className="ml-1 text-xs">est.</span> : null}
                   </dd>
+                </div>
+                <div>
+                  <dt className="text-zinc-500">LTV</dt>
+                  <dd className="font-medium">{property.ltvPct == null ? "—" : `${property.ltvPct.toFixed(1)}%`}</dd>
+                </div>
+                <div>
+                  <dt className="text-zinc-500">Monthly carrying cost</dt>
+                  <dd className="font-medium">{usd(property.monthlyCarryingCost ?? null, privacy.masked)}</dd>
                 </div>
                 <div>
                   <dt className="text-zinc-500">Index</dt>
@@ -324,6 +346,30 @@ export default function RealEstatePage() {
                           ? `${usd(reading.lowUsd, privacy.masked)} – ${usd(reading.highUsd, privacy.masked)}`
                           : "—"}
                       </td>
+                      <td className="py-1.5 text-right">
+                        <button
+                          type="button"
+                          className="mr-2 underline"
+                          onClick={() => {
+                            const next = window.prompt("Updated value", String(reading.valueUsd));
+                            if (!next) return;
+                            void post("/api/real-estate/valuations", { id: reading.id, valueUsd: Number(next) }, "PATCH");
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="underline"
+                          onClick={() => {
+                            if (window.confirm(`Delete the ${reading.asOf} reading?`)) {
+                              void post("/api/real-estate/valuations", { id: reading.id }, "DELETE");
+                            }
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -357,13 +403,22 @@ export default function RealEstatePage() {
               </div>
               <div>
                 <dt className="text-zinc-500">Net worth</dt>
-                <dd className="text-lg font-semibold">{usd(netWorth?.netWorth, privacy.masked)}</dd>
+                <dd className="text-lg font-semibold">
+                  {usd(netWorth?.netWorth, privacy.masked)}
+                  {netWorth?.estimated || netWorth?.status === "estimated" ? (
+                    <span className="ml-2 text-xs font-medium">est.</span>
+                  ) : null}
+                </dd>
               </div>
             </dl>
+            {netWorth?.status === "estimated" ? (
+              <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                Net worth uses a provisional estimate where a property does not yet have an official value.
+              </p>
+            ) : null}
             {netWorth?.status === "incomplete" ? (
               <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                Net worth appears once each property has an official value from an appraisal or from at least two
-                public estimates in the same month.
+                Net worth appears once each property has an official value or a usable estimate.
               </p>
             ) : null}
             {payload?.investableNote ? <p className="text-sm text-zinc-500">{payload.investableNote}</p> : null}
@@ -462,24 +517,28 @@ export default function RealEstatePage() {
         ),
       },
     };
-    const crownsville = properties.find((property) => property.id === "re_crownsville" && property.loan);
+    const mortgageTiles = Object.fromEntries(
+      properties
+        .filter((property) => property.loan)
+        .map((property) => [
+          `mortgage-${property.id}`,
+          {
+            title: `${property.label} mortgage`,
+            children: (
+              <MortgagePanel
+                propertyId={property.id}
+                loan={property.loan!}
+                masked={privacy.masked}
+                busy={busy}
+                onSend={(url, body, method) => void post(url, body, method)}
+              />
+            ),
+          },
+        ]),
+    );
     return {
       ...tiles,
-      ...(crownsville?.loan
-        ? {
-            mortgage: {
-              title: "Crownsville mortgage",
-              children: (
-                <MortgagePanel
-                  loan={crownsville.loan}
-                  masked={privacy.masked}
-                  busy={busy}
-                  onSend={(url, body, method) => void post(url, body, method)}
-                />
-              ),
-            },
-          }
-        : {}),
+      ...mortgageTiles,
     };
   }, [properties, privacy.masked, netWorth, payload, busy, form]);
 
@@ -498,7 +557,16 @@ export default function RealEstatePage() {
       {error ? <div className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-900 dark:bg-red-950/30 dark:text-red-100">{error}</div> : null}
       {!payload && !error ? <p className="text-sm text-zinc-500">Loading…</p> : null}
       {payload?.ok ? (
-        <DraggableTileLayout storageKey="fh.realEstate.tiles.v1" defaultOrder={["summary", ...properties.map((property) => property.id), "mortgage", "entry"]} tiles={tiles} />
+        <DraggableTileLayout
+          storageKey="fh.realEstate.tiles.v2"
+          defaultOrder={[
+            "summary",
+            ...properties.map((property) => property.id),
+            ...properties.filter((property) => property.loan).map((property) => `mortgage-${property.id}`),
+            "entry",
+          ]}
+          tiles={tiles}
+        />
       ) : null}
     </div>
   );
