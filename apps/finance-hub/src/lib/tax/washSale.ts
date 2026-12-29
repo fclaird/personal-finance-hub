@@ -42,6 +42,14 @@ function normSymbol(symbol: string | null | undefined): string {
  */
 export function flagWashSales(losses: WashSaleCandidate[], purchases: WashSaleLotEvent[]): WashSaleFlag[] {
   const flags: WashSaleFlag[] = [];
+  const buysBySymbol = new Map<string, WashSaleLotEvent[]>();
+  for (const buy of purchases) {
+    const symbol = normSymbol(buy.symbol);
+    if (!symbol || !(buy.quantity > 0)) continue;
+    const list = buysBySymbol.get(symbol) ?? [];
+    list.push(buy);
+    buysBySymbol.set(symbol, list);
+  }
   for (const loss of losses) {
     if (loss.taxBucket !== "taxable") continue;
     if (loss.realizedDollars == null || !(loss.realizedDollars < 0)) continue;
@@ -52,8 +60,7 @@ export function flagWashSales(losses: WashSaleCandidate[], purchases: WashSaleLo
     if (!windowStart || !windowEnd) continue;
 
     let best: WashSaleLotEvent | null = null;
-    for (const buy of purchases) {
-      if (normSymbol(buy.symbol) !== symbol) continue;
+    for (const buy of buysBySymbol.get(symbol) ?? []) {
       if (!(buy.quantity > 0)) continue;
       if (buy.tradeDate < windowStart || buy.tradeDate > windowEnd) continue;
       // Same-day sale of the same lot is not a replacement purchase.

@@ -35,27 +35,39 @@ export function lookupSpotNearTrade(
   const sym = (underlying ?? "").trim().toUpperCase();
   if (!sym || !Number.isFinite(tradeTimeMs)) return null;
 
-  const near5m = db
+  const before = db
     .prepare(
       `
       SELECT close AS close, ts_ms AS tsMs
       FROM ohlcv_points
       WHERE provider = 'schwab' AND symbol = ? AND interval = '5m'
         AND close IS NOT NULL
-      ORDER BY ABS(ts_ms - ?)
+        AND ts_ms <= ?
+      ORDER BY ts_ms DESC
+      LIMIT 1
+    `,
+    )
+    .get(sym, tradeTimeMs) as { close: number; tsMs: number } | undefined;
+  const after = db
+    .prepare(
+      `
+      SELECT close AS close, ts_ms AS tsMs
+      FROM ohlcv_points
+      WHERE provider = 'schwab' AND symbol = ? AND interval = '5m'
+        AND close IS NOT NULL
+        AND ts_ms >= ?
+      ORDER BY ts_ms ASC
       LIMIT 1
     `,
     )
     .get(sym, tradeTimeMs) as { close: number; tsMs: number } | undefined;
 
-  if (
-    near5m &&
-    Number.isFinite(near5m.close) &&
-    near5m.close > 0 &&
-    Math.abs(near5m.tsMs - tradeTimeMs) <= FIVE_M_MAX_GAP_MS
-  ) {
-    return near5m.close;
-  }
+  const candidates = [before, after].filter(
+    (row): row is { close: number; tsMs: number } =>
+      row != null && Number.isFinite(row.close) && row.close > 0 && Math.abs(row.tsMs - tradeTimeMs) <= FIVE_M_MAX_GAP_MS,
+  );
+  candidates.sort((a, b) => Math.abs(a.tsMs - tradeTimeMs) - Math.abs(b.tsMs - tradeTimeMs));
+  if (candidates[0]) return candidates[0].close;
 
   const daily = db
     .prepare(

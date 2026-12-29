@@ -9,6 +9,7 @@ import {
   __resetEnsureSituationsFreshMutexForTests,
   brokerOptionFillsFingerprint,
   ensureSituationsFresh,
+  scheduleSituationsRefresh,
   recordSituationsLinkFingerprint,
   situationsRebuildNeeded,
   SITUATIONS_FRESH_MAX_AGE_MS,
@@ -113,6 +114,17 @@ describe("ensureSituationsFresh", () => {
     const check = situationsRebuildNeeded(db, fp);
     assert.equal(check.needed, true);
     assert.equal(check.reason, "stale");
+  });
+
+  it("GET refresh schedules a rebuild without blocking on it", () => {
+    __resetEnsureSituationsFreshMutexForTests();
+    const db = createTestDb();
+    insertOptionTx(db, "put", "1", "2026-06-01");
+    const scheduled = scheduleSituationsRefresh(db);
+    assert.equal(scheduled.rebuilt, false);
+    assert.equal(scheduled.reason, "empty");
+    const count = (db.prepare(`SELECT COUNT(*) AS c FROM option_situations`).get() as { c: number }).c;
+    assert.equal(count, 0);
   });
 
   it("force always rebuilds and records fingerprint", () => {

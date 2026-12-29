@@ -218,6 +218,9 @@ export function listSituations(db: Database.Database, flavor?: FlavorId): Situat
         b.raw_json AS rawJson
       FROM option_situation_members m
       JOIN broker_transactions b ON b.id = m.transaction_id
+      JOIN option_situations s ON s.id = m.situation_id
+      JOIN accounts a ON a.id = s.account_id
+      ${flavorSql}
       ORDER BY b.trade_date ASC, b.id ASC
     `,
     )
@@ -243,6 +246,7 @@ export function listSituations(db: Database.Database, flavor?: FlavorId): Situat
   }>;
 
   const bySit = new Map<string, SituationListRow["members"]>();
+  const deltaCache = new Map<string, number | null>();
   for (const m of members) {
     const list = bySit.get(m.situationId) ?? [];
     const rightRaw = (m.right ?? "").toString().toUpperCase();
@@ -273,9 +277,18 @@ export function listSituations(db: Database.Database, flavor?: FlavorId): Situat
       deltaAtFill: null,
     };
     for (const row of expandSituationMember(base, m.rawJson)) {
-      list.push({
-        ...row,
-        deltaAtFill: deltaAtFillFromDb(db, {
+      const deltaKey = [
+        row.underlying ?? "",
+        row.right ?? "",
+        row.strike ?? "",
+        row.expiration ?? "",
+        row.price ?? "",
+        row.tradeDate,
+        row.tradeTime ?? "",
+      ].join("|");
+      let delta = deltaCache.get(deltaKey);
+      if (delta === undefined) {
+        delta = deltaAtFillFromDb(db, {
           underlying: row.underlying,
           right: row.right,
           strike: row.strike,
@@ -283,7 +296,12 @@ export function listSituations(db: Database.Database, flavor?: FlavorId): Situat
           price: row.price,
           tradeDate: row.tradeDate,
           tradeTime: row.tradeTime,
-        }),
+        });
+        deltaCache.set(deltaKey, delta);
+      }
+      list.push({
+        ...row,
+        deltaAtFill: delta,
       });
     }
     bySit.set(m.situationId, list);

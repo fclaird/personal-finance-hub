@@ -33,6 +33,7 @@ export function PerformanceRightRail({
   privacyMasked,
   primaryBenchmarkLabel,
   cashFlowHistoryPresent,
+  valueChangePct,
 }: {
   collapsed: boolean;
   onToggle: () => void;
@@ -42,6 +43,7 @@ export function PerformanceRightRail({
   privacyMasked: boolean;
   primaryBenchmarkLabel: string;
   cashFlowHistoryPresent?: boolean;
+  valueChangePct?: number | null;
 }) {
   return (
     <aside
@@ -112,7 +114,11 @@ export function PerformanceRightRail({
                 value={stats.dollarGain == null ? "—" : formatSignedUsd2(stats.dollarGain, { mask: privacyMasked })}
                 tone={stats.dollarGain}
               />
-              <Stat label="Period return" value={formatRangeReturn(stats.periodReturnPct)} tone={stats.periodReturnPct} />
+              <Stat
+                label="Value change"
+                value={formatRangeReturn(valueChangePct ?? stats.periodReturnPct)}
+                tone={valueChangePct ?? stats.periodReturnPct}
+              />
               <Stat label="Max drawdown" value={formatRangeReturn(stats.maxDrawdownPct)} tone={stats.maxDrawdownPct} />
               <Stat label="Volatility" value={formatMaybePct(stats.volatilityPct, 2, true)} />
               <Stat label="Sharpe" value={formatMaybeNumber(stats.sharpe, 2)} />

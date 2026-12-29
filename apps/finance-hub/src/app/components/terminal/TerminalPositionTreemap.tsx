@@ -274,8 +274,8 @@ export function TerminalPositionTreemap({
   return (
     <div className="min-w-0">
       {caption ? <p className="mb-2 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{caption}</p> : null}
-      <div className="h-72 w-full min-w-0">
-        <ResponsiveContainer width="100%" height="100%" minHeight={260}>
+      <div className="h-72 min-h-72 w-full min-w-0">
+        <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={260} initialDimension={{ width: 640, height: 288 }}>
           <Treemap
             data={rows}
             dataKey="size"
