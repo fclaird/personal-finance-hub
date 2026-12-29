@@ -18,7 +18,16 @@ import {
   vsAvgCostPct,
   week52Position,
 } from "./briefView";
-import { hybridPhoneList } from "./hybridList";
+import {
+  bookRiskMarker,
+  bookRowVsCost,
+  expiringBookOptions,
+  formatExpiryMd,
+  formatPosturePct,
+  formatSharePct,
+  phoneStrikeLabel,
+  postureMixRows,
+} from "./householdBrief";
 import { drawerDragOffset, drawerShouldDismiss } from "./phoneGestures";
 
 export type PhoneBriefPayload = {
@@ -160,10 +169,12 @@ export function BriefScreen({
 
   const slice = performance?.periods[period] ?? null;
   const geom = useMemo(() => (slice ? perfSvgPaths(slice.points) : null), [slice]);
-  const hybrid = useMemo(
-    () => hybridPhoneList(sortBookBySize(snapshot?.book ?? []), snapshot?.watchlist ?? [], snapshot?.quotes),
-    [snapshot],
-  );
+  const bookRows = useMemo(() => sortBookBySize(snapshot?.book ?? []), [snapshot]);
+  const watchNames = snapshot?.watchlist ?? [];
+  const [watchOpen, setWatchOpen] = useState(false);
+  const expiring = useMemo(() => expiringBookOptions(snapshot, now), [snapshot, now]);
+  const catalysts = snapshot?.catalysts ?? [];
+  const posture = snapshot?.posture ?? null;
   const readout = phoneReadout({ quote: symbol ? snapshot?.quotes?.[symbol] : null, now });
   const tone = changeTone(readout.change.percent);
   const blurb = clipBlurb(brief?.summary);
@@ -177,6 +188,75 @@ export function BriefScreen({
   return (
     <div className="brief">
       <div className="brief-scroll">
+        {posture ? (
+          <section className="posture-bar" data-testid="posture-bar">
+            <div className="posture-metrics">
+              <div>
+                <span className="posture-kicker">Cash</span>
+                <strong>{formatPosturePct(posture.liquidCashPct)}</strong>
+              </div>
+              <div>
+                <span className="posture-kicker">Top 3</span>
+                <strong>{formatPosturePct(posture.top3ConcentrationPct)}</strong>
+              </div>
+            </div>
+            <div className="posture-mix" aria-label="Household mix">
+              {postureMixRows(posture).map((row) => (
+                <span key={row.label} className="posture-chip">
+                  {row.label} {formatPosturePct(row.pct)}
+                </span>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {expiring.length > 0 || catalysts.length > 0 ? (
+          <section className="attention-strip" data-testid="attention-strip">
+            {expiring.length > 0 ? (
+              <div className="attention-block">
+                <h2>Expiring ≤14d</h2>
+                <div className="attention-list">
+                  {expiring.slice(0, 8).map((item) => (
+                    <button
+                      key={`${item.symbol}-${item.line.right}-${item.line.price}-${item.line.expiration ?? ""}`}
+                      type="button"
+                      className={item.itm && item.line.side === "short" ? "attention-chip risk" : "attention-chip"}
+                      onClick={() => {
+                        onPickSymbol(item.symbol);
+                        onDrawerOpen(true);
+                      }}
+                    >
+                      {item.symbol} {phoneStrikeLabel(item.line)} · {item.dte}d
+                      {item.itm ? " · ITM" : ""}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {catalysts.length > 0 ? (
+              <div className="attention-block">
+                <h2>Earnings 14d</h2>
+                <div className="attention-list">
+                  {catalysts.map((item) => (
+                    <button
+                      key={`${item.symbol}-${item.date}`}
+                      type="button"
+                      className="attention-chip"
+                      onClick={() => {
+                        onPickSymbol(item.symbol);
+                        onDrawerOpen(true);
+                      }}
+                    >
+                      {item.symbol} {formatExpiryMd(item.date)}
+                      {item.timing ? ` ${item.timing}` : ""}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
         <div className="period-strip" role="tablist" aria-label="Portfolio period">
           {PHONE_PERF_PERIODS.map((item) => {
             const row = performance?.periods[item];
@@ -237,37 +317,94 @@ export function BriefScreen({
         </section>
 
         <section className="tape" data-testid="book-tape">
-          <h2>Positions</h2>
-          {hybrid.length === 0 ? (
-            <p className="brief-empty">No book or watchlist names yet.</p>
+          <h2>Book</h2>
+          {bookRows.length === 0 ? (
+            <p className="brief-empty">No book names yet.</p>
           ) : (
             <div className="tape-list">
-              {hybrid.map((row) => {
+              {bookRows.map((row) => {
+                const quote = snapshot?.quotes?.[row.symbol];
+                const changePct =
+                  quote?.changePercent != null && Number.isFinite(quote.changePercent) ? quote.changePercent * 100 : null;
+                const tone = changeTone(changePct);
                 const flash = alertFlash[row.symbol.trim().toUpperCase()];
+                const vsCost = bookRowVsCost(row, quote);
+                const risk = bookRiskMarker(row, quote, now);
                 return (
-                <button
-                  key={`${row.kind}-${row.symbol}`}
-                  type="button"
-                  className={`${row.symbol === symbol ? "tape-row on" : "tape-row"}${flash ? ` alert-flash-row ${flash}` : ""}`}
-                  data-testid={`mover-${row.symbol}`}
-                  onClick={() => {
-                    onPickSymbol(row.symbol);
-                    onDrawerOpen(true);
-                  }}
-                >
-                  <span className="tape-sym">
-                    {flash ? <span className={`pattern-alert-flash alert-dot ${flash}`} aria-hidden="true" /> : null}
-                    {row.symbol}
-                  </span>
-                  <span className="tape-bucket">{row.kind === "watch" ? "Watch" : row.bucket}</span>
-                  <span className="tape-chg" style={{ color: CHANGE_TONE_COLOR[row.tone] }}>
-                    {formatPerfPct(row.changePct)}
-                  </span>
-                </button>
+                  <button
+                    key={`book-${row.symbol}`}
+                    type="button"
+                    className={`${row.symbol === symbol ? "tape-row book-row on" : "tape-row book-row"}${flash ? ` alert-flash-row ${flash}` : ""}`}
+                    data-testid={`mover-${row.symbol}`}
+                    onClick={() => {
+                      onPickSymbol(row.symbol);
+                      onDrawerOpen(true);
+                    }}
+                  >
+                    <span className="tape-sym">
+                      {flash ? <span className={`pattern-alert-flash alert-dot ${flash}`} aria-hidden="true" /> : null}
+                      {row.symbol}
+                    </span>
+                    <span className="tape-weight">{formatSharePct(row.share)}</span>
+                    <span className="tape-cost">{vsCost != null ? formatPerfPct(vsCost) : "—"}</span>
+                    <span className={risk?.includes("ITM") ? "tape-risk itm" : "tape-risk"}>{risk ?? ""}</span>
+                    <span className="tape-chg" style={{ color: CHANGE_TONE_COLOR[tone] }}>
+                      {formatPerfPct(changePct)}
+                    </span>
+                  </button>
                 );
               })}
             </div>
           )}
+        </section>
+
+        <section className="tape" data-testid="watch-tape">
+          <button
+            type="button"
+            className="watch-toggle"
+            data-testid="watchlist-toggle"
+            aria-expanded={watchOpen}
+            onClick={() => setWatchOpen((open) => !open)}
+          >
+            <h2>Watchlist</h2>
+            <span className="meta">{watchOpen ? "Hide" : `${watchNames.length}`}</span>
+          </button>
+          {watchOpen ? (
+            watchNames.length === 0 ? (
+              <p className="brief-empty">Watchlist is empty.</p>
+            ) : (
+              <div className="tape-list">
+                {watchNames.map((name) => {
+                  const quote = snapshot?.quotes?.[name];
+                  const changePct =
+                    quote?.changePercent != null && Number.isFinite(quote.changePercent) ? quote.changePercent * 100 : null;
+                  const tone = changeTone(changePct);
+                  const flash = alertFlash[name.trim().toUpperCase()];
+                  return (
+                    <button
+                      key={`watch-${name}`}
+                      type="button"
+                      className={`${name === symbol ? "tape-row on" : "tape-row"}${flash ? ` alert-flash-row ${flash}` : ""}`}
+                      data-testid={`watch-${name}`}
+                      onClick={() => {
+                        onPickSymbol(name);
+                        onDrawerOpen(true);
+                      }}
+                    >
+                      <span className="tape-sym">
+                        {flash ? <span className={`pattern-alert-flash alert-dot ${flash}`} aria-hidden="true" /> : null}
+                        {name}
+                      </span>
+                      <span className="tape-bucket">Watch</span>
+                      <span className="tape-chg" style={{ color: CHANGE_TONE_COLOR[tone] }}>
+                        {formatPerfPct(changePct)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          ) : null}
         </section>
 
         <section className="tape" data-testid="pattern-alerts">
@@ -461,7 +598,9 @@ export function BriefScreen({
                 <div>
                   <dt>Book</dt>
                   <dd>
-                    {bookRow ? `${bookRow.bucket}${vsCost != null ? ` · ${formatPerfPct(vsCost)} vs cost` : ""}` : "Not held"}
+                    {bookRow
+                      ? `${formatSharePct(bookRow.share)}${vsCost != null ? ` · ${formatPerfPct(vsCost)} vs cost` : ""}`
+                      : "Not held"}
                   </dd>
                 </div>
               </dl>

@@ -199,7 +199,7 @@ describe("phone snapshot", () => {
     assert.ok(mu);
     assert.ok(aapl);
     assert.equal(snapshot.book.some((row) => row.symbol === "VTSAX"), false);
-    assert.deepEqual(mu.lines, [{ price: 150, right: "C", side: "short" }]);
+    assert.deepEqual(mu.lines, [{ price: 150, right: "C", side: "short", expiration: "2026-12-18" }]);
     assert.ok((mu.share ?? 0) > (aapl.share ?? 0));
     assert.deepEqual(
       sortBookBySize(snapshot.book).map((row) => row.symbol),
@@ -239,10 +239,15 @@ describe("phone snapshot", () => {
     const mu = snapshot.book.find((row) => row.symbol === "MU");
     assert.ok(mu);
     assert.equal(mu.share, 0);
-    assert.deepEqual(mu.lines, [{ price: 150, right: "C", side: "short" }]);
+    assert.deepEqual(mu.lines, [{ price: 150, right: "C", side: "short", expiration: "2026-12-18" }]);
     assert.deepEqual(
       snapshot.book.map((row) => row.symbol),
       ["AAPL", "MU"],
     );
+    assert.ok(snapshot.posture);
+    assert.equal(JSON.stringify(snapshot.posture).includes("quantity"), false);
+    const postureJson = JSON.stringify(snapshot.posture);
+    assert.equal(postureJson.includes("500"), false);
+    assert.equal(postureJson.includes("20000"), false);
   });
 });

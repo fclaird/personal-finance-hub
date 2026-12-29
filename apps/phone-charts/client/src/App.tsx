@@ -55,6 +55,7 @@ import {
 } from "./patternAlerts";
 import { phoneReadout } from "@/lib/phoneCharts/readout";
 import { snapshotNeedsSync } from "@/lib/phoneCharts/syncRequest";
+import { macOfflineNotice, PHONE_SYNC_POLL_MS, snapshotAgeLabel } from "./snapshotAge";
 
 import { BriefScreen } from "./BriefScreen";
 import { hybridPhoneList } from "./hybridList";
@@ -70,8 +71,7 @@ import {
 } from "./resumeRefresh";
 import { ChartPane } from "./ChartPane";
 import {
-  nextPhoneCloudMode,
-  phoneCloudModeLabel,
+  PHONE_CLOUD_MODES,
   phoneCloudModeOn,
   phoneCloudModeStored,
   readPhoneCloudMode,
@@ -86,7 +86,6 @@ import {
   pickerClosesOnKey,
   type PhonePickerId,
 } from "./picker";
-import { Tap } from "./Tap";
 import { phoneViewOn, phoneViewOptions, type PhoneViewOption } from "./views";
 
 type ListTab = "book" | "watchlist";
@@ -117,19 +116,6 @@ function browserStorage(): { getItem(key: string): string | null; setItem(key: s
       },
     };
   }
-}
-
-function formatAsOf(iso: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
 }
 
 export function App() {
@@ -163,6 +149,8 @@ export function App() {
   const [chart, setChart] = useState<ChartLoad | null>(null);
   const [dailyBars, setDailyBars] = useState<ChartCandle[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [macOffline, setMacOffline] = useState<string | null>(null);
+  const [clock, setClock] = useState(() => Date.now());
   const [liveGen, setLiveGen] = useState(0);
   const refreshGen = useRef(0);
   const lastForegroundAt = useRef(0);
@@ -270,8 +258,8 @@ export function App() {
     };
   }, [symbol, interval, ma, snapshot?.asOf, liveGen]);
 
-  const askSync = useCallback(async (asOf: string | null | undefined) => {
-    if (!snapshotNeedsSync(asOf, Date.now())) return;
+  const askSync = useCallback(async (asOf: string | null | undefined, force = false) => {
+    if (!force && !snapshotNeedsSync(asOf, Date.now())) return;
     const gen = ++refreshGen.current;
     let accepted = false;
     try {
@@ -279,11 +267,16 @@ export function App() {
       const body = (await response.json()) as { accepted?: boolean };
       accepted = body.accepted === true;
     } catch {
+      if (force) setMacOffline(macOfflineNotice(asOf));
       return;
     }
-    if (!accepted || gen !== refreshGen.current) return;
+    if (!accepted || gen !== refreshGen.current) {
+      if (force && gen === refreshGen.current) setMacOffline(macOfflineNotice(asOf));
+      return;
+    }
     setRefreshing(true);
-    const deadline = Date.now() + 90_000;
+    setMacOffline(null);
+    const deadline = Date.now() + PHONE_SYNC_POLL_MS;
     while (Date.now() < deadline && gen === refreshGen.current) {
       await new Promise((resolve) => setTimeout(resolve, 3000));
       if (gen !== refreshGen.current) return;
@@ -299,14 +292,18 @@ export function App() {
           setPerformance(body.performance ?? null);
           setPatternAlerts(body.alerts ?? []);
           setRefreshing(false);
+          setMacOffline(null);
           return;
         }
       } catch {
         // The Mac may still be syncing.
       }
     }
-    if (gen === refreshGen.current) setRefreshing(false);
-  }, []);
+    if (gen === refreshGen.current) {
+      setRefreshing(false);
+      setMacOffline(macOfflineNotice(asOf ?? snapshot?.asOf));
+    }
+  }, [snapshot?.asOf]);
 
   useEffect(() => {
     if (!ready) return;
@@ -426,7 +423,12 @@ export function App() {
   const bars = chart?.bars ?? [];
   const last = bars[bars.length - 1];
   const prev = bars[bars.length - 2];
-  const now = new Date();
+  const now = useMemo(() => new Date(clock), [clock]);
+  useEffect(() => {
+    const id = window.setInterval(() => setClock(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const age = snapshotAgeLabel(snapshot?.asOf ?? chart?.asOf ?? performance?.asOf, now);
   const readout = phoneReadout({
     quote: symbol ? snapshot?.quotes?.[symbol] : null,
     now,
@@ -467,22 +469,18 @@ export function App() {
     writePhoneList(storage, next);
   }
 
-  function cycleCloud() {
-    setCloudMode((mode) => {
-      const next = nextPhoneCloudMode(mode);
-      writePhoneCloudMode(storage, next);
-      return next;
-    });
-    requestAnimationFrame(() => {
-      const tray = document.querySelector("[data-testid='bottom-bar']");
-      const cloud = document.querySelector("[data-testid='ichimoku-cloud']");
-      if (!(tray instanceof HTMLElement) || !(cloud instanceof HTMLElement)) return;
-      const trayBox = tray.getBoundingClientRect();
-      const cloudBox = cloud.getBoundingClientRect();
-      if (cloudBox.right > trayBox.right - 4) tray.scrollLeft += cloudBox.right - trayBox.right + 6;
-      if (cloudBox.left < trayBox.left + 4) tray.scrollLeft -= trayBox.left - cloudBox.left + 6;
-    });
+  function pickCloud(mode: PhoneCloudMode) {
+    setCloudMode(mode);
+    writePhoneCloudMode(storage, mode);
   }
+
+  async function tapSync() {
+    const freshAsOf = await refreshLiveData();
+    void askSync(freshAsOf, true);
+  }
+
+  const overlaysOn =
+    patternsOn || volOn || strikesOn || showDesktop || phoneCloudModeOn(cloudMode) || smaOn.some((on) => on !== false);
 
   function togglePatterns() {
     setPatternsOn((on) => {
@@ -580,25 +578,24 @@ export function App() {
               {formatListChange({ dollars: null, percent: readout.extended.percent }, "percent")}
             </span>
           ) : null}
-          {screen === "chart" ? (
-            <span
-              className={readout.stale ? "meta stale" : "meta"}
-              data-testid="source"
-              title={readout.stale ? "Chart data is more than 15 minutes old" : undefined}
-            >
-              {refreshing
-                ? "refreshing…"
+          <button
+            type="button"
+            className={age.stale || macOffline ? "meta stale sync-age" : "meta sync-age"}
+            data-testid="source"
+            onClick={() => void tapSync()}
+          >
+            {refreshing
+              ? "refreshing…"
+              : macOffline
+                ? macOffline
                 : !ready
                   ? ""
-                  : chart == null
+                  : screen === "chart" && chart == null
                     ? "loading"
-                    : chart.source === "none"
+                    : screen === "chart" && chart?.source === "none"
                       ? "no data"
-                      : `${chart.source} · ${formatAsOf(chart.asOf)}`}
-            </span>
-          ) : (
-            <span className="meta">{refreshing ? "refreshing…" : performance?.asOf ? formatAsOf(performance.asOf) : ""}</span>
-          )}
+                      : age.text}
+          </button>
           {names.length === 0 ? (
             <span className="meta">{ready ? (tab === "book" ? "No book yet" : "Watchlist is empty") : ""}</span>
           ) : null}
@@ -765,24 +762,24 @@ export function App() {
               onClick={() => pickScreen("brief")}
             >
               Brief
+              {liveAlerts.length > 0 ? (
+                <span className="brief-badge" data-testid="brief-alert-count">
+                  {liveAlerts.length}
+                </span>
+              ) : null}
             </button>
           </div>
           {screen === "chart" ? (
-            <>
-              <button
-                type="button"
-                className={picker === "views" ? "bubble on" : "bubble"}
-                data-testid="views-bubble"
-                aria-haspopup="dialog"
-                aria-expanded={picker === "views"}
-                onClick={() => setPicker((current) => nextPhonePicker(current, "views"))}
-              >
-                Views
-              </button>
-              <Tap pressed={phoneCloudModeOn(cloudMode)} testId="ichimoku-cloud" onClick={cycleCloud}>
-                {phoneCloudModeLabel(cloudMode)}
-              </Tap>
-            </>
+            <button
+              type="button"
+              className={`${picker === "views" ? "bubble on" : "bubble"}${overlaysOn ? " overlays-on" : ""}`}
+              data-testid="views-bubble"
+              aria-haspopup="dialog"
+              aria-expanded={picker === "views"}
+              onClick={() => setPicker((current) => nextPhonePicker(current, "views"))}
+            >
+              Views
+            </button>
           ) : null}
         </div>
       </footer>
@@ -794,27 +791,9 @@ export function App() {
           quotes={snapshot?.quotes}
           now={now}
           tab={tab}
-          alerts={liveAlerts}
-          mutedAlerts={mutedAlerts}
-          showMuted={muteState.showMuted}
           alertFlash={alertFlash}
-          onToggleShowMuted={() => {
-            const next = { ...muteState, showMuted: !muteState.showMuted };
-            writePatternMuteState(storage, next);
-            setMuteState(next);
-            setAlertTick((tick) => tick + 1);
-          }}
-          onOpenMutePopup={() => setMuteOpen(true)}
           onTab={pickTab}
           onPick={pickSymbol}
-          onPickAlert={(alert) => {
-            pickSymbol(alert.symbol, "book", false);
-            pickInterval(alert.interval);
-            setPatternsOn(true);
-            writePhonePatterns(storage, true);
-            pickScreen("chart");
-            setPicker(null);
-          }}
           onClose={() => setPicker(null)}
         />
       ) : null}
@@ -835,7 +814,9 @@ export function App() {
       {picker === "views" ? (
         <ViewsSheet
           options={viewOptions}
+          cloudMode={cloudMode}
           state={{ patternsOn, smaOn, volOn, strikesOn, showDesktop }}
+          onCloud={pickCloud}
           onToggle={toggleView}
           onClose={() => setPicker(null)}
         />
@@ -851,15 +832,9 @@ function TickerSheet({
   quotes,
   now,
   tab,
-  alerts,
-  mutedAlerts = [],
-  showMuted = false,
   alertFlash,
   onTab,
   onPick,
-  onPickAlert,
-  onToggleShowMuted,
-  onOpenMutePopup,
   onClose,
 }: {
   book: string[];
@@ -868,15 +843,9 @@ function TickerSheet({
   quotes: PhoneSnapshot["quotes"];
   now: Date;
   tab: ListTab;
-  alerts: PhonePatternAlert[];
-  mutedAlerts?: PhonePatternAlert[];
-  showMuted?: boolean;
   alertFlash: Record<string, "bullish" | "bearish" | "neutral">;
   onTab: (next: ListTab) => void;
   onPick: (symbol: string, list: ListTab) => void;
-  onPickAlert: (alert: PhonePatternAlert) => void;
-  onToggleShowMuted?: () => void;
-  onOpenMutePopup?: () => void;
   onClose: () => void;
 }) {
   return (
@@ -907,49 +876,6 @@ function TickerSheet({
         <div className="picker-list">
           <TickerGroup title="Book" names={book} list="book" symbol={symbol} quotes={quotes} now={now} alertFlash={alertFlash} onPick={onPick} />
           <TickerGroup title="Watchlist" names={watchlist} list="watchlist" symbol={symbol} quotes={quotes} now={now} alertFlash={alertFlash} onPick={onPick} />
-          <section className="picker-group" data-testid="pattern-alerts">
-            <h2>Alerts</h2>
-            {alerts.length === 0 ? <p className="picker-empty">No live pattern alerts</p> : null}
-            {alerts.map((alert) => {
-              const tone = alertFlash[alert.symbol.trim().toUpperCase()] ?? "neutral";
-              return (
-                <button
-                  key={alert.patternId}
-                  type="button"
-                  className={`picker-row alert-row ${tone}`}
-                  data-testid={`alert-${alert.symbol}`}
-                  onClick={() => onPickAlert(alert)}
-                >
-                  <span className="alert-label">
-                    <span className={`pattern-alert-flash alert-dot ${tone}`} aria-hidden="true" />
-                    {alert.symbol} · {alert.formation}
-                  </span>
-                  <span className="meta">{alert.interval === "1wk" ? "Weekly" : "Daily"}</span>
-                </button>
-              );
-            })}
-            {showMuted
-              ? mutedAlerts.map((alert) => (
-                  <button
-                    key={`muted-${alert.patternId}`}
-                    type="button"
-                    className="picker-row"
-                    onClick={() => onPickAlert(alert)}
-                  >
-                    <span className="alert-label">
-                      {alert.symbol} · {alert.formation}
-                    </span>
-                    <span className="meta">Muted</span>
-                  </button>
-                ))
-              : null}
-            <button type="button" className="picker-row" data-testid="pattern-show-muted" onClick={() => onToggleShowMuted?.()}>
-              <span>{showMuted ? "Hide muted patterns" : "Show muted patterns"}</span>
-            </button>
-            <button type="button" className="picker-row" data-testid="pattern-mute-manage" onClick={() => onOpenMutePopup?.()}>
-              <span>Manage muted patterns</span>
-            </button>
-          </section>
           {book.length === 0 && watchlist.length === 0 ? <p className="picker-empty">No tickers yet.</p> : null}
         </div>
       </div>
@@ -1011,13 +937,23 @@ function TickerGroup({
   );
 }
 
+function cloudSegmentLabel(mode: PhoneCloudMode): string {
+  if (mode === "basic") return "Cloud";
+  if (mode === "volhole") return "Vol Hole";
+  if (mode === "homily") return "Homily";
+  return "Off";
+}
+
 function ViewsSheet({
   options,
+  cloudMode,
   state,
+  onCloud,
   onToggle,
   onClose,
 }: {
   options: readonly PhoneViewOption[];
+  cloudMode: PhoneCloudMode;
   state: {
     patternsOn: boolean;
     smaOn: readonly boolean[];
@@ -1025,6 +961,7 @@ function ViewsSheet({
     strikesOn: boolean;
     showDesktop: boolean;
   };
+  onCloud: (mode: PhoneCloudMode) => void;
   onToggle: (id: PhoneViewOption["id"]) => void;
   onClose: () => void;
 }) {
@@ -1047,6 +984,21 @@ function ViewsSheet({
       >
         <div className="picker-head">
           <strong>Views</strong>
+        </div>
+        <div className="cloud-seg" role="radiogroup" aria-label="Cloud overlay" data-testid="cloud-seg">
+          {PHONE_CLOUD_MODES.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              role="radio"
+              aria-checked={cloudMode === mode}
+              className={cloudMode === mode ? "cloud-seg-btn on" : "cloud-seg-btn"}
+              data-testid={`cloud-${mode}`}
+              onClick={() => onCloud(mode)}
+            >
+              {cloudSegmentLabel(mode)}
+            </button>
+          ))}
         </div>
         <div className="picker-list">
           {options.map((item) => {

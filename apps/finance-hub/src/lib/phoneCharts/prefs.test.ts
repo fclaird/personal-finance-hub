@@ -10,10 +10,12 @@ import {
   readPhoneIchimoku,
   readPhoneInterval,
   readPhonePatterns,
+  readPhoneScreen,
   readPhoneStrikes,
   readPhoneVolume,
   writePhoneDesktopLines,
   writePhonePatterns,
+  writePhoneScreen,
   writePhoneStrikes,
   writePhoneVolume,
   writePhoneDrawings,
@@ -117,5 +119,12 @@ describe("phone local settings", () => {
     assert.equal(readPhonePatterns(storage), true);
     writePhonePatterns(storage, false);
     assert.equal(readPhonePatterns(storage), false);
+  });
+
+  it("defaults a fresh phone session to Brief and remembers Chart", () => {
+    const storage = memory();
+    assert.equal(readPhoneScreen(storage), "brief");
+    writePhoneScreen(storage, "chart");
+    assert.equal(readPhoneScreen(storage), "chart");
   });
 });

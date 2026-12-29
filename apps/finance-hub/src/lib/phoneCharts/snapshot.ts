@@ -12,6 +12,8 @@ import { accountsInViewWhereSql, latestSnapshotPerAccountJoinSql } from "@/lib/h
 import { resolvePositionAveragePrice } from "@/lib/holdings/positionAveragePrice";
 import { normalizeOptionUnderlying } from "@/lib/options/optionUnderlying";
 
+import { loadPhoneCatalysts } from "@/lib/phoneCharts/catalysts";
+import { loadPhonePosture } from "@/lib/phoneCharts/posture";
 import { PHONE_SYMBOL_CAP, phoneSymbol, type PhoneBookRow, type PhoneLine, type PhoneSnapshot } from "@/lib/phoneCharts/protocol";
 
 export type ExposureInput = {
@@ -25,7 +27,52 @@ export type OptionLegInput = {
   strike: number;
   right: "C" | "P";
   quantity: number;
+  expiration?: string | null;
 };
+
+const EXPIRY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function cleanExpiration(value: string | null | undefined): string | undefined {
+  return value && EXPIRY_RE.test(value) ? value : undefined;
+}
+
+type OptionLineRow = {
+  symbol: string | null;
+  name: string | null;
+  underlying: string | null;
+  strike: number | null;
+  expiration: string | null;
+  right: string | null;
+  quantity: number;
+};
+
+/** One phone line per strike, right, side, and expiry. Contract counts stay on the Mac. */
+export function phoneLinesFromOptionRows(symbol: string, rows: readonly OptionLineRow[]): PhoneLine[] {
+  const groups = new Map<string, OptionLineRow[]>();
+  for (const row of rows) {
+    const probe = bookOverlayFromRows(symbol, [row]);
+    if (probe.strikes.length === 0) continue;
+    const expiration = cleanExpiration(probe.expiries[0] ?? row.expiration) ?? "";
+    const list = groups.get(expiration) ?? [];
+    list.push(row);
+    groups.set(expiration, list);
+  }
+  const lines: PhoneLine[] = [];
+  for (const expiration of [...groups.keys()].sort()) {
+    const overlay = bookOverlayFromRows(symbol, groups.get(expiration) ?? []);
+    for (const strike of overlay.strikes) {
+      lines.push({
+        price: strike.strike,
+        right: strike.right,
+        side: strike.quantity < 0 ? "short" : "long",
+        ...(expiration ? { expiration } : {}),
+      });
+    }
+  }
+  return lines.sort(
+    (a, b) => a.price - b.price || a.right.localeCompare(b.right) || (a.expiration ?? "").localeCompare(b.expiration ?? ""),
+  );
+}
 
 /**
  * <2%, then up to 5%, then up to and including 15%, then the rest.
@@ -39,23 +86,18 @@ export function sizeBucket(share: number): SizeBucket {
 }
 
 function linesFor(symbol: string, legs: readonly OptionLegInput[]): PhoneLine[] {
-  const overlay = bookOverlayFromRows(
+  return phoneLinesFromOptionRows(
     symbol,
     legs.map((leg) => ({
       symbol: null,
       name: null,
       underlying: leg.underlying,
       strike: leg.strike,
-      expiration: null,
+      expiration: cleanExpiration(leg.expiration) ?? null,
       right: leg.right,
       quantity: leg.quantity,
     })),
   );
-  return overlay.strikes.map((strike) => ({
-    price: strike.strike,
-    right: strike.right,
-    side: strike.quantity < 0 ? "short" : "long",
-  }));
 }
 
 /**
@@ -187,15 +229,7 @@ export function loadPhoneSnapshot(
     if (symbol) symbols.add(symbol);
   }
   for (const symbol of symbols) {
-    const overlay = bookOverlayFromRows(symbol, optionRows);
-    overlays.set(
-      symbol,
-      overlay.strikes.map((strike) => ({
-        price: strike.strike,
-        right: strike.right,
-        side: strike.quantity < 0 ? "short" : "long",
-      })),
-    );
+    overlays.set(symbol, phoneLinesFromOptionRows(symbol, optionRows));
   }
   const stockRows = db
     .prepare(
@@ -263,10 +297,22 @@ export function loadPhoneSnapshot(
     if (lines.length === 0) continue;
     syntheticOnly.push({ symbol, bucket: "<2%", share: 0, lines });
   }
-  return {
+  const snapshot: PhoneSnapshot = {
     ...built,
     book: decoratePhoneBook([...withLines, ...syntheticOnly], hiddenChartBookSymbols(positions, accounts), costs),
   };
+  try {
+    const catalysts = loadPhoneCatalysts(db, snapshot, opts.asOf);
+    if (catalysts.length > 0) snapshot.catalysts = catalysts;
+  } catch {
+    // Earnings tables can be empty on a fresh database.
+  }
+  try {
+    snapshot.posture = loadPhonePosture(db, { flavor: opts.flavor, dataMode: opts.dataMode, book: snapshot.book });
+  } catch {
+    // Posture stays off when allocation rows cannot be read.
+  }
+  return snapshot;
 }
 
 type StockRow = {
