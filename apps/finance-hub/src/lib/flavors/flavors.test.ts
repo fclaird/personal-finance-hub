@@ -52,18 +52,16 @@ describe("nav and route guards", () => {
     const hrefs = navForFlavor("rorie").map((n) => n.href);
     assert.deepEqual(hrefs, [
       "/terminal",
+      "/alerts",
+      "/positions",
       "/charts",
+      "/allocation",
+      "/performance",
+      "/dividends",
+      "/reports",
       "/terminal/symbol",
       "/compare",
-      "/positions",
-      "/allocation",
-      "/diversification",
       "/screener",
-      "/performance",
-      "/reports",
-      "/dividends",
-      "/rebalancing",
-      "/alerts",
       "/connections",
     ]);
   });
@@ -97,14 +95,20 @@ describe("nav and route guards", () => {
     assert.equal(isPathAllowedForFlavor("/strategies/all", "peyton"), false);
     assert.equal(isPathAllowedForFlavor("/posterity", "peyton"), false);
     assert.equal(isPathAllowedForFlavor("/posterity", "main"), true);
+    assert.equal(isPathAllowedForFlavor("/strategies/active", "main"), true);
+    assert.equal(isPathAllowedForFlavor("/strategies/history", "main"), true);
     assert.equal(isPathAllowedForFlavor("/strategies/situations", "main"), true);
-    assert.equal(isPathAllowedForFlavor("/strategies/realized", "main"), true);
-    assert.equal(navForFlavor("main").some((n) => n.href === "/strategies/situations"), true);
+    assert.equal(navForFlavor("main").some((n) => n.href === "/strategies/active"), true);
+    assert.equal(navForFlavor("main").some((n) => n.href === "/diversification"), false);
+    assert.equal(navForFlavor("main").some((n) => n.href === "/rebalancing"), false);
+    assert.equal(navForFlavor("main").some((n) => n.href === "/connections"), true);
+    assert.equal(isPathAllowedForFlavor("/diversification", "main"), true);
+    assert.equal(isPathAllowedForFlavor("/rebalancing", "main"), true);
     assert.equal(isPathAllowedForFlavor("/strategy-lab", "main"), true);
     assert.equal(isPathAllowedForFlavor("/strategy-lab", "rorie"), false);
     assert.equal(isPathAllowedForFlavor("/strategy-lab", "peyton"), false);
     const mainHrefs = navForFlavor("main").map((n) => n.href);
-    assert.equal(mainHrefs[mainHrefs.indexOf("/strategies/situations") + 1], "/strategy-lab");
+    assert.equal(mainHrefs[mainHrefs.indexOf("/strategies/active") + 1], "/strategy-lab");
     assert.equal(navForFlavor("rorie").some((n) => n.href === "/strategy-lab"), false);
     assert.equal(navForFlavor("peyton").some((n) => n.href === "/strategy-lab"), false);
     assert.equal(isPathAllowedForFlavor("/terminal/symbol/SPY", "rorie"), true);

@@ -1,9 +1,9 @@
 import type { FlavorId } from "@/lib/flavor";
 import { readFlavorCookieClient } from "@/lib/flavorClient";
-import { navForFlavor, sidebarNavOrderStorageKey } from "@/lib/flavors/registry";
+import { navForFlavor, sidebarNavOrderStorageKey, type SidebarNavItem } from "@/lib/flavors/registry";
 import { readPersistedOrder, persistOrder } from "@/lib/usePersistedOrder";
 
-export type SidebarNavItem = { href: string; label: string; prefix?: string };
+export type { SidebarNavItem };
 
 /** @deprecated Use navForFlavor("main") — kept for tests and legacy imports. */
 export const NAV: SidebarNavItem[] = navForFlavor("main");
@@ -25,9 +25,11 @@ export function sidebarNavOrderStorageKeyForFlavor(flavor: FlavorId): string {
   return sidebarNavOrderStorageKey(flavor);
 }
 
-/** Sidebar used to land on All fills; keep custom order when that href is persisted. */
+/** Sidebar used to land on All fills / Situations; keep custom order when that href is persisted. */
 export function canonicalizeSidebarHref(href: string): string {
-  return href === "/strategies/all" ? "/strategies/situations" : href;
+  if (href === "/strategies/all" || href === "/strategies/situations") return "/strategies/active";
+  if (href === "/diversification" || href === "/rebalancing") return "/allocation";
+  return href;
 }
 
 /** @deprecated Use sidebarNavOrderStorageKeyForFlavor(flavor) */

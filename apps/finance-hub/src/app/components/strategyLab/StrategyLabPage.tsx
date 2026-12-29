@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FortressLab } from "@/app/components/strategyLab/FortressLab";
 
 import { PAGE_FRAME } from "@/app/components/pageFrame";
 import { usePrivacy } from "@/app/components/PrivacyProvider";
@@ -185,15 +186,23 @@ function ageOf(iso: string): string {
   return `${Math.round(min / 60)}h`;
 }
 
-export function StrategyLabPage() {
+export function StrategyLabPage({ initialSymbol = "" }: { initialSymbol?: string }) {
   const privacy = usePrivacy();
   const { chain, lab, evaluation, loading, error, hint, load, ensureUnderlying, edit, replace } = useStrategyLab();
   const [mode, setMode] = useState<"book" | "hypothetical">("book");
+  const [fortressOpen, setFortressOpen] = useState(false);
   const pnlApi = useRef<{ overlay: (id: string) => void; alone: (id: string) => void } | null>(null);
   const bindPnlPlot = useCallback((api: { overlay: (id: string) => void; alone: (id: string) => void }) => {
     pnlApi.current = api;
   }, []);
-  const [symbol, setSymbol] = useState("");
+  const [symbol, setSymbol] = useState(initialSymbol);
+
+  useEffect(() => {
+    const next = initialSymbol.trim().toUpperCase();
+    if (!next) return;
+    setSymbol(next);
+    void load(next, false);
+  }, [initialSymbol, load]);
   const [template, setTemplate] = useState<TemplateChoice>("callDebit");
   const [expiryPick, setExpiryPick] = useState<string>("");
   const [frontPick, setFrontPick] = useState<string>("");
@@ -800,6 +809,17 @@ export function StrategyLabPage() {
           </div>
         </div>
       ) : null}
+
+      <details
+        className="rounded-xl border border-zinc-400 bg-zinc-950 p-4"
+        open={fortressOpen}
+        onToggle={(event) => setFortressOpen((event.target as HTMLDetailsElement).open)}
+      >
+        <summary className="cursor-pointer text-sm font-semibold text-zinc-50">Fortress stress test</summary>
+        <div className="mt-4">
+          <FortressLab />
+        </div>
+      </details>
     </div>
   );
 }

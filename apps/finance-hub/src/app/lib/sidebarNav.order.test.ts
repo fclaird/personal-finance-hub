@@ -48,7 +48,7 @@ test("readSidebarNavOrderFromStorage migrates legacy main key", () => {
   }
 });
 
-test("readSidebarNavOrderFromStorage remaps legacy /strategies/all to situations", () => {
+test("readSidebarNavOrderFromStorage remaps legacy /strategies/all to active", () => {
   const ls = createLocalStorageMock();
   const key = sidebarNavOrderStorageKeyForFlavor("main");
   ls.setItem(key, JSON.stringify(["/terminal", "/strategies/all", "/positions"]));
@@ -57,7 +57,7 @@ test("readSidebarNavOrderFromStorage remaps legacy /strategies/all to situations
   try {
     const order = readSidebarNavOrderFromStorage("main");
     assert.equal(order[0], "/terminal");
-    assert.equal(order[1], "/strategies/situations");
+    assert.equal(order[1], "/strategies/active");
     assert.equal(order[2], "/positions");
     assert.equal(order.includes("/strategies/all"), false);
   } finally {

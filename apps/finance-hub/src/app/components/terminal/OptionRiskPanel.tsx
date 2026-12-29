@@ -56,7 +56,7 @@ export function OptionRiskPanel() {
       <div className="flex items-center justify-between gap-2">
         <div className="text-sm font-semibold">Options risk</div>
         <div className="flex items-center gap-2">
-          <Link href="/strategies/situations" className="text-[11px] font-medium text-zinc-600 underline-offset-4 hover:underline dark:text-zinc-400">
+          <Link href="/strategies/active" className="text-[11px] font-medium text-zinc-600 underline-offset-4 hover:underline dark:text-zinc-400">
             Situations
           </Link>
           <Link href="/alerts" className="text-[11px] font-medium text-zinc-600 underline-offset-4 hover:underline dark:text-zinc-400">

@@ -196,6 +196,7 @@ export type ScreenerPageData = {
     positionsAsOf: string | null;
     stockOnly: boolean;
   };
+  householdTickers: string[];
   forwardConsensus: {
     cached: number;
     missing: number;

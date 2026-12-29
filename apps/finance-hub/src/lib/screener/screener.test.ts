@@ -232,7 +232,10 @@ test("each correlation window is stored and the 1y view does not show the 3y val
   assert.equal(row?.corrJoint["3m"].valueNum, 0.31);
   assert.equal(row?.corrJoint["1y"].valueNum, 0.55);
   assert.equal(row?.corrJoint["3y"].valueNum, 0.77);
-  const html = renderToStaticMarkup(createElement(ScreenerScreen, { initial: loadScreenerPage(db) }));
+  const page = loadScreenerPage(db);
+  const html = renderToStaticMarkup(
+    createElement(ScreenerScreen, { initial: { ...page, householdTickers: page.rows.map((item) => item.ticker) } }),
+  );
   assert.match(html, /0\.55 H/);
   assert.doesNotMatch(html, /0\.77/);
 });
@@ -380,6 +383,30 @@ test("joint book weights use stored deltas and otherwise stay stock-only", () =>
   assert.deepEqual(book.weights, [{ ticker: "MSFT", weight: 2000 }]);
 });
 
+test("household book correlation includes IRA and 529 accounts, not only Joint", () => {
+  const db = new Database(":memory:");
+  db.exec(`
+    CREATE TABLE accounts (id TEXT PRIMARY KEY, name TEXT, nickname TEXT);
+    CREATE TABLE holding_snapshots (id TEXT PRIMARY KEY, account_id TEXT, as_of TEXT);
+    CREATE TABLE securities (id TEXT PRIMARY KEY, symbol TEXT, security_type TEXT, underlying_security_id TEXT);
+    CREATE TABLE positions (id TEXT PRIMARY KEY, snapshot_id TEXT, security_id TEXT, quantity REAL, market_value REAL, price REAL);
+    CREATE TABLE option_greeks (position_id TEXT PRIMARY KEY, delta REAL);
+  `);
+  db.prepare(`INSERT INTO accounts (id, name, nickname) VALUES ('ira', 'Roth IRA', 'IRA')`).run();
+  db.prepare(`INSERT INTO accounts (id, name, nickname) VALUES ('plan', 'vanguard 529', '529')`).run();
+  db.prepare(`INSERT INTO holding_snapshots (id, account_id, as_of) VALUES ('s_ira', 'ira', '2026-11-12T21:00:00Z')`).run();
+  db.prepare(`INSERT INTO holding_snapshots (id, account_id, as_of) VALUES ('s_529', 'plan', '2026-11-10T21:00:00Z')`).run();
+  db.prepare(`INSERT INTO securities (id, symbol, security_type, underlying_security_id) VALUES ('sec_aapl', 'AAPL', 'equity', NULL)`).run();
+  db.prepare(`INSERT INTO securities (id, symbol, security_type, underlying_security_id) VALUES ('sec_vti', 'VTI', 'fund', NULL)`).run();
+  db.prepare(`INSERT INTO positions (id, snapshot_id, security_id, quantity, market_value, price) VALUES ('p_ira', 's_ira', 'sec_aapl', 10, 2000, 200)`).run();
+  db.prepare(`INSERT INTO positions (id, snapshot_id, security_id, quantity, market_value, price) VALUES ('p_529', 's_529', 'sec_vti', 4, 800, 200)`).run();
+  const book = loadJointBook(db);
+  assert.equal(book.ready, true);
+  assert.equal(book.weights.some((row) => row.ticker === "AAPL"), true);
+  assert.equal(book.weights.some((row) => row.ticker === "VTI"), true);
+  assert.match(book.note, /household/i);
+});
+
 test("refresh falls back when a source throws and leaves seed figures in place", async () => {
   const db = memoryDb();
   const before = loadScreenerPage(db).rows.find((item) => item.ticker === "AAPL");
@@ -503,12 +530,15 @@ test("seeded page renders cited figures and leaves unsourced ratios blank", () =
   assert.match(page.joint.note, /blank/);
   assert.equal(aapl?.war.valueText, "High");
   assert.equal(aapl?.warUnverified, true);
-  const html = renderToStaticMarkup(createElement(ScreenerScreen, { initial: page }));
+  const html = renderToStaticMarkup(
+    createElement(ScreenerScreen, { initial: { ...page, householdTickers: page.rows.map((row) => row.ticker) } }),
+  );
   assert.match(html, /Screener/);
   assert.match(html, /AAPL/);
   assert.match(html, /\$5\.157T/);
   assert.match(html, /—/);
-  assert.match(html, /Nov 12, 2026/);
+  assert.match(html, /Household book \+ watchlist/);
+  assert.doesNotMatch(html, /FINANCE_HUB_PASSPHRASE/);
 });
 
 test("filtered seed rows include AAPL on the low-QQQ screen and render that name", () => {

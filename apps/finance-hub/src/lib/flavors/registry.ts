@@ -2,7 +2,26 @@ import type { FlavorId } from "@/lib/flavor";
 import { SCREENER_HREF, SCREENER_NAME } from "@/lib/screener/name";
 import { POSTERITY_ACCOUNT_IDS } from "@/lib/posterity";
 
-export type SidebarNavItem = { href: string; label: string; prefix?: string };
+export type SidebarNavGroupId = "pulse" | "book" | "wealth" | "research";
+
+export type SidebarNavItem = {
+  href: string;
+  label: string;
+  prefix?: string;
+  group?: SidebarNavGroupId;
+};
+
+export type SidebarNavGroup = {
+  id: SidebarNavGroupId;
+  label: string;
+};
+
+export const SIDEBAR_NAV_GROUPS: SidebarNavGroup[] = [
+  { id: "pulse", label: "Household Pulse" },
+  { id: "book", label: "Book & Options" },
+  { id: "wealth", label: "Wealth & Tax" },
+  { id: "research", label: "Research & System" },
+];
 
 export type FlavorAccent = {
   /** Sidebar flavor chip. */
@@ -42,42 +61,39 @@ export type FlavorConfig = {
 };
 
 const MAIN_NAV: SidebarNavItem[] = [
-  { href: "/terminal", label: "Terminal" },
-  { href: "/charts", label: "Charts" },
-  { href: "/terminal/symbol", label: "Company", prefix: "/terminal/symbol" },
-  { href: "/compare", label: "Compare" },
-  { href: "/positions", label: "Positions" },
-  { href: "/strategies/situations", label: "Option Strategies", prefix: "/strategies" },
-  { href: "/strategy-lab", label: "Strategy Lab" },
-  { href: "/allocation", label: "Allocation" },
-  { href: "/diversification", label: "Diversification" },
-  { href: SCREENER_HREF, label: SCREENER_NAME },
-  { href: "/real-estate", label: "Real Estate" },
-  { href: "/earnings", label: "Earnings" },
-  { href: "/performance", label: "Performance" },
-  { href: "/reports", label: "Realized gain/loss", prefix: "/reports" },
-  { href: "/dividends", label: "Dividends" },
-  { href: "/rebalancing", label: "Rebalancing" },
-  { href: "/alerts", label: "Alerts" },
-  { href: "/posterity", label: "Posterity" },
+  { href: "/terminal", label: "Terminal", group: "pulse" },
+  { href: "/alerts", label: "Alerts", group: "pulse" },
+  { href: "/positions", label: "Positions", group: "book" },
+  { href: "/strategies/active", label: "Option Strategies", prefix: "/strategies", group: "book" },
+  { href: "/strategy-lab", label: "Strategy Lab", group: "book" },
+  { href: "/charts", label: "Charts", group: "book" },
+  { href: "/allocation", label: "Allocation", group: "wealth" },
+  { href: "/performance", label: "Performance", group: "wealth" },
+  { href: "/dividends", label: "Dividends", group: "wealth" },
+  { href: "/reports", label: "Realized gain/loss", prefix: "/reports", group: "wealth" },
+  { href: "/real-estate", label: "Real Estate", group: "wealth" },
+  { href: "/posterity", label: "Posterity", group: "wealth" },
+  { href: "/terminal/symbol", label: "Company", prefix: "/terminal/symbol", group: "research" },
+  { href: "/compare", label: "Compare", group: "research" },
+  { href: "/earnings", label: "Earnings", group: "research" },
+  { href: SCREENER_HREF, label: SCREENER_NAME, group: "research" },
+  { href: "/connections", label: "Connections", group: "research" },
 ];
 
 /** Reduced Aurora-style sidebar shared by dedicated single-account flavors. */
 const DEDICATED_NAV: SidebarNavItem[] = [
-  { href: "/terminal", label: "Terminal" },
-  { href: "/charts", label: "Charts" },
-  { href: "/terminal/symbol", label: "Company", prefix: "/terminal/symbol" },
-  { href: "/compare", label: "Compare" },
-  { href: "/positions", label: "Positions" },
-  { href: "/allocation", label: "Allocation" },
-  { href: "/diversification", label: "Diversification" },
-  { href: SCREENER_HREF, label: SCREENER_NAME },
-  { href: "/performance", label: "Performance" },
-  { href: "/reports", label: "Realized gain/loss", prefix: "/reports" },
-  { href: "/dividends", label: "Dividends" },
-  { href: "/rebalancing", label: "Rebalancing" },
-  { href: "/alerts", label: "Alerts" },
-  { href: "/connections", label: "Connections" },
+  { href: "/terminal", label: "Terminal", group: "pulse" },
+  { href: "/alerts", label: "Alerts", group: "pulse" },
+  { href: "/positions", label: "Positions", group: "book" },
+  { href: "/charts", label: "Charts", group: "book" },
+  { href: "/allocation", label: "Allocation", group: "wealth" },
+  { href: "/performance", label: "Performance", group: "wealth" },
+  { href: "/dividends", label: "Dividends", group: "wealth" },
+  { href: "/reports", label: "Realized gain/loss", prefix: "/reports", group: "wealth" },
+  { href: "/terminal/symbol", label: "Company", prefix: "/terminal/symbol", group: "research" },
+  { href: "/compare", label: "Compare", group: "research" },
+  { href: SCREENER_HREF, label: SCREENER_NAME, group: "research" },
+  { href: "/connections", label: "Connections", group: "research" },
 ];
 
 const DEDICATED_FEATURES: FlavorConfig["features"] = {
@@ -152,8 +168,16 @@ export function sidebarNavOrderStorageKey(id: FlavorId): string {
   return `fh.sidebar.nav.order.v1.${id}`;
 }
 
+/** Bookmarked routes that left the sidebar still resolve for every flavor that could open them. */
+const LEGACY_REDIRECT_PATHS = ["/diversification", "/rebalancing"] as const;
+
+export function isLegacyRedirectPath(pathname: string): boolean {
+  return LEGACY_REDIRECT_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
+}
+
 export function isPathAllowedForFlavor(pathname: string, flavor: FlavorId): boolean {
   if (pathname === "/connections" || pathname.startsWith("/connections/")) return true;
+  if (isLegacyRedirectPath(pathname)) return true;
   const nav = navForFlavor(flavor);
   for (const item of nav) {
     if (item.prefix) {

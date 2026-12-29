@@ -42,6 +42,12 @@ export function middleware(req: NextRequest) {
     return NextResponse.redirect(url);
   }
 
+  if (pathname === "/diversification" || pathname.startsWith("/diversification/") || pathname === "/rebalancing" || pathname.startsWith("/rebalancing/")) {
+    const url = req.nextUrl.clone();
+    url.pathname = "/allocation";
+    return NextResponse.redirect(url);
+  }
+
   if (!isPathAllowedForFlavor(pathname, flavor)) {
     const url = req.nextUrl.clone();
     url.pathname = defaultNavHref(flavor);
