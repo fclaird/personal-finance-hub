@@ -228,9 +228,13 @@ async function buildPositionsForSnapshots(db: ReturnType<typeof getDb>, snaps: s
     if (markPx != null) underPx.set(sym, markPx);
   }
 
+  const openingDates = loadEquityOpeningDates(db);
+
   const out = rows.map((r) => {
     const manualMeta = parseManualPositionMetadata(r.metadataJson);
     const isManual = isManualAccountId(r.accountId) || manualMeta != null;
+    const equityOpen =
+      openingDates.get(`${r.accountId}|${(r.symbol ?? "").trim().toUpperCase()}`) ?? null;
 
     if (r.securityType === "cash") {
       return {
@@ -307,7 +311,7 @@ async function buildPositionsForSnapshots(db: ReturnType<typeof getDb>, snaps: s
         intrinsic: null,
         extrinsic: null,
         isManual,
-        purchaseDate: manualMeta?.purchaseDate ?? null,
+        purchaseDate: manualMeta?.purchaseDate ?? equityOpen,
         quantity: r.quantity,
         securityType: r.securityType,
         assetType: assetTypeFromMetadata(r.metadataJson),
@@ -379,6 +383,29 @@ async function buildPositionsForSnapshots(db: ReturnType<typeof getDb>, snaps: s
     };
   });
 
+  return out;
+}
+
+function loadEquityOpeningDates(db: ReturnType<typeof getDb>): Map<string, string> {
+  const rows = db
+    .prepare(
+      `
+      SELECT account_id AS accountId, UPPER(symbol) AS symbol, MIN(substr(trade_date, 1, 10)) AS opened
+      FROM broker_transactions
+      WHERE symbol IS NOT NULL
+        AND UPPER(COALESCE(transaction_type, 'TRADE')) = 'TRADE'
+        AND (
+          UPPER(COALESCE(position_effect, '')) = 'OPENING'
+          OR UPPER(COALESCE(instruction, '')) IN ('BUY', 'BUY_TO_COVER')
+        )
+      GROUP BY account_id, UPPER(symbol)
+    `,
+    )
+    .all() as Array<{ accountId: string; symbol: string; opened: string }>;
+  const out = new Map<string, string>();
+  for (const row of rows) {
+    if (row.opened) out.set(`${row.accountId}|${row.symbol}`, row.opened);
+  }
   return out;
 }
 

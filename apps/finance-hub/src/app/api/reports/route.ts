@@ -23,7 +23,7 @@ async function ensureRecentTransactionSync(): Promise<void> {
 
 export async function GET(req: Request) {
   try {
-    await ensureRecentTransactionSync();
+    void ensureRecentTransactionSync();
     const url = new URL(req.url);
     const periodRaw = url.searchParams.get("period");
     const period = parsePeriodKind(periodRaw) ?? (periodRaw?.trim() ? null : "daily");

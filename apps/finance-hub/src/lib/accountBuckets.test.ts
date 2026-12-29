@@ -15,9 +15,13 @@ describe("accountBuckets", () => {
     assert.equal(bucketFromDisplayName("Individual Brokerage"), "brokerage");
   });
 
-  it("bucketFromAccount prefers explicit account_bucket column", () => {
+  it("bucketFromAccount lets IRA / 529 labels override the default brokerage bucket", () => {
     assert.equal(bucketFromAccount("Taxable", null, "529"), "529");
-    assert.equal(bucketFromAccount("Roth IRA", null, "brokerage"), "brokerage");
+    assert.equal(bucketFromAccount("Roth IRA", null, "brokerage"), "retirement");
+    assert.equal(bucketFromAccount("Schwab", "c_trad-IRA", "brokerage"), "retirement");
+    assert.equal(bucketFromAccount("Schwab", "c_roth-IRA", "brokerage"), "retirement");
+    assert.equal(bucketFromAccount("Schwab", "brit_roth-IRA", "brokerage"), "retirement");
+    assert.equal(bucketFromAccount("Schwab", "C_SEP-IRA", "brokerage"), "retirement");
     assert.equal(bucketFromAccount("Some Name", "401k", "retirement"), "retirement");
   });
 

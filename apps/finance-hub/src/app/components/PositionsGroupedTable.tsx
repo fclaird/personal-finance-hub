@@ -530,18 +530,18 @@ export function GroupedTable({
         );
       }
       case "roi": {
-        const m = optionMarginRoiForRow(r);
+        const roi = positionRoiPct(r);
         return (
           <td key={colId} className="whitespace-nowrap py-2 pr-6 text-right tabular-nums text-zinc-800 dark:text-zinc-200">
-            {m == null ? "—" : `${formatNum(m.roiPct, 2)}%`}
+            {roi == null ? "—" : `${formatNum(roi, 2)}%`}
           </td>
         );
       }
       case "annualizedRoi": {
-        const m = optionMarginRoiForRow(r);
+        const roi = positionAnnualizedRoiPct(r);
         return (
           <td key={colId} className="whitespace-nowrap py-2 pr-6 text-right tabular-nums text-zinc-800 dark:text-zinc-200">
-            {m == null ? "—" : `${formatNum(m.annualizedRoiPct, 2)}%`}
+            {roi == null ? "—" : `${formatNum(roi, 2)}%`}
           </td>
         );
       }

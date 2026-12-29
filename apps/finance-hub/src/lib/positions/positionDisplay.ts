@@ -11,6 +11,8 @@ export type PositionDisplayRow = {
   optionStrike?: number | null;
   dte?: number | null;
   isManual?: boolean;
+  purchaseDate?: string | null;
+  asOf?: string | null;
 };
 
 function finite(v: number | null | undefined): number | null {
@@ -72,6 +74,7 @@ export function positionMarginSecured(row: PositionDisplayRow): number | null {
 }
 
 export function positionRoiPct(row: PositionDisplayRow): number | null {
+  if (row.securityType !== "option") return positionUnrealizedPnlPct(row);
   return optionMarginRoiForRow({
     securityType: row.securityType,
     quantity: row.quantity,
@@ -82,6 +85,15 @@ export function positionRoiPct(row: PositionDisplayRow): number | null {
 }
 
 export function positionAnnualizedRoiPct(row: PositionDisplayRow): number | null {
+  if (row.securityType !== "option") {
+    const roi = positionUnrealizedPnlPct(row);
+    const start = (row.purchaseDate ?? "").slice(0, 10);
+    if (roi == null || !/^\d{4}-\d{2}-\d{2}$/.test(start)) return null;
+    const end = (row.asOf ?? new Date().toISOString()).slice(0, 10);
+    const days = Math.max(1, (Date.parse(`${end}T12:00:00Z`) - Date.parse(`${start}T12:00:00Z`)) / 86_400_000);
+    if (!Number.isFinite(days)) return null;
+    return roi * (365 / days);
+  }
   return optionMarginRoiForRow({
     securityType: row.securityType,
     quantity: row.quantity,

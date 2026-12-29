@@ -154,8 +154,8 @@ export function RegionalMarketsPanel({ payload }: { payload: RegionalMarketsPayl
                       </div>
                     </div>
                     {chartData.length >= 2 ? (
-                      <div className="mt-2 h-24 w-full min-w-0">
-                        <ResponsiveContainer width="100%" height="100%" minWidth={64} minHeight={96}>
+                      <div className="mt-2 h-24 min-h-24 w-full min-w-0">
+                        <ResponsiveContainer width="100%" height="100%" minWidth={64} minHeight={96} initialDimension={{ width: 200, height: 96 }}>
                           <LineChart data={chartData} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
                             <Line type="monotone" dataKey="c" stroke={stroke} strokeWidth={2} dot={false} isAnimationActive={false} />
                           </LineChart>

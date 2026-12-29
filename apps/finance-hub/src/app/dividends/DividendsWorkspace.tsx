@@ -725,7 +725,7 @@ export function DividendsWorkspace() {
           Forward run-rate split into Taxable vs Retirement / 529, spread evenly across the next 12 months.
         </p>
         <div className="mt-4 h-80 w-full min-w-0">
-          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={280}>
+          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={280} initialDimension={{ width: 640, height: 320 }}>
             <BarChart data={projection?.months ?? []}>
               <CartesianGrid strokeDasharray="3 3" stroke="#a1a1aa" strokeOpacity={0.35} />
               <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#e4e4e7" }} />

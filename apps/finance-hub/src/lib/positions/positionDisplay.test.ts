@@ -8,6 +8,8 @@ import {
   positionCostShare,
   positionDayPnl,
   positionMarkPrice,
+  positionAnnualizedRoiPct,
+  positionRoiPct,
   positionUnrealizedPnl,
   positionUnrealizedPnlPct,
   underlyingSpotPrice,
@@ -28,6 +30,11 @@ describe("position display semantics", () => {
     assert.equal(positionCostBasis(schwab), 200);
     assert.equal(positionUnrealizedPnl(schwab), 300);
     assert.equal(positionUnrealizedPnlPct(schwab), 150);
+    assert.equal(positionRoiPct(schwab), 150);
+    assert.equal(positionAnnualizedRoiPct({ ...schwab, purchaseDate: null }), null);
+    const ann = positionAnnualizedRoiPct({ ...schwab, purchaseDate: "2025-12-29", asOf: "2026-12-29" });
+    assert.ok(ann != null);
+    assert.ok(Math.abs(ann - 150) < 1);
   });
 
   it("uses averagePrice as cost for manual rows even when price is the live mark", () => {

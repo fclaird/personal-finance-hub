@@ -1229,7 +1229,7 @@ export default function TerminalPage() {
                               </div>
                             </div>
                             {chartData.length >= 2 ? (
-                              <div className="mt-2 h-24 w-full min-w-0">
+                              <div className="mt-2 h-24 min-h-24 w-full min-w-0">
                                 <ResponsiveContainer
                                   width="100%"
                                   height="100%"

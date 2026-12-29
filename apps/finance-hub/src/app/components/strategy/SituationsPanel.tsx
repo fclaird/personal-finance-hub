@@ -24,6 +24,7 @@ export function SituationsPanel({
   forcedStatus,
   onCounts,
   onRows,
+  onLoaded,
   onPropose,
 }: {
   privacyMasked: boolean;
@@ -34,6 +35,7 @@ export function SituationsPanel({
   forcedStatus?: StatusFilter;
   onCounts?: (counts: SituationCounts) => void;
   onRows?: (rows: SituationView[]) => void;
+  onLoaded?: () => void;
   onPropose?: (fn: () => Promise<void>) => void;
 }) {
   const [rows, setRows] = useState<SituationView[]>([]);
@@ -46,6 +48,8 @@ export function SituationsPanel({
   const [userExpanded, setUserExpanded] = useState<Set<string>>(new Set());
   const [statusFilterState, setStatusFilter] = useState<StatusFilter>("all");
   const didAutoPropose = useRef(false);
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
   const lastLoadRebuilt = useRef<boolean | null>(null);
   const statusFilter = forcedStatus ?? statusFilterState;
 
@@ -73,6 +77,7 @@ export function SituationsPanel({
       lastLoadRebuilt.current = null;
     } finally {
       setLoading(false);
+      onLoadedRef.current?.();
     }
   }, []);
 

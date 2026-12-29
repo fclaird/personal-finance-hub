@@ -30,6 +30,7 @@ const LEDGER_FILTERS: Array<{ slug: StrategyTabSlug; label: string }> = [
 export function StrategyHubPage({ view, ledgerType }: { view: StrategyViewSlug; ledgerType: string | null }) {
   const privacy = usePrivacy();
   const [situations, setSituations] = useState<SituationView[]>([]);
+  const [situationsReady, setSituationsReady] = useState(false);
   const [ticker, setTicker] = useState("");
   const [ledgerCategory, setLedgerCategory] = useState<StrategyTabSlug>(
     ledgerType && STRATEGY_TAB_META.some((tab) => tab.slug === ledgerType) ? (ledgerType as StrategyTabSlug) : "all",
@@ -159,7 +160,9 @@ export function StrategyHubPage({ view, ledgerType }: { view: StrategyViewSlug; 
           <div className="grid gap-3 md:grid-cols-4">
             <div className="rounded-xl border border-zinc-400 bg-zinc-950 p-3">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-300">Open situations</div>
-              <div className="mt-1 text-lg font-semibold text-zinc-50">{openSituations.length}</div>
+              <div className="mt-1 text-lg font-semibold text-zinc-50">
+                {situationsReady ? openSituations.length : "Loading…"}
+              </div>
             </div>
             <div className="rounded-xl border border-zinc-400 bg-zinc-950 p-3">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-300">Collateral / margin secured</div>
@@ -197,6 +200,7 @@ export function StrategyHubPage({ view, ledgerType }: { view: StrategyViewSlug; 
             privacyMasked={privacy.masked}
             forcedStatus="open"
             onRows={setSituations}
+            onLoaded={() => setSituationsReady(true)}
           />
         </>
       ) : null}

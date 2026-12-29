@@ -17,6 +17,10 @@ describe("tax bucket split", () => {
   it("maps joint brokerage to taxable and IRAs / 529s to tax-sheltered", () => {
     assert.equal(taxBucketFromAccount("Brokerage", "joint_brokerage", "brokerage"), "taxable");
     assert.equal(taxBucketFromAccount("Roth IRA", "c_roth-IRA", "retirement"), "tax_sheltered");
+    assert.equal(taxBucketFromAccount("Schwab", "c_trad-IRA", "brokerage"), "tax_sheltered");
+    assert.equal(taxBucketFromAccount("Schwab", "c_roth-IRA", "brokerage"), "tax_sheltered");
+    assert.equal(taxBucketFromAccount("Schwab", "brit_roth-IRA", "brokerage"), "tax_sheltered");
+    assert.equal(taxBucketFromAccount("Schwab", "C_SEP-IRA", "brokerage"), "tax_sheltered");
     assert.equal(taxBucketFromAccount("Vanguard 529", "529", "529"), "tax_sheltered");
   });
 });

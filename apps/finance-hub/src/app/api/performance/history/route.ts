@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { getGlanceAlignedPortfolioValueSeriesByBucket, resolvePerformanceTrackingBaselineYmd, filterSeriesFromBaseline, mergeMissingSnapshotDays, mainBookSnapshotRows, PERFORMANCE_BACKFILL_LOOKBACK_DAYS } from "@/lib/analytics/glanceAlignedPerformance";
 import { resolveViewScope } from "@/lib/viewScope";
 import { getDb } from "@/lib/db";
-import { cashFlowAdjustedPortfolioPct } from "@/lib/performance/cashFlowReturns";
+import { cashFlowAdjustedPortfolioPct, sanitizeExternalCashFlows } from "@/lib/performance/cashFlowReturns";
 import { loadExternalCashFlows } from "@/lib/performance/cashFlowReturnsQuery";
 import { logError } from "@/lib/log";
 import { countBenchmarkPriceRows, ensureBenchmarkHistory, ensureYahooBenchmarkHistory } from "@/lib/market/benchmarks";
@@ -136,8 +136,12 @@ export async function GET(req: Request) {
         : todayIso;
     const needThrough = throughDate > todayIso ? throughDate : todayIso;
 
-    await ensureBenchmarkHistory("SPY", needThrough);
-    await ensureBenchmarkHistory("QQQ", needThrough);
+    try {
+      await ensureBenchmarkHistory("SPY", needThrough);
+      await ensureBenchmarkHistory("QQQ", needThrough);
+    } catch (e) {
+      logError("performance_history_benchmarks", e);
+    }
 
     const extraBenchmarks = PERFORMANCE_BENCHMARKS.filter(
       (b): b is (typeof PERFORMANCE_BENCHMARKS)[number] & { id: ExtraPerformanceBenchmarkId } =>
@@ -258,9 +262,10 @@ export async function GET(req: Request) {
     const cashFlowStart = chart_data[0]?.date ?? baselineYmd ?? "1970-01-01";
     const cashFlowEnd = chart_data[chart_data.length - 1]?.date ?? cashFlowStart;
     const loadedFlows = loadExternalCashFlows(db, flavor, cashFlowStart, cashFlowEnd);
+    const valuesForFlows = chart_data.map((row) => ({ date: row.date, value: row.raw_portfolio_value ?? 0 }));
+    const saneFlows = sanitizeExternalCashFlows(valuesForFlows, loadedFlows.flows);
     if (loadedFlows.historyPresent && chart_data.length >= 2) {
-      const values = chart_data.map((row) => ({ date: row.date, value: row.raw_portfolio_value ?? 0 }));
-      const adjusted = cashFlowAdjustedPortfolioPct(values, loadedFlows.flows);
+      const adjusted = cashFlowAdjustedPortfolioPct(valuesForFlows, saneFlows);
       chart_data = chart_data.map((row, idx) => ({ ...row, portfolio: adjusted[idx] ?? row.portfolio }));
     }
 
@@ -313,7 +318,7 @@ export async function GET(req: Request) {
           benchmark_qqq_rows: qqqRows,
         },
       chart_data,
-      cash_flows: loadedFlows.flows,
+      cash_flows: saneFlows,
       cash_flow_history_present: loadedFlows.historyPresent,
       total_return_pct,
       vs_spy,

@@ -33,6 +33,12 @@ export type RealEstatePayload = {
 export async function loadInvestable(db: Database.Database, flavor: FlavorId): Promise<{ value: number; note: string | null }> {
   try {
     const session = nyYmd(new Date());
+    const stored = db
+      .prepare(
+        `SELECT COALESCE(SUM(total_value), 0) AS v FROM portfolio_snapshots WHERE bucket = 'combined' AND snapshot_date = (SELECT MAX(snapshot_date) FROM portfolio_snapshots WHERE bucket = 'combined')`,
+      )
+      .get() as { v: number } | undefined;
+    if (stored && stored.v > 0) return { value: stored.v, note: null };
     const totals = await resolvePortfolioAccountTotals(session, priorNySessionYmd(session), db, flavor);
     if (!totals) return { value: 0, note: "No brokerage total in this database yet." };
     return { value: totals.netValue, note: null };

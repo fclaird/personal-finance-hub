@@ -173,7 +173,7 @@ function ReportsPageInner() {
       : "daily";
 
   const [data, setData] = useState<ReportPayload | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -319,10 +319,10 @@ function ReportsPageInner() {
             />
           </div>
 
-          {period === "ytd" ? (
+          {metrics ? (
             <div className="rounded-xl border border-zinc-400 bg-white p-4 dark:border-zinc-400 dark:bg-zinc-900/60">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-200">
-                YTD tax-loss harvesting & estimated tax
+                Short-term / long-term & wash sales
               </h2>
               <dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-sm">
                 <div>

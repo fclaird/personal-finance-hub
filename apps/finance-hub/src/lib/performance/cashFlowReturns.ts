@@ -22,6 +22,16 @@ function daysBetween(a: string, b: string): number {
   return ms / 86_400_000;
 }
 
+const MIN_TWR_START_VALUE = 1;
+const MAX_FLOW_SHARE_OF_VALUE = 0.5;
+
+/** True when a sub-period start is near zero or the flow is too large versus value to compound. */
+export function twrSubperiodUnsafe(startValue: number, endValue: number, flow: number): boolean {
+  if (!(startValue > MIN_TWR_START_VALUE) || !Number.isFinite(endValue) || !Number.isFinite(flow)) return true;
+  const scale = Math.max(Math.abs(startValue), Math.abs(endValue), MIN_TWR_START_VALUE);
+  return Math.abs(flow) > scale * MAX_FLOW_SHARE_OF_VALUE;
+}
+
 /** Chain-linked TWR. Cash flows on date t are assumed to land at the end of the subperiod ending t. */
 export function computeTimeWeightedReturnPct(
   values: readonly PortfolioValuePoint[],
@@ -35,13 +45,17 @@ export function computeTimeWeightedReturnPct(
     const prev = values[i - 1]!;
     const cur = values[i]!;
     if (!(prev.value > 0) || !Number.isFinite(cur.value)) continue;
-    const cf = flowsBetween(flowByDate, prev.date, cur.date);
+    const rawCf = flowsBetween(flowByDate, prev.date, cur.date);
+    const cf = twrSubperiodUnsafe(prev.value, cur.value, rawCf) ? 0 : rawCf;
+    if (!(prev.value > MIN_TWR_START_VALUE)) continue;
     const r = (cur.value - cf) / prev.value - 1;
-    if (!Number.isFinite(r)) continue;
+    if (!Number.isFinite(r) || 1 + r <= 0) continue;
     growth *= 1 + r;
     linked = true;
   }
-  return linked ? (growth - 1) * 100 : null;
+  if (!linked || !Number.isFinite(growth) || growth <= 0) return null;
+  const pct = (growth - 1) * 100;
+  return Number.isFinite(pct) && Math.abs(pct) < 1_000_000 ? pct : null;
 }
 
 /** Indexed cash-flow-adjusted portfolio percent path, starting at 0. */
@@ -57,9 +71,12 @@ export function cashFlowAdjustedPortfolioPct(
     const prev = values[i - 1]!;
     const cur = values[i]!;
     if (prev.value > 0 && Number.isFinite(cur.value)) {
-      const cf = flowsBetween(flowByDate, prev.date, cur.date);
-      const r = (cur.value - cf) / prev.value - 1;
-      if (Number.isFinite(r)) growth *= 1 + r;
+      const rawCf = flowsBetween(flowByDate, prev.date, cur.date);
+      const cf = twrSubperiodUnsafe(prev.value, cur.value, rawCf) ? 0 : rawCf;
+      if (prev.value > MIN_TWR_START_VALUE) {
+        const r = (cur.value - cf) / prev.value - 1;
+        if (Number.isFinite(r) && 1 + r > 0) growth *= 1 + r;
+      }
     }
     out.push((growth - 1) * 100);
   }
@@ -158,6 +175,22 @@ function flowsBetween(flowByDate: Map<string, number>, afterExclusive: string, t
     if (date > afterExclusive && date <= throughInclusive) sum += amount;
   }
   return sum;
+}
+
+/** Drop flows that would make a nearby portfolio sub-period unsafe to compound. */
+export function sanitizeExternalCashFlows(
+  values: readonly PortfolioValuePoint[],
+  flows: readonly ExternalCashFlow[],
+): ExternalCashFlow[] {
+  if (values.length === 0) return [];
+  return flows.filter((flow) => {
+    if (!Number.isFinite(flow.amount)) return false;
+    let nearest = values[0]!;
+    for (const point of values) {
+      if (point.date <= flow.date) nearest = point;
+    }
+    return !twrSubperiodUnsafe(nearest.value, nearest.value, flow.amount);
+  });
 }
 
 export function computeCashFlowAdjustedReturns(
