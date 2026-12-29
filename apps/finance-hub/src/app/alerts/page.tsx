@@ -43,6 +43,7 @@ type OptionContractRow = {
   optionStrike: number | null;
   quantity: number;
   averagePrice?: number | null;
+  contractMultiplier?: number | null;
   price: number | null;
   marketValue: number | null;
   dte: number | null;
@@ -452,7 +453,7 @@ function OptionContractsRedTile({
             key={col}
             className="whitespace-nowrap py-2 pr-6 text-right tabular-nums text-zinc-800 dark:text-zinc-200"
           >
-            {formatOptionIntExtPerShare(r.intrinsic, r.quantity, { mask: privacy.masked })}
+            {formatOptionIntExtPerShare(r.intrinsic, r.quantity, { mask: privacy.masked, multiplier: r.contractMultiplier })}
           </td>
         );
       case "extrinsic":
@@ -461,7 +462,7 @@ function OptionContractsRedTile({
             key={col}
             className="whitespace-nowrap py-2 pr-6 text-right tabular-nums text-zinc-800 dark:text-zinc-200"
           >
-            {formatOptionIntExtPerShare(r.extrinsic, r.quantity, { mask: privacy.masked })}
+            {formatOptionIntExtPerShare(r.extrinsic, r.quantity, { mask: privacy.masked, multiplier: r.contractMultiplier })}
           </td>
         );
       case "extrinsicPctIntrinsic":

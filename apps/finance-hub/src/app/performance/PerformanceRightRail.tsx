@@ -32,6 +32,7 @@ export function PerformanceRightRail({
   stats,
   privacyMasked,
   primaryBenchmarkLabel,
+  cashFlowHistoryPresent,
 }: {
   collapsed: boolean;
   onToggle: () => void;
@@ -40,6 +41,7 @@ export function PerformanceRightRail({
   stats: PeriodSummaryStats;
   privacyMasked: boolean;
   primaryBenchmarkLabel: string;
+  cashFlowHistoryPresent?: boolean;
 }) {
   return (
     <aside
@@ -121,8 +123,9 @@ export function PerformanceRightRail({
               <Stat label="Win rate" value={formatMaybePct(stats.winRatePct, 1, true)} />
             </dl>
             <p className="mt-3 text-xs leading-5 text-zinc-300">
-              TWR and MWR stay blank until a cash-flow-adjusted series is stored. Other figures come from the tracked
-              liquidation-value path for the selected window.
+              {cashFlowHistoryPresent
+                ? "TWR is cash-flow-adjusted and chain-linked. MWR is the annualized XIRR of the same external deposits and withdrawals. Other figures use the cash-flow-adjusted path when history is present."
+                : "TWR and MWR stay blank because cash-flow history is not available for this window. Other figures come from the tracked liquidation-value path."}
             </p>
           </div>
         </>

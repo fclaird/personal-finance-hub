@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 
 import { getDb } from "@/lib/db";
 import { isPosterityAccountId, POSTERITY_ACCOUNT_IDS } from "@/lib/posterity";
+import { detectFlavorAccountNicknameConflicts, flavorAccountNicknameConflictMessage } from "@/lib/posterityIdentity";
+import { posteritySnapshotSummary } from "@/lib/posteritySnapshot";
 
 function normId(s: string) {
   return (s ?? "").trim();
@@ -9,35 +11,39 @@ function normId(s: string) {
 
 export async function GET(req: Request) {
   try {
-  const url = new URL(req.url);
-  const accountId = normId(url.searchParams.get("accountId") ?? "");
-  if (!accountId) return NextResponse.json({ ok: false, error: "Missing accountId" }, { status: 400 });
-  if (!isPosterityAccountId(accountId)) {
-    return NextResponse.json(
-      { ok: false, error: `Invalid posterity accountId. Expected one of: ${POSTERITY_ACCOUNT_IDS.join(", ")}` },
-      { status: 400 },
-    );
-  }
+    const url = new URL(req.url);
+    const accountId = normId(url.searchParams.get("accountId") ?? "");
+    if (!accountId) return NextResponse.json({ ok: false, error: "Missing accountId" }, { status: 400 });
+    if (!isPosterityAccountId(accountId)) {
+      return NextResponse.json(
+        { ok: false, error: `Invalid posterity accountId. Expected one of: ${POSTERITY_ACCOUNT_IDS.join(", ")}` },
+        { status: 400 },
+      );
+    }
 
-  const db = getDb();
-  const snap = db
-    .prepare(
-      `
-      SELECT hs.id AS snapshot_id
-      FROM holding_snapshots hs
-      WHERE hs.account_id = ?
-        AND hs.as_of = (SELECT MAX(hs2.as_of) FROM holding_snapshots hs2 WHERE hs2.account_id = hs.account_id)
-      LIMIT 1
-    `,
-    )
-    .get(accountId) as { snapshot_id: string } | undefined;
+    const db = getDb();
+    const summary = posteritySnapshotSummary(db, accountId);
+    const identityConflicts = detectFlavorAccountNicknameConflicts(db);
+    const identityWarning = flavorAccountNicknameConflictMessage(identityConflicts);
+    const snapshotId = summary.snapshotId;
+    if (!snapshotId) {
+      return NextResponse.json({
+        ok: true,
+        accountId,
+        snapshotId: null,
+        asOf: null,
+        cashBalance: 0,
+        equityMarketValue: 0,
+        totalAccountValue: 0,
+        identityWarning,
+        identityConflicts,
+        positions: [],
+      });
+    }
 
-  const snapshotId = snap?.snapshot_id ?? null;
-  if (!snapshotId) return NextResponse.json({ ok: true, accountId, snapshotId: null, positions: [] });
-
-  const rows = db
-    .prepare(
-      `
+    const rows = db
+      .prepare(
+        `
       SELECT
         p.id AS positionId,
         p.snapshot_id AS snapshotId,
@@ -67,19 +73,29 @@ export async function GET(req: Request) {
       LEFT JOIN securities us ON us.id = s.underlying_security_id
       LEFT JOIN option_greeks og ON og.position_id = p.id
       WHERE p.snapshot_id = ?
-        AND s.security_type != 'cash'
       ORDER BY
+        CASE WHEN s.security_type = 'cash' THEN 0 ELSE 1 END ASC,
         COALESCE(UPPER(us.symbol), UPPER(s.symbol), 'UNKNOWN') ASC,
         CASE WHEN s.security_type = 'option' THEN 1 ELSE 0 END ASC,
         UPPER(COALESCE(s.symbol, '')) ASC
     `,
-    )
-    .all(snapshotId);
+      )
+      .all(snapshotId);
 
-  return NextResponse.json({ ok: true, accountId, snapshotId, positions: rows });
+    return NextResponse.json({
+      ok: true,
+      accountId,
+      snapshotId,
+      asOf: summary.asOf,
+      cashBalance: summary.cashBalance,
+      equityMarketValue: summary.equityMarketValue,
+      totalAccountValue: summary.totalAccountValue,
+      identityWarning,
+      identityConflicts,
+      positions: rows,
+    });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return NextResponse.json({ ok: false, error: msg }, { status: 500 });
   }
 }
-

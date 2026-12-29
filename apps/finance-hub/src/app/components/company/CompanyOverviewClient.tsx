@@ -16,7 +16,12 @@ import { usePrivacy } from "@/app/components/PrivacyProvider";
 import type { Row } from "@/app/components/PositionsGroupedTable";
 import { SymbolPositionsTable } from "@/app/components/SymbolPositionsTable";
 import { SymbolNotesSection } from "@/app/terminal/symbol/[symbol]/SymbolNotesSection";
-import { computeSymbolPageExposure } from "@/lib/analytics/symbolPageExposure";
+import {
+  computeSymbolPageCostBasis,
+  computeSymbolPageExposure,
+  computeSymbolPageUnrealizedPnl,
+} from "@/lib/analytics/symbolPageExposure";
+import { formatSignedUsd2 } from "@/lib/format";
 import type { ChartCandle } from "@/lib/charts/types";
 import { employeeChange, netIncomePerEmployee, revenuePerEmployee } from "@/lib/companyOverview/perEmployee";
 import {
@@ -300,6 +305,11 @@ export function CompanyOverviewClient() {
         }
       : null;
   const exposure = useMemo(() => computeSymbolPageExposure(positions, displayQuote), [positions, displayQuote]);
+  const costBasis = useMemo(() => computeSymbolPageCostBasis(positions, sym), [positions, sym]);
+  const unrealized = useMemo(
+    () => computeSymbolPageUnrealizedPnl(last, costBasis, exposure.heldShares),
+    [costBasis, exposure.heldShares, last],
+  );
   const name = profile?.companyName ?? chartMeta?.name ?? quote?.symbol ?? sym;
   const employees = profile?.employees ?? null;
   const revPerEmp = revenuePerEmployee(stats?.revenueTtm, employees);
@@ -594,9 +604,9 @@ export function CompanyOverviewClient() {
                   <Stat
                     label="Avg cost"
                     value={
-                      exposure.impliedEquityPx == null
+                      costBasis.avgCost == null
                         ? "—"
-                        : formatUsd2(exposure.impliedEquityPx, { mask: privacy.masked })
+                        : formatUsd2(costBasis.avgCost, { mask: privacy.masked })
                     }
                   />
                   <Stat
@@ -606,9 +616,13 @@ export function CompanyOverviewClient() {
                   <Stat
                     label="Unrealized P&L"
                     value={
-                      exposure.impliedEquityPx != null && last != null
-                        ? formatUsd2((last - exposure.impliedEquityPx) * exposure.heldShares, { mask: privacy.masked })
-                        : "—"
+                      unrealized.dollars == null
+                        ? "—"
+                        : `${formatSignedUsd2(unrealized.dollars, { mask: privacy.masked })}${
+                            unrealized.pct == null
+                              ? ""
+                              : ` (${unrealized.pct > 0 ? "+" : ""}${unrealized.pct.toFixed(2)}%)`
+                          }`
                     }
                   />
                   <Stat

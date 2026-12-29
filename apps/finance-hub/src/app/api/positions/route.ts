@@ -254,8 +254,10 @@ async function buildPositionsForSnapshots(db: ReturnType<typeof getDb>, snaps: s
     if (r.securityType !== "option") {
       const sym = (r.symbol ?? "").toUpperCase();
       const snapshotImplied =
-        isManual || !(r.quantity && r.marketValue != null)
-          ? null
+        !(r.quantity && r.marketValue != null) || isManual
+          ? isManual && r.quantity && r.marketValue != null
+            ? r.marketValue / r.quantity
+            : null
           : r.marketValue / r.quantity;
       const markPx = resolveEquityMarkPx(
         sym,
@@ -269,8 +271,8 @@ async function buildPositionsForSnapshots(db: ReturnType<typeof getDb>, snaps: s
       const planFund = needsPlanFundPricing(isManual, r.securityType, r.accountBucket);
       let fundBasis = parseFundStatementBasis(manualMeta);
       const navToday = markPx ?? yahooLive.get(sym) ?? null;
-      // Manual: `price` is purchase cost (Cost/share column).
-      const price = isManual ? r.price : (markPx ?? r.price);
+      // `price` is always the live/snapshot mark. Purchase cost lives on `averagePrice`.
+      const price = markPx ?? (isManual ? null : r.price) ?? r.price;
       let marketValue: number | null;
       if (planFund && fundBasis && navToday != null) {
         // In-memory only. Persisting the repair on GET rewrote statement anchors under concurrent reads.
@@ -297,6 +299,7 @@ async function buildPositionsForSnapshots(db: ReturnType<typeof getDb>, snaps: s
         price,
         marketValue,
         averagePrice: resolvePositionAveragePrice(r.price, r.metadataJson),
+        contractMultiplier: 1,
         optionExpiration: null,
         optionRight: null,
         optionStrike: null,
@@ -340,13 +343,13 @@ async function buildPositionsForSnapshots(db: ReturnType<typeof getDb>, snaps: s
     const K = parsed?.strike;
     const right = parsed?.right;
     const qtyAbs = Math.abs(qty);
-    const premium = (price ?? 0) * 100 * qtyAbs;
+    const premium = (price ?? 0) * multiplier * qtyAbs;
 
     let intrinsic = null as number | null;
     if (S != null && K != null && right) {
       const perShare =
         right === "C" ? Math.max(0, S - K) : Math.max(0, K - S);
-      intrinsic = perShare * 100 * qtyAbs;
+      intrinsic = perShare * multiplier * qtyAbs;
     }
     const extrinsic = intrinsic == null ? null : premium - intrinsic;
 
@@ -357,6 +360,7 @@ async function buildPositionsForSnapshots(db: ReturnType<typeof getDb>, snaps: s
       securityName: r.securityName ?? "",
       effectiveUnderlyingSymbol,
       averagePrice,
+      contractMultiplier: multiplier,
       price,
       marketValue,
       optionExpiration: parsed?.expiration ?? null,

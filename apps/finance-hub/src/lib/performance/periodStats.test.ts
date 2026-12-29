@@ -13,7 +13,7 @@ function point(date: string, rawValue: number, spyPct: number): PerformanceSerie
   };
 }
 
-test("period stats come from the window path and leave TWR/MWR blank", () => {
+test("period stats come from the window path and leave TWR/MWR blank without cash-flow history", () => {
   const slice = [
     point("2026-01-02", 100, 0),
     point("2026-01-05", 110, 4),
@@ -31,6 +31,17 @@ test("period stats come from the window path and leave TWR/MWR blank", () => {
   assert.ok(stats.winRatePct != null && stats.winRatePct > 0);
   assert.ok(stats.volatilityPct != null);
   assert.ok(stats.beta != null);
+});
+
+test("period stats populate TWR/MWR from cash flows and ignore a deposit", () => {
+  const slice = [
+    point("2026-01-02", 100, 0),
+    point("2026-01-03", 150, 0),
+  ];
+  const stats = computePeriodSummaryStats(slice, "spy", [{ date: "2026-01-03", amount: 50 }], true);
+  assert.ok(stats.twrPct != null && Math.abs(stats.twrPct) < 1e-9);
+  assert.ok(stats.mwrPct != null);
+  assert.equal(stats.dollarGain, 0);
 });
 
 test("drawdown series is zero at a new peak and negative after a drop", () => {

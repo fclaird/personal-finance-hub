@@ -203,13 +203,13 @@ export function SymbolPositionsTable({
       case "intrinsic":
         return (
           <td key={colId} className="whitespace-nowrap py-1 pr-4 text-right text-zinc-800 dark:text-zinc-200">
-            {formatOptionIntExtPerShare(r.intrinsic, r.quantity, { mask: privacyMasked })}
+            {formatOptionIntExtPerShare(r.intrinsic, r.quantity, { mask: privacyMasked, multiplier: r.contractMultiplier })}
           </td>
         );
       case "extrinsic":
         return (
           <td key={colId} className="whitespace-nowrap py-1 pr-4 text-right text-zinc-800 dark:text-zinc-200">
-            {formatOptionIntExtPerShare(r.extrinsic, r.quantity, { mask: privacyMasked })}
+            {formatOptionIntExtPerShare(r.extrinsic, r.quantity, { mask: privacyMasked, multiplier: r.contractMultiplier })}
           </td>
         );
       case "syntheticShares":

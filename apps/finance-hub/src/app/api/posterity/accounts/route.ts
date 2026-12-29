@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { getDb } from "@/lib/db";
 import { POSTERITY_ACCOUNT_IDS } from "@/lib/posterity";
+import { detectFlavorAccountNicknameConflicts, flavorAccountNicknameConflictMessage } from "@/lib/posterityIdentity";
 
 /**
  * Display metadata for posterity accounts (names/nicknames from `accounts` row).
@@ -24,7 +25,13 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ ok: true, accounts });
+    const identityConflicts = detectFlavorAccountNicknameConflicts(db);
+    return NextResponse.json({
+      ok: true,
+      accounts,
+      identityWarning: flavorAccountNicknameConflictMessage(identityConflicts),
+      identityConflicts,
+    });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return NextResponse.json({ ok: false, error: msg }, { status: 500 });

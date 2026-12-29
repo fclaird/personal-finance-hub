@@ -260,8 +260,9 @@ export function getUnderlyingExposureRollup(
   mode: DataMode = "auto",
   equityMarkMap?: Map<string, number>,
   flavor: FlavorId = "main",
+  db: ReturnType<typeof getDb> = getDb(),
 ): ExposureRow[] {
-  return rollupExposureBuckets(getUnderlyingExposureByBucket(mode, equityMarkMap, flavor));
+  return rollupExposureBuckets(getUnderlyingExposureByBucket(mode, equityMarkMap, flavor, db));
 }
 
 export function getUnderlyingExposureByBucket(

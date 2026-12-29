@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { getSidebarNavIndex, readSidebarNavOrder } from "@/app/lib/sidebarNav";
+import { navigationShortcutUsesAlt } from "@/lib/navigationShortcuts";
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -17,7 +18,7 @@ export function NavigationShortcuts() {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!navigationShortcutUsesAlt(e)) return;
       if (isEditableTarget(e.target)) return;
       if (pathname === "/charts" || pathname.startsWith("/charts/")) return;
 

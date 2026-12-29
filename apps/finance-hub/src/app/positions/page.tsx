@@ -253,7 +253,12 @@ export default function PositionsPage() {
       symbol: row.symbol,
       securityType: row.securityType === "cash" ? "cash" : row.securityType === "fund" ? "fund" : "equity",
       quantity: String(row.quantity),
-      purchasePrice: row.price == null ? "" : String(row.price),
+      purchasePrice:
+        row.averagePrice != null && Number.isFinite(row.averagePrice)
+          ? String(row.averagePrice)
+          : row.price == null
+            ? ""
+            : String(row.price),
       marketValue: row.marketValue == null ? "" : String(row.marketValue),
       purchaseDate: row.purchaseDate ?? "",
       notes: "",
