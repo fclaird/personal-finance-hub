@@ -54,13 +54,6 @@ export async function runColdStartupDataPullOrchestration(): Promise<void> {
     logError("cold_startup_pull_earnings_failed", e);
   }
 
-  try {
-    await postJson(base, "/api/earnings/enrich-schwab");
-    logLine("cold_startup_pull_earnings_enrich_ok");
-  } catch (e) {
-    logError("cold_startup_pull_earnings_enrich_failed", e);
-  }
-
   if (process.env.CRON_SECRET?.trim()) {
     try {
       await postJson(base, "/api/internal/portfolio-snapshots/weekly");

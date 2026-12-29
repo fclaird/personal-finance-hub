@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 
 import { correlationAgainstReturns, correlationForWindow, type DailyReturn } from "@/lib/screener/correlation";
-import { loadJointBook, portfolioReturnSeries } from "@/lib/screener/jointBook";
+import { loadHouseholdBook, portfolioReturnSeries } from "@/lib/screener/jointBook";
 import { deriveCrossChecks, pullAlphaVantage, pullFinnhub, pullFmp, pullSchwab, pullSec, pullYahooAdjustedCloses, pullYahooSummary, type SourceAttempt } from "@/lib/screener/fetchers";
 import { listSecurities, replaceAdjustedCloses, upsertObservation } from "@/lib/screener/store";
 import type { CorrWindow, ObservationInput } from "@/lib/screener/types";
@@ -110,7 +110,7 @@ export async function refreshScreener(db: Database.Database, tickers: string[], 
     });
   }
 
-  const jointBook = loadJointBook(db);
+  const jointBook = loadHouseholdBook(db);
   let jointReturns: DailyReturn[] | null = null;
   if (!jointBook.ready) {
     attempts.push({ ticker: "JOINT", source: "positions", status: "skipped", detail: jointBook.note });
@@ -130,7 +130,7 @@ export async function refreshScreener(db: Database.Database, tickers: string[], 
         ticker: "JOINT",
         source: PRICE_SOURCE,
         status: "failed",
-        detail: "Corr to Joint is blank. Adjusted closes for the Joint book were unavailable.",
+        detail: "Corr to household book is blank. Adjusted closes for the household book were unavailable.",
       });
     }
   }
@@ -183,7 +183,7 @@ export async function refreshScreener(db: Database.Database, tickers: string[], 
                   asOf: result.end,
                   meta: {
                     window,
-                    benchmark: "Joint brokerage",
+                    benchmark: "Household book",
                     positionsAsOf: jointBook.positionsAsOf,
                     weightBasis: jointBook.basis,
                     priceSource: "Yahoo Finance chart adjclose",
@@ -191,7 +191,7 @@ export async function refreshScreener(db: Database.Database, tickers: string[], 
                     stockOnly: jointBook.stockOnly,
                     shortHistory: result.shortHistory,
                     pairedReturns: result.pairedReturns,
-                    method: "Pearson correlation of daily simple returns. Weights are today's Joint brokerage market value.",
+                    method: "Pearson correlation of daily simple returns. Weights are today's delta-adjusted household market value.",
                   },
                 },
                 stamp,

@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 
+import Link from "next/link";
 import { SituationHeadingTotals, SituationLifecycle } from "@/app/components/strategy/SituationLifecycle";
-import { ShortStrangleRiskChart } from "@/app/components/strategy/ShortStrangleRiskChart";
+import { strategyLabHref } from "@/lib/strategy/strategyViews";
 import { clumpPartialFills } from "@/lib/situations/clumpPartialFills";
 import { situationHeadingFigures } from "@/lib/situations/situationTree";
 import type { OptionRiskSummary } from "@/lib/alerts/optionRisk";
@@ -85,12 +86,14 @@ export function LiveStructureBooks({
   privacyMasked,
   onRefreshLinks,
   refreshingLinks = false,
+  tickerFilter = "",
 }: {
   kind: StrategyTabSlug;
   situations: SituationView[];
   privacyMasked: boolean;
   onRefreshLinks?: () => void;
   refreshingLinks?: boolean;
+  tickerFilter?: string;
 }) {
   const noun = liveBooksNoun(kind);
   const hasTradeHistory = kind === "short-strangles" || kind === "butterflies";
@@ -144,10 +147,12 @@ export function LiveStructureBooks({
     };
   }, [kind]);
 
-  const books = useMemo(
-    () => groupLiveBooksForTab(summary?.positions ?? [], kind, { earningsNear }),
-    [summary, kind, earningsNear],
-  );
+  const books = useMemo(() => {
+    const grouped = groupLiveBooksForTab(summary?.positions ?? [], kind, { earningsNear });
+    const needle = tickerFilter.trim().toUpperCase();
+    if (!needle) return grouped;
+    return grouped.filter((book) => book.underlying.trim().toUpperCase().includes(needle));
+  }, [summary, kind, earningsNear, tickerFilter]);
 
   const underlyingsKey = useMemo(
     () =>
@@ -276,6 +281,14 @@ export function LiveStructureBooks({
                     privacyMasked={privacyMasked}
                   />
                 </button>
+                <div className="px-3 pb-2">
+                  <Link
+                    href={strategyLabHref(b.underlying)}
+                    className="text-xs font-semibold text-cyan-300 underline-offset-2 hover:underline"
+                  >
+                    Open in Strategy Lab
+                  </Link>
+                </div>
 
                 <ul className="space-y-1 border-t border-zinc-200 px-3 py-2 text-xs dark:border-white/25">
                   {b.legs.map((leg) => (
@@ -325,15 +338,20 @@ export function LiveStructureBooks({
           })}
         </div>
 
-        <ShortStrangleRiskChart
-          book={selectedBook}
-          privacyMasked={privacyMasked}
-          liveSpot={
-            selectedBook
-              ? (spotByUnd.get(selectedBook.underlying.toUpperCase()) ?? null)
-              : null
-          }
-        />
+        <aside className="w-full shrink-0 rounded-xl border border-zinc-400 bg-zinc-950 p-4 lg:w-64">
+          <div className="text-xs font-semibold uppercase tracking-wide text-zinc-300">Strategy Lab</div>
+          <p className="mt-2 text-sm text-zinc-200">
+            Open the selected underlying in Strategy Lab for the live chain, payoff, and book overlay.
+          </p>
+          {selectedBook ? (
+            <Link
+              href={strategyLabHref(selectedBook.underlying)}
+              className="mt-3 inline-flex rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-950"
+            >
+              Open {selectedBook.underlying} in Strategy Lab
+            </Link>
+          ) : null}
+        </aside>
       </div>
     </div>
   );

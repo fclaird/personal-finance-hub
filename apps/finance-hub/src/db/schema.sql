@@ -807,11 +807,35 @@ CREATE TABLE IF NOT EXISTS chart_drawings (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- App watchlists (Terminal / Earnings / Screener). Local only.
+CREATE TABLE IF NOT EXISTS watchlists (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS watchlist_items (
+  watchlist_id TEXT NOT NULL REFERENCES watchlists(id) ON DELETE CASCADE,
+  symbol TEXT NOT NULL COLLATE NOCASE,
+  PRIMARY KEY (watchlist_id, symbol)
+);
+
 -- Chart page watchlist. Local only.
 CREATE TABLE IF NOT EXISTS chart_watchlist (
   symbol TEXT PRIMARY KEY,
   position INTEGER NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Household allocation guardrails. Local only; advisory, never places orders.
+CREATE TABLE IF NOT EXISTS allocation_guardrails (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  max_single_name_pct REAL NOT NULL DEFAULT 0.25,
+  min_cash_floor_usd REAL NOT NULL DEFAULT 0,
+  route_taxable_pct REAL NOT NULL DEFAULT 0.5,
+  route_ira_pct REAL NOT NULL DEFAULT 0.3,
+  route_529_pct REAL NOT NULL DEFAULT 0.2,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- Chart page prefs blob. Local only. The phone bundle copies the MA ribbon from this row.

@@ -1,22 +1,55 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { ChangeMeaning } from "@/app/diversification/ChangeMeaning";
-import { FortressCapabilities } from "@/app/diversification/FortressCapabilities";
+import { ChangeMeaning } from "@/app/components/strategyLab/ChangeMeaning";
+import { FortressCapabilities } from "@/app/components/strategyLab/FortressCapabilities";
 import { buildChange, EMPTY_DRAFT, type ChangeDraft } from "@/lib/fortress/composer";
 import type { FundingContext } from "@/lib/fortress/explainChange";
 import { evaluateFortress, type FortressResult, type PathPoint } from "@/lib/fortress/evaluate";
-import { isCurrentRun, syntheticMarginFixture, syntheticUncoveredCall } from "@/lib/fortress/fixtures";
+import { isCurrentRun } from "@/lib/fortress/fixtures";
 import { applyChangeSet, debtPrincipal, netAssetValue } from "@/lib/fortress/ledger";
 import { longStockExcess } from "@/lib/fortress/margin";
 import { buildReturnReport, displayedVerdict, weightsFromSnapshot, type ReturnReport, type SeriesBundle } from "@/lib/fortress/returns";
 import type { Assumptions, Change, MarketNode, Snapshot } from "@/lib/fortress/types";
-import { DEFAULT_ASSUMPTIONS, FORTRESS_MODEL_VERSION, FORTRESS_RULE_VERSION } from "@/lib/fortress/types";
+import { DEFAULT_ASSUMPTIONS, DEFAULT_MARGIN, FORTRESS_MODEL_VERSION, FORTRESS_RULE_VERSION } from "@/lib/fortress/types";
 import { buildUserBook } from "@/lib/fortress/userBook";
 import { labCard, labControl, labLabel, LAB_PALETTE } from "@/lib/strategyLab/palette";
 
 const field = `mt-1 block w-full px-2 py-1.5 text-sm ${labControl}`;
+
+function emptyHouseholdSnapshot(): Snapshot {
+  const asOf = new Date().toISOString().slice(0, 10);
+  return {
+    id: "household-book",
+    version: 1,
+    currency: "USD",
+    asOf,
+    seed: 1,
+    scope: { regime: "imported", label: "Household book not loaded yet." },
+    completeness: { cash: "missing", debt: "missing", contracts: "share-count-only", quotes: "missing", dividends: "missing" },
+    vintages: { quotes: "missing", model: FORTRESS_MODEL_VERSION, rules: FORTRESS_RULE_VERSION },
+    positions: [],
+    cash: [],
+    receivables: [],
+    payables: [],
+    debt: [],
+    dividends: [],
+    margin: DEFAULT_MARGIN,
+    appliedOpIds: [],
+    appliedEventIds: [],
+    realized: [],
+    residuals: [],
+    externalCapital: 0,
+  };
+}
+
+function equityGross(snapshot: Snapshot): number {
+  return snapshot.positions.reduce((sum, position) => {
+    if (position.kind === "option") return sum;
+    return sum + position.quantity * position.mark;
+  }, 0);
+}
 
 function show(value: number | null, unit: string): string {
   if (value == null || !Number.isFinite(value)) return "unknown";
@@ -187,15 +220,14 @@ function PathChart({ baseline, changed }: { baseline: readonly PathPoint[]; chan
 }
 
 export function FortressLab() {
-  const fixture = useMemo(() => syntheticMarginFixture(), []);
-  const [snapshot, setSnapshot] = useState<Snapshot>(fixture.snapshot);
+  const [snapshot, setSnapshot] = useState<Snapshot>(() => emptyHouseholdSnapshot());
   const [changes, setChanges] = useState<Change[]>([]);
   const [draft, setDraft] = useState<ChangeDraft>(EMPTY_DRAFT);
   const [factors, setFactors] = useState("1, 0.8, 0.5714, 0.5, 1.2");
   const [hike, setHike] = useState("0");
   const [maintenance, setMaintenance] = useState("0.30");
   const [reserve, setReserve] = useState("0");
-  const [note, setNote] = useState("Synthetic fixture. Not your household book and not a broker margin call.");
+  const [note, setNote] = useState("Loading the household book. Stress testing does not place orders.");
   const [result, setResult] = useState<FortressResult | null>(null);
   const [importNote, setImportNote] = useState<string | null>(null);
   const [lines, setLines] = useState([{ symbol: "", shares: "", price: "" }]);
@@ -280,7 +312,7 @@ export function FortressLab() {
 
   function useTypedBook() {
     const built = buildUserBook({
-      asOf: fixture.snapshot.asOf,
+      asOf: snapshot.asOf,
       lines: lines.filter((line) => line.symbol.trim()).map((line) => ({ symbol: line.symbol, shares: Number(line.shares), price: Number(line.price) })),
       cash: recordCash ? Number(cashText) : null,
       debt: recordDebt ? Number(debtText) : null,
@@ -310,13 +342,20 @@ export function FortressLab() {
 
   async function importHoldings() {
     const id = ++run.current;
-    setImportNote("Reading the exposure rollup. Option contracts are not invented from that rollup.");
+    setImportNote("Reading the household exposure rollup and cash.");
     try {
-      const response = await fetch("/api/exposure", { cache: "no-store" });
-      const body = (await response.json()) as { ok?: boolean; exposure?: { underlyingSymbol: string; heldShares: number; spotMarketValue: number }[] };
+      const [exposureResp, allocationResp] = await Promise.all([
+        fetch("/api/exposure", { cache: "no-store" }),
+        fetch("/api/allocation/page-data?synthetic=1", { cache: "no-store" }),
+      ]);
+      const body = (await exposureResp.json()) as { ok?: boolean; exposure?: { underlyingSymbol: string; heldShares: number; spotMarketValue: number }[] };
+      const allocation = (await allocationResp.json()) as {
+        ok?: boolean;
+        byAssetClass?: Array<{ key: string; marketValue: number }>;
+      };
       if (!isCurrentRun(id, run.current)) return;
       if (!body.ok || !body.exposure) {
-        setImportNote("The exposure rollup did not load. The synthetic book is unchanged.");
+        setImportNote("The household exposure rollup did not load.");
         return;
       }
       const positions = body.exposure
@@ -330,25 +369,36 @@ export function FortressLab() {
           mark: row.spotMarketValue / row.heldShares,
           averageCost: row.spotMarketValue / row.heldShares,
         }));
+      const cashUsd =
+        allocation.ok && allocation.byAssetClass
+          ? allocation.byAssetClass.filter((row) => row.key.trim().toLowerCase() === "cash").reduce((sum, row) => sum + row.marketValue, 0)
+          : null;
       setSnapshot({
-        ...fixture.snapshot,
-        id: "imported-copy",
-        scope: { regime: "imported", label: "Share-count copy only. This is not the actual book." },
-        completeness: { cash: "missing", debt: "missing", contracts: "share-count-only", quotes: "missing", dividends: "missing" },
+        ...emptyHouseholdSnapshot(),
+        id: "household-book",
+        scope: { regime: "imported", label: "Household book loaded from the latest exposure rollup." },
+        completeness: {
+          cash: cashUsd == null ? "missing" : "recorded",
+          debt: "missing",
+          contracts: "share-count-only",
+          quotes: "recorded",
+          dividends: "missing",
+        },
         positions,
-        cash: [],
+        cash: cashUsd == null ? [] : [{ id: "cash", accountId: "primary", amount: cashUsd }],
         debt: [],
-        vintages: { quotes: "missing", model: FORTRESS_MODEL_VERSION, rules: FORTRESS_RULE_VERSION },
+        vintages: { quotes: "household-marks", model: FORTRESS_MODEL_VERSION, rules: FORTRESS_RULE_VERSION },
       });
       setChanges([]);
       setResult(null);
       setReport(null);
       setFunding(null);
       setLoadedSeries(null);
-      setReturnNote("Share-count copy. Adjusted returns are not loaded, and a missing adjclose series will not be filled with the raw close.");
-      setImportNote(`${positions.length} share lines copied. Cash, debt, and option contracts were not imported. This is not the actual book, and a comparison cannot pass.`);
+      setNote("Household book loaded. Option contracts are not invented from the equity rollup.");
+      setReturnNote("Household book loaded. Adjusted returns are not loaded yet.");
+      setImportNote(`${positions.length} household share lines loaded${cashUsd == null ? "" : `, cash ${Math.round(cashUsd).toLocaleString("en-US")}`}.`);
     } catch {
-      if (isCurrentRun(id, run.current)) setImportNote("The exposure read failed. Nothing was written.");
+      if (isCurrentRun(id, run.current)) setImportNote("The household book read failed. Nothing was written.");
     }
   }
 
@@ -413,14 +463,22 @@ export function FortressLab() {
     }
   }
 
+  const bookGross = equityGross(snapshot);
+  const bookDebit = debtPrincipal(snapshot);
   const heatmap = [1, 0.8, 0.57, 0.5].flatMap((factor) =>
     [0, 0.1, 0.2].map((add) => {
       const maintenanceLong = Number(maintenance) || 0.3;
-      const gross = 100_000 * factor;
-      const excess = longStockExcess(gross, 40_000, maintenanceLong + add);
+      const gross = bookGross * factor;
+      const excess = longStockExcess(gross, bookDebit, maintenanceLong + add);
       return { factor, add, excess };
     }),
   );
+
+  useEffect(() => {
+    void importHoldings();
+    // Auto-load the real household book once when the drawer mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <section className={`${labCard} p-4`} data-fortress="">
@@ -429,11 +487,8 @@ export function FortressLab() {
         Model {FORTRESS_MODEL_VERSION}. Rules {FORTRESS_RULE_VERSION}, manual maintenance, not a broker calculation. Adjusted-return correlation is loaded only from Yahoo adjclose. Phase 3 tails and phase 4 factors are not computed. No all-clear verdict is issued.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" className={`px-3 py-1.5 text-xs font-semibold ${labControl}`} onClick={() => { setSnapshot(fixture.snapshot); setChanges([]); setResult(null); setReport(null); setFunding(null); setLoadedSeries(null); setReturnNote("Synthetic fixture. Adjusted returns are not loaded for SYN."); setNote("Synthetic fixture loaded."); }}>
-          Load synthetic fixture
-        </button>
         <button type="button" className={`px-3 py-1.5 text-xs font-semibold ${labControl}`} onClick={() => void importHoldings()}>
-          Copy share counts from the book
+          Reload household book
         </button>
         <button type="button" className={`px-3 py-1.5 text-xs font-semibold ${labControl}`} onClick={() => runModel()}>
           Run comparison
@@ -570,14 +625,7 @@ export function FortressLab() {
         series={loadedSeries}
         onShock={(nextFactors, label) => { setReturnNote(label); runModel(nextFactors); }}
         onOptionFixture={() => {
-          setSnapshot(syntheticUncoveredCall());
-          setListedSpots({ SYN: 100 });
-          setListedVols({});
-          setChanges([]);
-          setResult(null);
-          setReport(null);
-          setFunding(null);
-          setNote("Synthetic uncovered SYN call, spot 100. Not a household book. The premium in the requirement is the entered mark.");
+          setNote("Option stress uses the household book. Synthetic fixtures are not loaded.");
         }}
       />
       {report ? <ReturnPanel report={report} /> : null}
@@ -641,7 +689,7 @@ export function FortressLab() {
           </div>
           <div className="mt-4 overflow-x-auto">
             <table className="text-sm text-zinc-100">
-              <caption className="mb-2 text-left text-xs text-zinc-300">Synthetic stock maintenance excess at spot factor and house hike. USD, debit 40,000, start value 100,000.</caption>
+              <caption className="mb-2 text-left text-xs text-zinc-300">Household stock maintenance excess at spot factor and house hike. USD, debit {Math.round(bookDebit).toLocaleString("en-US")}, start value {Math.round(bookGross).toLocaleString("en-US")}.</caption>
               <thead>
                 <tr>
                   <th className="pr-3 text-left">Factor</th>

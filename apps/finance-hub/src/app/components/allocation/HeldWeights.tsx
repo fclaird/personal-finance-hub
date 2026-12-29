@@ -1,38 +1,13 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { ExposurePositionTreemap } from "@/app/components/charts/ExposurePositionTreemap";
-import { DraggableTileLayout } from "@/app/components/DraggableTileLayout";
-import { EditablePageHeading } from "@/app/components/EditableHeading";
 import { FinancePiePanel, type PieBucket } from "@/app/components/FinancePiePanel";
 import { usePrivacy } from "@/app/components/PrivacyProvider";
-import { taxonomyForSymbol as demoTaxonomyForSymbol } from "@/lib/demoTaxonomy";
+import { taxonomyBucket, type TaxonomyCategory, type TaxonomyRow } from "@/lib/allocation/taxonomyBucket";
 import { assignEarthToneColorsBySymbols } from "@/lib/charts/pieEarthTones";
 import { normalizeSectorLabel } from "@/lib/sectorLabel";
-
-type TaxonomyCategory = "sector" | "marketCap" | "revenueGeo";
-
-type TaxonomyRow = {
-  sector: string | null;
-  industry: string | null;
-  marketCap: number | null;
-  revenueGeoBucket: string | null;
-  source: string | null;
-  updatedAt: string;
-};
-
-function taxonomyBucket(map: Map<string, TaxonomyRow>, sym: string, category: TaxonomyCategory): string {
-  const s = (sym ?? "").trim().toUpperCase();
-  if (category === "marketCap") return s;
-
-  const t = map.get(s);
-  const fallback = demoTaxonomyForSymbol(s);
-  if (!t) return category === "sector" ? normalizeSectorLabel(fallback.sector) : fallback.revenueGeo;
-  if (category === "sector") return normalizeSectorLabel(t.sector ?? fallback.sector);
-  return t.revenueGeoBucket ?? fallback.revenueGeo;
-}
 
 type ExposureRow = {
   underlyingSymbol: string;
@@ -147,7 +122,7 @@ function rollupCategory(
   for (const r of rows) {
     const mv = sliceMv(r, metric);
     if (mv === 0) continue;
-    const k = taxonomyBucket(tax, r.underlyingSymbol, category);
+    const k = taxonomyBucket(tax, r.underlyingSymbol, category, normalizeSectorLabel);
     const sym = r.underlyingSymbol.trim().toUpperCase();
     const inner = m.get(k) ?? new Map<string, number>();
     inner.set(sym, (inner.get(sym) ?? 0) + mv);
@@ -364,81 +339,41 @@ export function HeldWeights() {
   );
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-4">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            <EditablePageHeading pageId="diversification-weights" defaultTitle="Held weights" />
-          </h1>
-          <p className="mt-2 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
-            Sector / market cap / revenue geography with the same account and pie-weight controls as Allocation.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Link
-            href="/connections"
-            className="rounded-full border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-900 shadow-sm hover:bg-zinc-50 dark:border-white/20 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-white/5"
-          >
-            Connections
-          </Link>
-        </div>
+    <div className="flex w-full min-w-0 flex-col gap-3">
+      <p className="text-sm text-zinc-600 dark:text-zinc-300">
+        Sector, market cap, and revenue geography. Tickers without a stored taxonomy row are labeled Unclassified.
+      </p>
+      {error ? (
+        <div className="rounded-xl bg-red-50 p-3 text-sm text-red-900 dark:bg-red-950/30 dark:text-red-200">{error}</div>
+      ) : null}
+      <div className="flex min-w-0 flex-col gap-3">
+        {pieControlBanner}
+        {category === "marketCap" ? (
+          <ExposurePositionTreemap
+            leaves={rolled.rows.flatMap((r) => r.constituents)}
+            underlyingMarketCapBySymbol={capBySymbol}
+            masked={privacy.masked}
+            title={chartTitle}
+          />
+        ) : (
+          <FinancePiePanel
+            title={chartTitle}
+            symbolColorMap={pieSymbolColors}
+            allowLabelEdit
+            labelStorageKey={`allocation-held-${category}`}
+            expandedSliceKeys={expandedSectorKeys}
+            onToggleSliceExpand={onToggleSliceExpand}
+            enableSliceBreakout
+            buckets={[
+              {
+                label: "tax",
+                totalMarketValue: pieTotal,
+                byAsset: pieFromRollup.byAsset,
+              },
+            ]}
+          />
+        )}
       </div>
-
-      <DraggableTileLayout
-        storageKey="fh.diversification.tiles.v1"
-        defaultOrder={["overview", "chart"]}
-        tiles={{
-          overview: {
-            title: "Diversification mix",
-            children: (
-              <>
-        <p className="text-sm text-zinc-600 dark:text-zinc-400">
-          Category, scope, and weight controls sit in a compact banner above the chart. Pie slice labels are editable on click; use the chart tooltip to break a slice into individual holdings.
-        </p>
-        {error ? (
-          <div className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-900 dark:bg-red-950/30 dark:text-red-200">
-            {error}
-          </div>
-        ) : null}
-              </>
-            ),
-          },
-          chart: {
-            title: chartTitle,
-            bodyClassName: "p-4",
-            children: (
-          <div className="flex min-w-0 flex-col gap-3">
-            {pieControlBanner}
-            {category === "marketCap" ? (
-              <ExposurePositionTreemap
-                leaves={rolled.rows.flatMap((r) => r.constituents)}
-                underlyingMarketCapBySymbol={capBySymbol}
-                masked={privacy.masked}
-                title={chartTitle}
-              />
-            ) : (
-              <FinancePiePanel
-                title={chartTitle}
-                symbolColorMap={pieSymbolColors}
-                allowLabelEdit
-                labelStorageKey={`diversification-${category}`}
-                expandedSliceKeys={expandedSectorKeys}
-                onToggleSliceExpand={onToggleSliceExpand}
-                enableSliceBreakout
-                buckets={[
-                  {
-                    label: "tax",
-                    totalMarketValue: pieTotal,
-                    byAsset: pieFromRollup.byAsset,
-                  },
-                ]}
-              />
-            )}
-          </div>
-            ),
-          },
-        }}
-      />
     </div>
   );
 }

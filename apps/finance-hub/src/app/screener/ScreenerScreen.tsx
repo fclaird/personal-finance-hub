@@ -162,6 +162,8 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
   const [data, setData] = useState<ScreenerPageData | null>(initial);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<ScreenerFilters>(EMPTY_FILTERS);
+  const [scope, setScope] = useState<"household" | "sp500">("household");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("marketCap");
   const [sortAsc, setSortAsc] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
@@ -268,10 +270,12 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
 
   const filtered = useMemo(() => {
     if (!data) return [];
-    const matched = applyFilters(data.rows, filters);
+    const household = new Set((data.householdTickers ?? []).map((ticker) => ticker.toUpperCase()));
+    const scoped = scope === "sp500" ? data.rows : data.rows.filter((row) => household.has(row.ticker.toUpperCase()));
+    const matched = applyFilters(scoped, filters);
     const dir = sortAsc ? 1 : -1;
     return matched.slice().sort((a, b) => dir * compareSort(sortValue(a, sortKey, filters.corrWindow), sortValue(b, sortKey, filters.corrWindow)) || a.ticker.localeCompare(b.ticker));
-  }, [data, filters, sortAsc, sortKey]);
+  }, [data, filters, sortAsc, sortKey, scope]);
 
   useLockScreenerHeader(tableFrameRef, filtered.length);
   useLockScreenerHeader(compareFrameRef, selected.length);
@@ -390,23 +394,35 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
         </div>
       </header>
 
+      <div className="screener-no-print flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={
+            scope === "household"
+              ? "rounded-md border border-zinc-200 bg-zinc-100 px-3 py-1.5 text-sm font-semibold text-zinc-950"
+              : button
+          }
+          onClick={() => setScope("household")}
+        >
+          Household book + watchlist
+        </button>
+        <button
+          type="button"
+          className={
+            scope === "sp500"
+              ? "rounded-md border border-zinc-200 bg-zinc-100 px-3 py-1.5 text-sm font-semibold text-zinc-950"
+              : button
+          }
+          onClick={() => setScope("sp500")}
+        >
+          S&P 500
+        </button>
+      </div>
       <p className="text-sm text-zinc-300 print:text-black">
-        Universe: {data.universe.sp500Count} S&P 500 constituents from{" "}
-        <a className="underline" href={data.universe.sp500RevisionUrl}>
-          {"Wikipedia's List of S&P 500 companies"}
-        </a>
-        , revision {data.universe.sp500RevisionTimestamp.slice(0, 10)}, retrieved {data.universe.sp500RetrievedOn}.
-        Report figures are as of {data.universe.figuresAsOf} ({data.universe.figuresAsOfDetail}).
-        {data.universe.reportOnlyTickers.length ? ` Not in that constituent table: ${data.universe.reportOnlyTickers.join(", ")}.` : ""}
+        {scope === "household"
+          ? `Household holdings and app watchlists (${(data.householdTickers ?? []).length} names). Refresh stays inside the ${SCREENER_REFRESH_LIMIT}-ticker cap.`
+          : `Universe: ${data.universe.sp500Count} S&P 500 constituents from Wikipedia, revision ${data.universe.sp500RevisionTimestamp.slice(0, 10)}.`}
       </p>
-      <ul className="screener-no-print flex flex-wrap gap-2 text-xs text-zinc-300">
-        {data.sources.map((source) => (
-          <li key={source.id} className="rounded-md border border-zinc-400 bg-zinc-950 px-2 py-1">
-            {source.label}: {source.state === "ready" ? "ready" : "skipped"}
-            {source.env ? ` (${source.env})` : ""}. {source.detail}
-          </li>
-        ))}
-      </ul>
       {notice ? <p className="screener-no-print text-sm text-zinc-200">{notice}</p> : null}
       <p className="hidden text-sm print:block">Screen: {activePreset?.name ?? "Custom filters"}. {filtered.length} rows. Printed for household review.</p>
 
@@ -529,6 +545,9 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
           <NumberField label="Fwd P/S max" value={filters.psForwardMax} onChange={(psForwardMax) => setFilters({ ...filters, psForwardMax })} />
         </div>
 
+        <details className="rounded-md border border-zinc-400 p-3" open={advancedOpen} onToggle={(event) => setAdvancedOpen((event.target as HTMLDetailsElement).open)}>
+          <summary className="cursor-pointer text-sm font-semibold text-zinc-100">Advanced / Research columns</summary>
+          <div className="mt-3 flex flex-col gap-4">
         <div className="flex flex-wrap items-end gap-3">
           <NumberField label="Fwd EPS min" value={filters.fwdEpsMin} onChange={(fwdEpsMin) => setFilters({ ...filters, fwdEpsMin })} />
           <NumberField label="Fwd EPS max" value={filters.fwdEpsMax} onChange={(fwdEpsMax) => setFilters({ ...filters, fwdEpsMax })} />
@@ -566,6 +585,8 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
             ))}
           </div>
         </fieldset>
+          </div>
+        </details>
 
         <div className="flex flex-wrap items-end gap-2">
           <label className="flex flex-col gap-1">
@@ -597,9 +618,9 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
               <th className="px-2 pt-2" colSpan={6}>Company</th>
               <th className="screener-split px-2 pt-2" colSpan={5}>Valuation</th>
               <th className="screener-split px-2 pt-2" colSpan={2}>Fundamentals</th>
-              <th className="screener-split px-2 pt-2" colSpan={7}>Forward consensus</th>
+              {advancedOpen ? <th className="screener-split px-2 pt-2" colSpan={7}>Forward consensus</th> : null}
               <th className="screener-split px-2 pt-2" colSpan={3}>Correlation</th>
-              <th className="px-2 pt-2" colSpan={2} />
+              <th className="px-2 pt-2" colSpan={advancedOpen ? 2 : 1} />
             </tr>
             <tr>
               <th className="screener-pin screener-pin-check p-2" />
@@ -615,6 +636,8 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
               <SortHead label="Fwd P/S" active={sortKey === "psForward"} onClick={() => toggleSort("psForward")} />
               <th className="screener-split p-2">Rev TTM</th>
               <th className="p-2">EPS TTM</th>
+              {advancedOpen ? (
+                <>
               <SortHead label="Fwd EPS" title="Fwd EPS (FY+1E)" active={sortKey === "fwdEpsFy1"} onClick={() => toggleSort("fwdEpsFy1")} split />
               <SortHead label="Fwd P/E" title="Last price / FY+1E consensus EPS" active={sortKey === "fwdPe"} onClick={() => toggleSort("fwdPe")} />
               <SortHead label="Fwd Rev" title="Fwd Rev (FY+1E)" active={sortKey === "fwdRevFy1"} onClick={() => toggleSort("fwdRevFy1")} />
@@ -622,10 +645,12 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
               <SortHead label="Fwd EBITDA" title="Fwd EBITDA (FY+1E)" active={sortKey === "fwdEbitdaFy1"} onClick={() => toggleSort("fwdEbitdaFy1")} />
               <SortHead label="Impl FCF" title="Implied FCF (modeled): Consensus Rev × Trailing SEC FCF Margin" active={sortKey === "impliedFwdFcf"} onClick={() => toggleSort("impliedFwdFcf")} />
               <SortHead label="Impl yld %" title="Implied Fwd FCF Yield % (modeled)" active={sortKey === "impliedFwdFcfYieldPct"} onClick={() => toggleSort("impliedFwdFcfYieldPct")} />
+                </>
+              ) : null}
               <SortHead label="SPY" active={sortKey === "corrSpy"} onClick={() => toggleSort("corrSpy")} split />
               <SortHead label="QQQ" active={sortKey === "corrQqq"} onClick={() => toggleSort("corrQqq")} />
-              <SortHead label="Joint" title="Corr to Joint" active={sortKey === "corrJoint"} onClick={() => toggleSort("corrJoint")} />
-              <SortHead label="War" active={sortKey === "war"} onClick={() => toggleSort("war")} />
+              <SortHead label="Book" title="Corr to household book" active={sortKey === "corrJoint"} onClick={() => toggleSort("corrJoint")} />
+              {advancedOpen ? <SortHead label="War" active={sortKey === "war"} onClick={() => toggleSort("war")} /> : null}
               <th className="p-2">Why it matched</th>
             </tr>
           </thead>
@@ -667,6 +692,8 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
                 <td className="p-2 font-mono"><Cite id={`${row.ticker}:psf`} open={openCite} setOpen={setOpenCite} cited={row.psForward} text={formatRatio(row.psForward.valueNum)} estimate /></td>
                 <td className="screener-split p-2 font-mono"><Cite id={`${row.ticker}:rev`} open={openCite} setOpen={setOpenCite} cited={row.revenueTtm} text={formatMarketCap(row.revenueTtm.valueNum)} /></td>
                 <td className="p-2 font-mono"><Cite id={`${row.ticker}:eps`} open={openCite} setOpen={setOpenCite} cited={row.epsTtm} text={formatRatio(row.epsTtm.valueNum)} /></td>
+                {advancedOpen ? (
+                  <>
                 <td className="screener-split p-2 font-mono"><Cite id={`${row.ticker}:feps`} open={openCite} setOpen={setOpenCite} cited={row.fwdEpsFy1} text={formatRatio(row.fwdEpsFy1.valueNum)} estimate /></td>
                 <td className="p-2 font-mono"><Cite id={`${row.ticker}:fpe`} open={openCite} setOpen={setOpenCite} cited={row.fwdPe} text={formatRatio(row.fwdPe.valueNum)} estimate /></td>
                 <td className="p-2 font-mono"><Cite id={`${row.ticker}:frev`} open={openCite} setOpen={setOpenCite} cited={row.fwdRevFy1} text={formatMarketCap(row.fwdRevFy1.valueNum)} estimate /></td>
@@ -694,9 +721,12 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
                     note="Implied FCF (modeled): Consensus Rev × Trailing SEC FCF Margin. Not Street FCF consensus."
                   />
                 </td>
+                  </>
+                ) : null}
                 <td className="screener-split p-2 font-mono"><Cite id={`${row.ticker}:spy`} open={openCite} setOpen={setOpenCite} cited={row.corrSpy[filters.corrWindow]} text={formatCorrelation(row.corrSpy[filters.corrWindow].valueNum)} /></td>
                 <td className="p-2 font-mono"><Cite id={`${row.ticker}:qqq`} open={openCite} setOpen={setOpenCite} cited={row.corrQqq[filters.corrWindow]} text={formatCorrelation(row.corrQqq[filters.corrWindow].valueNum)} /></td>
                 <td className="p-2 font-mono"><Cite id={`${row.ticker}:joint`} open={openCite} setOpen={setOpenCite} cited={row.corrJoint[filters.corrWindow]} text={formatCorrelation(row.corrJoint[filters.corrWindow].valueNum)} note={row.corrJoint[filters.corrWindow].valueNum == null ? data.joint.note : null} /></td>
+                {advancedOpen ? (
                 <td className="p-2">
                   <Cite id={`${row.ticker}:war`} open={openCite} setOpen={setOpenCite} cited={row.war} text={row.war.valueText ?? "—"} unverified={row.warUnverified} note={row.warNote} />
                   {openCite === `${row.ticker}:war` ? (
@@ -710,6 +740,7 @@ export function ScreenerScreen({ initial = null }: { initial?: ScreenerPageData 
                     />
                   ) : null}
                 </td>
+                ) : null}
                 <td className="screener-muted max-w-xs p-2 text-xs">{row.why.join("; ")}</td>
               </tr>
             ))}

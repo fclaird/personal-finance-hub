@@ -40,7 +40,7 @@ export function canonicalTicker(symbol: string | null | undefined): string | nul
  * Options use quantity × 100 × stored delta × the stock's snapshot price when a delta is on file.
  * If no joint option has a stored delta, options are left out and the book is stock-only.
  */
-export function jointWeights(positions: JointPositionInput[]): JointWeights {
+export function jointWeights(positions: JointPositionInput[], marks?: Map<string, number>): JointWeights {
   const options = positions.filter((row) => row.securityType === "option");
   const anyDelta = options.some((row) => row.delta != null && Number.isFinite(row.delta) && Math.abs(row.delta) > 1e-12);
   const stockPx = new Map<string, number>();
@@ -52,6 +52,11 @@ export function jointWeights(positions: JointPositionInput[]): JointWeights {
       stockPx.set(ticker, row.marketValue / row.quantity);
     } else if (row.price != null && row.price > 0) {
       stockPx.set(ticker, row.price);
+    }
+  }
+  if (marks) {
+    for (const [ticker, px] of marks) {
+      if (!stockPx.has(ticker) && px > 0) stockPx.set(ticker, px);
     }
   }
 
@@ -87,10 +92,10 @@ export function jointWeights(positions: JointPositionInput[]): JointWeights {
 
   const stockOnly = options.length > 0 && !anyDelta;
   const basis = stockOnly
-    ? "Stock positions only. Joint options have no stored delta, so they are not in the weights."
+    ? "Stock positions only. Household options have no stored delta, so they are not in the weights."
     : anyDelta
-      ? "Weights are today's market value. Options use delta-adjusted underlying exposure from stored deltas. Options without a stored delta are omitted."
-      : "Weights are today's market value of stock positions.";
+      ? "Weights are today's market value across the household book. Options use delta-adjusted underlying exposure from stored deltas and cached or live underlying marks. Options without a stored delta are omitted."
+      : "Weights are today's market value of household stock positions.";
   return {
     weights: [...byTicker.entries()]
       .map(([ticker, weight]) => ({ ticker, weight }))
@@ -154,43 +159,61 @@ function unavailable(note: string): JointBook {
 
 type AccountSnap = { id: string; name: string; nickname: string | null; snapshotId: string; asOf: string };
 
-/** Latest snapshot of each account whose nickname or name says Joint. Reads local positions only. */
-export function loadJointBook(db: Database.Database): JointBook {
+function householdMarks(positions: JointPositionInput[]): Map<string, number> {
+  const marks = new Map<string, number>();
+  for (const row of positions) {
+    if (row.securityType === "option" || row.securityType === "cash") continue;
+    const ticker = canonicalTicker(row.symbol);
+    if (!ticker) continue;
+    if (row.quantity != null && row.quantity !== 0 && row.marketValue != null && Number.isFinite(row.marketValue)) {
+      marks.set(ticker, row.marketValue / row.quantity);
+    } else if (row.price != null && row.price > 0) {
+      marks.set(ticker, row.price);
+    }
+  }
+  return marks;
+}
+
+/** Latest snapshot of every household account, including IRAs and 529s. Reads local positions only. */
+export function loadHouseholdBook(db: Database.Database): JointBook {
   const hasAccounts = db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'`).get();
-  if (!hasAccounts) return unavailable("Corr to Joint is blank. Positions are unavailable.");
+  if (!hasAccounts) return unavailable("Corr to household book is blank. Positions are unavailable.");
   const snaps = db
     .prepare(
       `SELECT a.id AS id, a.name AS name, a.nickname AS nickname, hs.id AS snapshotId, hs.as_of AS asOf
        FROM accounts a
        JOIN holding_snapshots hs ON hs.account_id = a.id
-       WHERE hs.as_of = (SELECT MAX(hs2.as_of) FROM holding_snapshots hs2 WHERE hs2.account_id = a.id)`,
+       WHERE a.id NOT LIKE 'demo_%'
+         AND hs.as_of = (SELECT MAX(hs2.as_of) FROM holding_snapshots hs2 WHERE hs2.account_id = a.id)`,
     )
     .all() as AccountSnap[];
-  const joint = snaps.filter((row) => isJointBrokerageAccount(row.nickname, row.name));
-  if (joint.length === 0) {
-    return unavailable("Corr to Joint is blank. No account nickname or name matches Joint brokerage.");
+  if (snaps.length === 0) {
+    return unavailable("Corr to household book is blank. No account snapshots are on file.");
   }
-  const ids = joint.map((row) => row.snapshotId);
+  const ids = snaps.map((row) => row.snapshotId);
+  const hasGreeks = db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='option_greeks'`).get();
   const positions = db
     .prepare(
       `SELECT sec.security_type AS securityType, sec.symbol AS symbol, us.symbol AS underlying,
-              p.quantity AS quantity, p.market_value AS marketValue, p.price AS price, og.delta AS delta
+              p.quantity AS quantity, p.market_value AS marketValue, p.price AS price, ${
+                hasGreeks ? "og.delta" : "NULL"
+              } AS delta
        FROM positions p
        JOIN securities sec ON sec.id = p.security_id
        LEFT JOIN securities us ON us.id = sec.underlying_security_id
-       LEFT JOIN option_greeks og ON og.position_id = p.id
+       ${hasGreeks ? "LEFT JOIN option_greeks og ON og.position_id = p.id" : ""}
        WHERE p.snapshot_id IN (${ids.map(() => "?").join(",")})`,
     )
     .all(...ids) as JointPositionInput[];
   if (positions.length === 0) {
-    return unavailable("Corr to Joint is blank. The Joint brokerage snapshot has no positions.");
+    return unavailable("Corr to household book is blank. The latest snapshots have no positions.");
   }
-  const weighted = jointWeights(positions);
+  const weighted = jointWeights(positions, householdMarks(positions));
   if (weighted.weights.length === 0) {
-    return unavailable("Corr to Joint is blank. The Joint snapshot has no cited stock market value to weight.");
+    return unavailable("Corr to household book is blank. The household snapshot has no cited stock market value to weight.");
   }
-  const asOf = joint.map((row) => row.asOf).sort().at(-1) ?? null;
-  const accounts = joint.map((row) => (row.nickname ?? row.name).trim());
+  const asOf = snaps.map((row) => row.asOf).sort().at(-1) ?? null;
+  const accounts = snaps.map((row) => (row.nickname ?? row.name).trim());
   return {
     ready: true,
     note: `${weighted.basis} Positions snapshot ${asOf ?? "undated"} (${accounts.join(", ")}).`,
@@ -201,4 +224,9 @@ export function loadJointBook(db: Database.Database): JointBook {
     omittedOptions: weighted.omittedOptions,
     basis: weighted.basis,
   };
+}
+
+/** @deprecated Use loadHouseholdBook — corr_joint now tracks the full household book. */
+export function loadJointBook(db: Database.Database): JointBook {
+  return loadHouseholdBook(db);
 }

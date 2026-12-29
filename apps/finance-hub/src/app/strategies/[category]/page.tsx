@@ -1,23 +1,28 @@
 import { Suspense } from "react";
 import { PAGE_FRAME } from "@/app/components/pageFrame";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
-import { StrategyCategoryPage } from "@/app/components/strategy/StrategyCategoryPage";
+import { StrategyHubPage } from "@/app/components/strategy/StrategyHubPage";
 import { isStrategyTabSlug } from "@/lib/strategy/strategyCategories";
+import { isStrategyViewSlug, legacyStrategyRedirect } from "@/lib/strategy/strategyViews";
 
 type PageProps = {
   params: Promise<{ category: string }>;
+  searchParams: Promise<{ type?: string }>;
 };
 
-/** Avoids long async default export name in dev (Turbopack + Performance.measure can throw on some RSC paths). */
 function StrategyCategorySkeleton() {
   return <div className="py-8 text-sm text-zinc-500 dark:text-zinc-400">Loading strategies…</div>;
 }
 
-async function StrategyCategoryBody({ params }: PageProps) {
+async function StrategyCategoryBody({ params, searchParams }: PageProps) {
   const { category } = await params;
-  if (!isStrategyTabSlug(category)) notFound();
-  return <StrategyCategoryPage category={category} />;
+  const query = await searchParams;
+  const legacy = legacyStrategyRedirect(category);
+  if (legacy) redirect(legacy);
+  if (!isStrategyViewSlug(category) && !isStrategyTabSlug(category)) notFound();
+  if (!isStrategyViewSlug(category)) notFound();
+  return <StrategyHubPage view={category} ledgerType={query.type ?? null} />;
 }
 
 export default function Page(props: PageProps) {

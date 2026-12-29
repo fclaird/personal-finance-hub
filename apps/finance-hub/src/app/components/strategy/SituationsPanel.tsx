@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { strategyLabHref } from "@/lib/strategy/strategyViews";
 
 import { SituationHeadingTotals, SituationLifecycle } from "@/app/components/strategy/SituationLifecycle";
 import { formatUsd2 } from "@/lib/format";
@@ -269,6 +271,12 @@ export function SituationsPanel({
                     {expanded ? "Hide lifecycle" : "Show lifecycle"}
                   </div>
                 </button>
+                <Link
+                  href={strategyLabHref(r.underlying)}
+                  className="text-[11px] font-semibold text-cyan-300 underline-offset-2 hover:underline"
+                >
+                  Open in Strategy Lab
+                </Link>
                 <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] capitalize text-zinc-700 dark:bg-white/10 dark:text-zinc-200">
                   {r.kind.replace(/-/g, " ")}
                 </span>

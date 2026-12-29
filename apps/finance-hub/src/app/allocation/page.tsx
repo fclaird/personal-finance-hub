@@ -5,11 +5,12 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { AccountPositionsForAllocation } from "@/app/components/AccountPositionsForAllocation";
+import { GuardrailsCashFlowPanel } from "@/app/components/allocation/GuardrailsCashFlowPanel";
+import { HeldWeights } from "@/app/components/allocation/HeldWeights";
 import { DraggableColumnHeader, DRAGGABLE_COLUMN_HEADER_GRAB_CLASS } from "@/app/components/DraggableColumnHeader";
 import { ColumnLabel } from "@/app/components/ColumnLabel";
 import { DraggableTileLayout } from "@/app/components/DraggableTileLayout";
 import { EditablePageHeading } from "@/app/components/EditableHeading";
-import { DraggableControlColumn } from "@/app/components/DraggableControlColumn";
 import { SymbolLink } from "@/app/components/SymbolLink";
 import { AllocationWeightingChart } from "@/app/components/allocation/AllocationWeightingChart";
 import { FinancePiePanel } from "@/app/components/FinancePiePanel";
@@ -282,10 +283,6 @@ function pieMetricChartSubtitle(metric: PieMetric): string {
   }
 }
 
-/** Compact segment controls: equal columns, right-aligned in row. */
-const BTN_CLASSES =
-  "flex h-8 w-full min-w-0 items-center justify-center whitespace-nowrap rounded-md px-2 text-xs font-semibold tracking-tight";
-
 export default function AllocationPage() {
   const privacy = usePrivacy();
   const [rows, setRows] = useState<ExposureRow[]>([]);
@@ -436,14 +433,27 @@ export default function AllocationPage() {
   const showSyntheticZeroHint =
     rows.length > 0 && Math.abs(portfolioSynthMv) < 1e-6 && hasOptionContractMarks;
 
-  /** Full portfolio rows for the exposure table (always all accounts). */
-  const tableRows = rows;
+  /** Exposure table follows the same Scope filter as the charts. */
+  const tableRows = scopedRows;
 
-  /** Denominator for % + pie for active metric + scope (charts only). */
+  const taxBucketsBySymbol = useMemo(() => {
+    const map = new Map<string, Array<"brokerage" | "retirement" | "529">>();
+    for (const bucket of exposureBuckets) {
+      for (const row of bucket.exposure) {
+        const sym = row.underlyingSymbol.trim().toUpperCase();
+        const list = map.get(sym) ?? [];
+        if (!list.includes(bucket.bucketKey)) list.push(bucket.bucketKey);
+        map.set(sym, list);
+      }
+    }
+    return map;
+  }, [exposureBuckets]);
+
+  /** Denominator for % + pie for active metric + scope. */
   const scopedMetricTotal = useMemo(() => scopedRows.reduce((s, r) => s + sliceMv(r, pieMetric), 0), [scopedRows, pieMetric]);
 
-  /** Denominator for % column in the full exposure table. */
-  const tableMetricTotal = useMemo(() => tableRows.reduce((s, r) => s + sliceMv(r, pieMetric), 0), [tableRows, pieMetric]);
+  /** Denominator for % column in the scoped exposure table. */
+  const tableMetricTotal = scopedMetricTotal;
 
   const chartScopedRows = useMemo(
     () =>
@@ -577,12 +587,26 @@ export default function AllocationPage() {
     const netLiq = netLiquidatingMv(r);
     const pct = tableMetricTotal ? sliceMv(r, pieMetric) / tableMetricTotal : 0;
     switch (col) {
-      case "underlying":
+      case "underlying": {
+        const badges = taxBucketsBySymbol.get(r.underlyingSymbol.trim().toUpperCase()) ?? [];
+        const badgeLabel = (key: "brokerage" | "retirement" | "529") =>
+          key === "brokerage" ? "Taxable" : key === "retirement" ? "IRA" : "529";
         return (
           <td key={col} className="py-2 pr-4 font-medium">
-            <SymbolLink symbol={r.underlyingSymbol}>{r.underlyingSymbol}</SymbolLink>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <SymbolLink symbol={r.underlyingSymbol}>{r.underlyingSymbol}</SymbolLink>
+              {badges.map((key) => (
+                <span
+                  key={key}
+                  className="rounded-full border border-zinc-400 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-200"
+                >
+                  {badgeLabel(key)}
+                </span>
+              ))}
+            </div>
           </td>
         );
+      }
       case "spot":
         return (
           <td key={col} className={"py-2 pr-4 text-right tabular-nums " + posNegClass(r.spotMarketValue)}>
@@ -789,11 +813,7 @@ export default function AllocationPage() {
             <EditablePageHeading pageId="allocation" defaultTitle="Allocation" />
           </h1>
           <p className="mt-2 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
-            Exposure by underlying; pie chart switches Spot, Synthetic, or Net weights. Asset-class tables include delta-weighted option exposure in equities.{" "}
-            <Link href="/diversification" className="font-medium text-zinc-900 underline-offset-4 hover:underline dark:text-zinc-100">
-              Diversification
-            </Link>{" "}
-            has the same pie controls for sector / market cap / geography.
+            Exposure by underlying with Spot, Synthetic, or Net (Δ) weights. Sector, market-cap, and geography mix sit in Held weights. Guardrails cover single-name caps, cash floor, and new-money routing.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -807,15 +827,15 @@ export default function AllocationPage() {
       </div>
 
       <DraggableTileLayout
-        storageKey="fh.allocation.tiles.v1"
-        defaultOrder={["exposure-table", "weighting", "asset-class", "by-account"]}
+        storageKey="fh.allocation.tiles.v2"
+        defaultOrder={["exposure-table", "weighting", "held-weights", "guardrails", "asset-class", "by-account"]}
         tiles={{
           "exposure-table": {
             title: "Exposure by underlying",
             children: (
               <>
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
-          Table shows <span className="font-medium">all accounts</span> (including external/manual). Pie and bar charts below follow the selected scope (All, Brokerage, Retirement, or 529).
+          Table, pie, and bar charts follow the selected scope (All, Brokerage, Retirement, or 529). Each holding shows a tax-bucket badge.
         </p>
         {error ? (
           <div className="rounded-xl bg-red-50 p-3 text-sm text-red-900 dark:bg-red-950/30 dark:text-red-200">
@@ -879,133 +899,82 @@ export default function AllocationPage() {
             children: (
               <>
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
-          Color-coded by symbol. The exposure table and % column always use delta-weighted synthetic MV. Pie and bar charts follow the scope below; when you choose{" "}
-          <span className="font-medium text-zinc-800 dark:text-zinc-200">Mark (contracts)</span> (options liquidating value) for charts, slices can diverge from the table while History (if enabled) stays
-          delta-based snapshots. Drag the control blocks on the left by their handle to reorder them.
+          Color-coded by symbol. Default weights are Net (Δ). Scope applies to the exposure table and the charts.
         </p>
 
-        <div className="mt-4 flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3 lg:min-h-[min(28rem,58vh)] lg:flex-row lg:gap-4">
-          <DraggableControlColumn
-            storageKey="fh.allocation.weightControlsOrder.v1"
-            defaultOrder={["scope", "weights", "chartOpts", "selection"]}
-            titles={{
-              scope: "Scope",
-              weights: "Weights",
-              chartOpts: "Chart options MV",
-              selection: "Current",
-            }}
-            className="w-full shrink-0 lg:w-[15.5rem]"
-            renderBlock={(id) => {
-              if (id === "scope") {
-                return (
-                  <div className="grid w-full max-w-full grid-cols-2 gap-1.5 sm:grid-cols-4">
-                    {(
-                      [
-                        { key: "net", label: "All" },
-                        { key: "brokerage", label: "Brokerage" },
-                        { key: "retirement", label: "Retirement" },
-                        { key: "529", label: "529" },
-                      ] as const
-                    ).map((v) => (
-                      <button
-                        key={v.key}
-                        type="button"
-                        onClick={() => setPieView(v.key)}
-                        className={
-                          BTN_CLASSES +
-                          " min-w-0 shadow-sm " +
-                          (pieView === v.key
-                            ? "bg-zinc-900 text-white shadow dark:bg-white dark:text-zinc-900"
-                            : "border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50 dark:border-white/20 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-zinc-900")
-                        }
-                      >
-                        {v.label}
-                      </button>
-                    ))}
-                  </div>
-                );
-              }
-              if (id === "weights") {
-                return (
-                  <div className="grid w-full max-w-full grid-cols-1 gap-1.5 sm:grid-cols-3">
-                    {(["net", "spot", "synthetic"] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setPieMetric(m)}
-                        className={
-                          BTN_CLASSES +
-                          " min-w-0 shadow-sm " +
-                          (pieMetric === m
-                            ? "bg-zinc-900 text-white shadow dark:bg-white dark:text-zinc-900"
-                            : "border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50 dark:border-white/20 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-zinc-900")
-                        }
-                      >
-                        {PIE_METRIC_LABEL[m]}
-                      </button>
-                    ))}
-                  </div>
-                );
-              }
-              if (id === "chartOpts") {
-                if (pieMetric !== "synthetic" && pieMetric !== "net") {
-                  return (
-                    <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                      Chart MV basis applies when weights are Net or Synthetic.
-                    </p>
-                  );
+        <div className="mt-3 flex flex-wrap items-end gap-3 rounded-xl border border-zinc-400 bg-zinc-950 p-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { key: "net", label: "All" },
+                { key: "brokerage", label: "Brokerage" },
+                { key: "retirement", label: "Retirement" },
+                { key: "529", label: "529" },
+              ] as const
+            ).map((v) => (
+              <button
+                key={v.key}
+                type="button"
+                onClick={() => setPieView(v.key)}
+                className={
+                  "rounded-md px-2.5 py-1.5 text-xs font-semibold " +
+                  (pieView === v.key
+                    ? "bg-zinc-100 text-zinc-950"
+                    : "border border-zinc-400 bg-zinc-900 text-zinc-100 hover:bg-zinc-800")
                 }
-                return (
-                  <div className="grid w-full max-w-full grid-cols-1 gap-1.5 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => setSyntheticChartBasis("delta")}
-                      className={
-                        BTN_CLASSES +
-                        " min-w-0 shadow-sm " +
-                        (syntheticChartBasis === "delta"
-                          ? "bg-zinc-900 text-white shadow dark:bg-white dark:text-zinc-900"
-                          : "border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50 dark:border-white/20 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-zinc-900")
-                      }
-                    >
-                      Δ proxy
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSyntheticChartBasis("mark")}
-                      className={
-                        BTN_CLASSES +
-                        " min-w-0 shadow-sm " +
-                        (syntheticChartBasis === "mark"
-                          ? "bg-zinc-900 text-white shadow dark:bg-white dark:text-zinc-900"
-                          : "border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50 dark:border-white/20 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-zinc-900")
-                      }
-                    >
-                      Mark (contracts)
-                    </button>
-                  </div>
-                );
-              }
-              if (id === "selection") {
-                return (
-                  <div className="text-xs font-medium leading-relaxed text-zinc-700 dark:text-zinc-300">
-                    {pieView === "net"
-                      ? "All"
-                      : pieView === "brokerage"
-                        ? "Brokerage"
-                        : pieView === "529"
-                          ? "529"
-                          : "Retirement"}{" "}
-                    · {PIE_METRIC_LABEL[pieMetric]}
-                    {pieMetric !== "spot" && syntheticChartBasis === "mark" ? (
-                      <span className="mt-1 block text-zinc-600 dark:text-zinc-400">Charts use option contract marks</span>
-                    ) : null}
-                  </div>
-                );
-              }
-              return null;
-            }}
-          />
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(["net", "spot", "synthetic"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setPieMetric(m)}
+                className={
+                  "rounded-md px-2.5 py-1.5 text-xs font-semibold " +
+                  (pieMetric === m
+                    ? "bg-zinc-100 text-zinc-950"
+                    : "border border-zinc-400 bg-zinc-900 text-zinc-100 hover:bg-zinc-800")
+                }
+              >
+                {m === "net" ? "Net (Δ)" : PIE_METRIC_LABEL[m]}
+              </button>
+            ))}
+          </div>
+          {pieMetric !== "spot" ? (
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSyntheticChartBasis("delta")}
+                className={
+                  "rounded-md px-2.5 py-1.5 text-xs font-semibold " +
+                  (syntheticChartBasis === "delta"
+                    ? "bg-zinc-100 text-zinc-950"
+                    : "border border-zinc-400 bg-zinc-900 text-zinc-100 hover:bg-zinc-800")
+                }
+              >
+                Δ proxy
+              </button>
+              <button
+                type="button"
+                onClick={() => setSyntheticChartBasis("mark")}
+                className={
+                  "rounded-md px-2.5 py-1.5 text-xs font-semibold " +
+                  (syntheticChartBasis === "mark"
+                    ? "bg-zinc-100 text-zinc-950"
+                    : "border border-zinc-400 bg-zinc-900 text-zinc-100 hover:bg-zinc-800")
+                }
+              >
+                Mark (contracts)
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="mt-4 flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3 lg:min-h-[min(28rem,58vh)] lg:flex-row lg:gap-4">
 
           <div className="flex min-h-[min(22rem,48vh)] w-full min-w-0 flex-1 flex-col overflow-visible rounded-xl border border-zinc-200 bg-white p-2 shadow-sm dark:border-white/15 dark:bg-zinc-950 sm:p-3 lg:min-h-0">
             <FinancePiePanel
@@ -1057,6 +1026,14 @@ export default function AllocationPage() {
         </div>
               </>
             ),
+          },
+          "held-weights": {
+            title: "Held weights",
+            children: <HeldWeights />,
+          },
+          guardrails: {
+            title: "Guardrails & Cash-Flow Deployment",
+            children: <GuardrailsCashFlowPanel />,
           },
           "asset-class": {
             title: "By asset class",

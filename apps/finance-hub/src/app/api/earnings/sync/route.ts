@@ -37,7 +37,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true, mode: "finnhub", skipped: true });
       }
 
-      const daysAhead = typeof body.daysAhead === "number" && body.daysAhead > 0 ? Math.min(body.daysAhead, 90) : 28;
+      const daysAhead = typeof body.daysAhead === "number" && body.daysAhead > 0 ? Math.min(body.daysAhead, 90) : 50;
       const symbolUniverseLimit =
         typeof body.symbolUniverseLimit === "number" && body.symbolUniverseLimit > 0
           ? Math.min(body.symbolUniverseLimit, 120)

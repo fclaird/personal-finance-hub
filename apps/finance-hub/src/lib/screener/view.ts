@@ -9,7 +9,8 @@ import { SCREENER_NAME } from "@/lib/screener/name";
 import { screenerSeedMeta } from "@/lib/screener/seed";
 import { ALPHA_VANTAGE_ENV, FINNHUB_ENV, FMP_ENV } from "@/lib/screener/fetchers";
 import { FIELD_PRIORITY } from "@/lib/screener/sourcesMeta";
-import { loadJointBook } from "@/lib/screener/jointBook";
+import { loadHouseholdBook } from "@/lib/screener/jointBook";
+import { getEarningsSymbolUniverse } from "@/lib/earnings/universe";
 import { cacheGet, listObservations, listPresets, listSecurities, listWarEdits } from "@/lib/screener/store";
 import type { Cited, CorrWindow, ScreenerPageData, ScreenerRow, SourceAvailability, StoredObservation } from "@/lib/screener/types";
 import { isStaleAsOf } from "@/lib/screener/secTtm";
@@ -204,7 +205,13 @@ export function loadScreenerPage(db: Database.Database, now = new Date().toISOSt
   rows.sort((a, b) => (a.sizeRank ?? 10_000) - (b.sizeRank ?? 10_000) || a.ticker.localeCompare(b.ticker));
 
   const seed = screenerSeedMeta();
-  const jointBook = loadJointBook(db);
+  const jointBook = loadHouseholdBook(db);
+  let householdTickers: string[] = [];
+  try {
+    householdTickers = getEarningsSymbolUniverse(500, db);
+  } catch {
+    householdTickers = [];
+  }
   return {
     name: SCREENER_NAME,
     rows,
@@ -220,6 +227,7 @@ export function loadScreenerPage(db: Database.Database, now = new Date().toISOSt
       positionsAsOf: jointBook.positionsAsOf,
       stockOnly: jointBook.stockOnly,
     },
+    householdTickers,
     forwardConsensus: {
       cached: consensusCached,
       missing: Math.max(0, rows.length - consensusCached),

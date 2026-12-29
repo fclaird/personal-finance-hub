@@ -13,7 +13,7 @@ import {
 } from "@/app/lib/sidebarNav";
 import type { FlavorId } from "@/lib/flavor";
 import { readFlavorCookieClient } from "@/lib/flavorClient";
-import { getFlavorConfig } from "@/lib/flavors/registry";
+import { getFlavorConfig, SIDEBAR_NAV_GROUPS } from "@/lib/flavors/registry";
 import { usePersistedOrder } from "@/lib/usePersistedOrder";
 import {
   COMPANY_NAV_HREF,
@@ -25,14 +25,18 @@ import {
 type DataMode = "auto" | "schwab";
 
 const NAV_DRAG_HANDLE =
-  "flex shrink-0 cursor-grab items-center px-1.5 text-zinc-400 active:cursor-grabbing dark:text-zinc-500";
+  "flex shrink-0 cursor-grab items-center px-1.5 text-zinc-400 active:cursor-grabbing dark:text-zinc-300";
 
 export function SidebarNav({
   collapsed = false,
   onToggleCollapse,
+  variant = "desktop",
+  onNavigate,
 }: {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  variant?: "desktop" | "drawer";
+  onNavigate?: () => void;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -77,8 +81,8 @@ export function SidebarNav({
   );
 
   const modeLabel = useMemo(() => {
-    if (mode === "schwab") return "REAL";
-    return "AUTO";
+    if (mode === "schwab") return "Schwab";
+    return "Auto";
   }, [mode]);
 
   useEffect(() => {
@@ -153,10 +157,20 @@ export function SidebarNav({
     }
   }
 
-  if (collapsed) return null;
+  if (collapsed && variant === "desktop") return null;
+
+  const grouped = SIDEBAR_NAV_GROUPS.map((group) => ({
+    ...group,
+    items: orderedItems.filter((item) => (item.group ?? "research") === group.id),
+  })).filter((group) => group.items.length > 0);
+
+  const shellClass =
+    variant === "drawer"
+      ? "flex h-full w-72 max-w-[85vw] flex-col overflow-y-auto border-r border-zinc-400 bg-zinc-950 p-5 text-zinc-50"
+      : "sticky top-0 hidden h-dvh w-64 shrink-0 overflow-y-auto border-r border-zinc-300 bg-white/70 p-5 backdrop-blur dark:border-white/20 dark:bg-black/40 md:block";
 
   return (
-    <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 overflow-y-auto border-r border-zinc-300 bg-white/70 p-5 backdrop-blur dark:border-white/20 dark:bg-black/40 md:block">
+    <aside className={shellClass}>
       <div className="px-1 py-1">
         <div className="flex items-center justify-between gap-2">
           <div className="text-[15px] font-semibold tracking-tight">Financial Bridge</div>
@@ -177,24 +191,13 @@ export function SidebarNav({
             >
               {flavorLabel}
             </div>
-            <div
-              className={
-                "rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide " +
-                (modeLabel === "REAL"
-                  ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-200"
-                  : "bg-zinc-100 text-zinc-700 dark:bg-white/10 dark:text-zinc-300")
-              }
-              title="Data mode for the dashboard"
-            >
-              {modeLabel}
-            </div>
-            {onToggleCollapse ? (
+            {onToggleCollapse && variant === "desktop" ? (
               <button
                 type="button"
                 onClick={onToggleCollapse}
                 aria-expanded={true}
                 aria-label="Collapse sidebar"
-                className="rounded-md px-1.5 py-0.5 text-sm text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-white/10"
+                className="rounded-md px-1.5 py-0.5 text-sm text-zinc-500 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/10"
                 title="Collapse sidebar"
               >
                 «
@@ -202,100 +205,102 @@ export function SidebarNav({
             ) : null}
           </div>
         </div>
-        <div className="mt-1 text-[13px] leading-snug text-zinc-600 dark:text-zinc-400">Local-first</div>
-      </div>
-
-      <div className="mt-5 rounded-xl border border-zinc-300 bg-white/70 p-3 dark:border-white/20 dark:bg-black/30">
-        <div className="px-0.5 text-xs font-semibold tracking-wide text-zinc-700 dark:text-zinc-300">Data source</div>
-        <div className="mt-3 flex flex-col gap-2">
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => void setDataMode("schwab")}
-            disabled={!avail.hasSchwab}
+            onClick={() => void setDataMode(mode === "schwab" ? "auto" : "schwab")}
+            disabled={mode !== "schwab" && !avail.hasSchwab}
             className={
-              "w-full rounded-lg px-2.5 py-2 text-[13px] font-semibold transition " +
-              (mode === "schwab"
-                ? "bg-zinc-950 text-white dark:bg-white dark:text-black"
-                : "border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50 disabled:opacity-40 dark:border-white/20 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-white/5")
+              "rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide " +
+              (modeLabel === "Schwab"
+                ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-200"
+                : "bg-zinc-100 text-zinc-700 dark:bg-white/10 dark:text-zinc-200")
             }
-            title={!avail.hasSchwab ? "Run Schwab sync in Connections first" : "Schwab-synced accounts plus external/manual accounts"}
-          >
-            Schwab
-          </button>
-          <button
-            type="button"
-            onClick={() => void setDataMode("auto")}
-            className={
-              "w-full rounded-lg px-2.5 py-2 text-[13px] font-semibold transition " +
-              (mode === "auto"
-                ? "bg-zinc-950 text-white dark:bg-white dark:text-black"
-                : "border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50 dark:border-white/20 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-white/5")
+            title={
+              !avail.hasSchwab
+                ? "Run Schwab sync in Connections first"
+                : "Toggle data source: Schwab vs Auto. Full controls live on Connections."
             }
-            title="All synced accounts (Schwab, external/manual, and any other connections)"
           >
-            Auto (latest)
+            {modeLabel}
           </button>
+          <Link
+            href="/connections"
+            onClick={onNavigate}
+            className="text-[11px] font-medium text-zinc-600 underline-offset-2 hover:underline dark:text-zinc-300"
+          >
+            Connections
+          </Link>
         </div>
       </div>
-      <nav className="mt-5 flex flex-col gap-1.5" aria-label="Main navigation">
-        {orderedItems.map((item) => {
-          const active = item.prefix ? pathname.startsWith(item.prefix) : pathname === item.href;
-          const href = item.href === COMPANY_NAV_HREF ? companyHref : item.href;
-          return (
-            <div
-              key={item.href}
-              className="flex items-stretch rounded-lg"
-              onDragOver={onDragOver}
-              onDrop={(e) => onDrop(e, item.href)}
-            >
-              <div
-                draggable
-                onDragStart={(e) => onDragStart(e, item.href)}
-                className={NAV_DRAG_HANDLE}
-                title="Drag to reorder"
-                aria-label={`Drag to reorder ${item.label}`}
-              >
-                ⠿
-              </div>
-              <Link
-                href={href}
-                title={item.label}
-                className={
-                  "min-w-0 flex-1 truncate whitespace-nowrap rounded-lg px-2 py-2.5 text-[15px] font-medium transition-colors " +
-                  (active
-                    ? "bg-zinc-950 text-white dark:bg-white dark:text-black"
-                    : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/10")
-                }
-              >
-                {item.label}
-              </Link>
+
+      <nav className="mt-5 flex flex-col gap-4" aria-label="Main navigation">
+        {grouped.map((group) => (
+          <div key={group.id}>
+            <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-300">
+              {group.label}
             </div>
-          );
-        })}
+            <div className="flex flex-col gap-1">
+              {group.items.map((item) => {
+                const active = item.prefix ? pathname.startsWith(item.prefix) : pathname === item.href;
+                const href = item.href === COMPANY_NAV_HREF ? companyHref : item.href;
+                return (
+                  <div
+                    key={item.href}
+                    className="flex items-stretch rounded-lg"
+                    onDragOver={onDragOver}
+                    onDrop={(e) => onDrop(e, item.href)}
+                  >
+                    <div
+                      draggable
+                      onDragStart={(e) => onDragStart(e, item.href)}
+                      className={NAV_DRAG_HANDLE}
+                      title="Drag to reorder"
+                      aria-label={`Drag to reorder ${item.label}`}
+                    >
+                      ⠿
+                    </div>
+                    <Link
+                      href={href}
+                      title={item.label}
+                      onClick={onNavigate}
+                      className={
+                        "min-w-0 flex-1 truncate whitespace-nowrap rounded-lg px-2 py-2 text-[15px] font-medium transition-colors " +
+                        (active
+                          ? "bg-zinc-950 text-white dark:bg-white dark:text-black"
+                          : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/10")
+                      }
+                    >
+                      {item.label}
+                    </Link>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </nav>
 
-      <div className="mt-6 rounded-xl border border-zinc-300 bg-white/70 p-3 dark:border-white/20 dark:bg-black/30">
-        <div className="px-0.5 text-xs font-semibold tracking-wide text-zinc-700 dark:text-zinc-300">Flavor</div>
+      <div className="mt-6 flex flex-col gap-2">
         <button
           type="button"
-          onClick={() => router.push("/connections")}
-          className="mt-3 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-[13px] font-semibold text-zinc-900 hover:bg-zinc-50 dark:border-white/20 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-white/5"
+          onClick={() => {
+            onNavigate?.();
+            router.push("/connections");
+          }}
+          className="w-full rounded-lg border border-zinc-400 bg-zinc-950 px-2.5 py-2 text-[13px] font-semibold text-zinc-100 hover:bg-zinc-900"
           title="Switch flavor on Connections"
         >
           Switch flavor…
         </button>
-      </div>
-
-      <div className="mt-6 rounded-xl border border-zinc-300 bg-white/70 p-3 dark:border-white/20 dark:bg-black/30">
-        <div className="px-0.5 text-xs font-semibold tracking-wide text-zinc-700 dark:text-zinc-300">Privacy</div>
         <button
           type="button"
           onClick={() => privacy.toggle()}
           className={
-            "mt-3 w-full rounded-lg px-2.5 py-2 text-[13px] font-semibold transition " +
+            "w-full rounded-lg px-2.5 py-2 text-[13px] font-semibold transition " +
             (privacy.masked
               ? "bg-zinc-950 text-white dark:bg-white dark:text-black"
-              : "border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50 dark:border-white/20 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-white/5")
+              : "border border-zinc-400 bg-zinc-950 text-zinc-100 hover:bg-zinc-900")
           }
           title="Mask dollar values on screen"
         >
