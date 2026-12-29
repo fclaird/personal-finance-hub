@@ -49,7 +49,6 @@ import {
   togglePatternDetectionMute,
   writePatternMuteState,
 } from "@/lib/charts/patternMute";
-import { readPatternCalloutPrefs, writePatternCalloutPrefs } from "@/lib/charts/patternCalloutPrefs";
 import {
   activeChartPattern,
   clampPatternIndex,
@@ -144,14 +143,10 @@ export function ChartPane({
   }, [bars, dailyBars, interval, patternsOn]);
   const patterns = useMemo(() => steppableChartPatterns(detectedPatterns, muteState), [detectedPatterns, muteState]);
   const [patternIndex, setPatternIndex] = useState(0);
-  const [bubblesHidden, setBubblesHidden] = useState(() =>
-    typeof window === "undefined" ? false : readPatternCalloutPrefs(window.localStorage).hidden,
-  );
   const activePatternIndex = clampPatternIndex(patternIndex, patterns.length);
   const activePatternRow = activeChartPattern(patterns, activePatternIndex);
   const paintedPatterns = useMemo(() => (activePatternRow ? [activePatternRow] : []), [activePatternRow]);
   const patternsRef = useRef(paintedPatterns);
-  const showCalloutsRef = useRef(!bubblesHidden);
   const [profile, setProfile] = useState<ReturnType<typeof volumeProfile>>([]);
   const [ready, setReady] = useState(0);
   const [patternInfoOpen, setPatternInfoOpen] = useState(false);
@@ -171,7 +166,6 @@ export function ChartPane({
   cloudModeRef.current = cloudMode;
   patternsOnRef.current = patternsOn;
   patternsRef.current = paintedPatterns;
-  showCalloutsRef.current = !bubblesHidden;
   patternInfoOpenRef.current = patternInfoOpen;
   ichimokuSettingsRef.current = resolvePhoneIchimoku(ichimoku);
 
@@ -435,7 +429,7 @@ export function ChartPane({
         interval: intervalRef.current,
         badges: false,
         variant: "phone",
-        showCallouts: showCalloutsRef.current,
+        showCallouts: false,
       });
     }
   }
@@ -577,13 +571,6 @@ export function ChartPane({
     onMuteChange?.();
   }
 
-  function toggleBubbles() {
-    if (typeof window === "undefined") return;
-    const next = !bubblesHidden;
-    setBubblesHidden(next);
-    writePatternCalloutPrefs(window.localStorage, { hidden: next });
-  }
-
   const activePattern = patternsOn ? activePatternRow ?? undefined : undefined;
 
   return (
@@ -670,18 +657,6 @@ export function ChartPane({
             }}
           >
             {patternIsMuted(activePattern, muteState) ? "Unmute" : "Mute"}
-          </button>
-          <button
-            type="button"
-            className="pattern-chip"
-            data-pattern-bubbles
-            aria-pressed={!bubblesHidden}
-            onClick={(event) => {
-              event.stopPropagation();
-              toggleBubbles();
-            }}
-          >
-            {bubblesHidden ? "Bubbles" : "Hide bubbles"}
           </button>
         </div>
       ) : null}

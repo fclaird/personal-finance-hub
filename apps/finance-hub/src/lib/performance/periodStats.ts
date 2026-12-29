@@ -1,9 +1,13 @@
 /**
  * Period summary stats derived from an existing Performance window.
- * TWR and MWR stay null: the glance-aligned history is a liquidation-value path,
- * not a cash-flow-adjusted time-weighted or money-weighted series.
+ * TWR and MWR use external cash flows when that history is present.
  */
 
+import {
+  computeMoneyWeightedReturnPct,
+  computeTimeWeightedReturnPct,
+  type ExternalCashFlow,
+} from "@/lib/performance/cashFlowReturns";
 import type { PerformanceSeriesPoint } from "@/lib/performance/timeframeReturns";
 
 export type PeriodSummaryStats = {
@@ -137,20 +141,31 @@ function maxDrawdownPct(slice: readonly PerformanceSeriesPoint[]): number | null
 export function computePeriodSummaryStats(
   slice: readonly PerformanceSeriesPoint[],
   primaryBenchmarkId: string | null,
+  cashFlows: readonly ExternalCashFlow[] = [],
+  cashFlowHistoryPresent = false,
 ): PeriodSummaryStats {
   if (slice.length < 2) return { ...EMPTY };
 
   const start = slice[0]!;
   const end = slice[slice.length - 1]!;
+  const values = slice
+    .filter((p) => p.rawValue != null && Number.isFinite(p.rawValue))
+    .map((p) => ({ date: p.date, value: p.rawValue! }));
+  const windowFlows = cashFlows.filter((f) => f.date > start.date && f.date <= end.date);
+  const twrPct = cashFlowHistoryPresent ? computeTimeWeightedReturnPct(values, windowFlows) : null;
+  const mwrPct = cashFlowHistoryPresent ? computeMoneyWeightedReturnPct(values, windowFlows) : null;
   const periodReturnPct =
-    start.rawValue != null && end.rawValue != null && start.rawValue > 0
-      ? ((end.rawValue / start.rawValue) - 1) * 100
-      : Number.isFinite(start.portfolioPct) && Number.isFinite(end.portfolioPct)
-        ? ((1 + end.portfolioPct / 100) / (1 + start.portfolioPct / 100) - 1) * 100
-        : null;
+    twrPct != null
+      ? twrPct
+      : start.rawValue != null && end.rawValue != null && start.rawValue > 0
+        ? ((end.rawValue / start.rawValue) - 1) * 100
+        : Number.isFinite(start.portfolioPct) && Number.isFinite(end.portfolioPct)
+          ? ((1 + end.portfolioPct / 100) / (1 + start.portfolioPct / 100) - 1) * 100
+          : null;
+  const netFlows = windowFlows.reduce((sum, f) => sum + f.amount, 0);
   const dollarGain =
     start.rawValue != null && end.rawValue != null && Number.isFinite(start.rawValue) && Number.isFinite(end.rawValue)
-      ? end.rawValue - start.rawValue
+      ? end.rawValue - start.rawValue - (cashFlowHistoryPresent ? netFlows : 0)
       : null;
 
   const daily = dailyReturns(slice);
@@ -166,8 +181,8 @@ export function computePeriodSummaryStats(
   const winRatePct = daily.length > 0 ? (daily.filter((r) => r > 0).length / daily.length) * 100 : null;
 
   return {
-    twrPct: null,
-    mwrPct: null,
+    twrPct,
+    mwrPct,
     dollarGain,
     periodReturnPct,
     maxDrawdownPct: maxDrawdownPct(slice),

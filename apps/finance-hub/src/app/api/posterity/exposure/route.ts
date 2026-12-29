@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { EFFECTIVE_OPTION_DELTA_SQL, impliedPriceMapForSnapshot } from "@/lib/analytics/optionsExposure";
 import { getDb } from "@/lib/db";
 import { isPosterityAccountId, POSTERITY_ACCOUNT_IDS } from "@/lib/posterity";
+import { detectFlavorAccountNicknameConflicts, flavorAccountNicknameConflictMessage } from "@/lib/posterityIdentity";
+import { posteritySnapshotSummary } from "@/lib/posteritySnapshot";
 import { normalizeOptionUnderlying } from "@/lib/options/optionUnderlying";
 
 type ExposureRow = {
@@ -32,20 +34,24 @@ export async function GET(req: Request) {
     }
 
     const db = getDb();
-    const snap = db
-      .prepare(
-        `
-      SELECT hs.id AS snapshot_id
-      FROM holding_snapshots hs
-      WHERE hs.account_id = ?
-        AND hs.as_of = (SELECT MAX(hs2.as_of) FROM holding_snapshots hs2 WHERE hs2.account_id = hs.account_id)
-      LIMIT 1
-    `,
-      )
-      .get(accountId) as { snapshot_id: string } | undefined;
-
-    const snapshotId = snap?.snapshot_id ?? null;
-    if (!snapshotId) return NextResponse.json({ ok: true, accountId, snapshotId: null, exposure: [] satisfies ExposureRow[] });
+    const summary = posteritySnapshotSummary(db, accountId);
+    const identityConflicts = detectFlavorAccountNicknameConflicts(db);
+    const identityWarning = flavorAccountNicknameConflictMessage(identityConflicts);
+    const snapshotId = summary.snapshotId;
+    if (!snapshotId) {
+      return NextResponse.json({
+        ok: true,
+        accountId,
+        snapshotId: null,
+        asOf: null,
+        cashBalance: 0,
+        equityMarketValue: 0,
+        totalAccountValue: 0,
+        identityWarning,
+        identityConflicts,
+        exposure: [] satisfies ExposureRow[],
+      });
+    }
 
     const spot = db
       .prepare(
@@ -124,7 +130,18 @@ export async function GET(req: Request) {
       (a, b) => Math.abs(b.spotMarketValue + b.syntheticMarketValue) - Math.abs(a.spotMarketValue + a.syntheticMarketValue),
     );
 
-    return NextResponse.json({ ok: true, accountId, snapshotId, exposure });
+    return NextResponse.json({
+      ok: true,
+      accountId,
+      snapshotId,
+      asOf: summary.asOf,
+      cashBalance: summary.cashBalance,
+      equityMarketValue: summary.equityMarketValue,
+      totalAccountValue: summary.totalAccountValue,
+      identityWarning,
+      identityConflicts,
+      exposure,
+    });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return NextResponse.json({ ok: false, error: msg }, { status: 500 });

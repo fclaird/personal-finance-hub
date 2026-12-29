@@ -1,4 +1,5 @@
 import type { Row } from "@/app/components/PositionsGroupedTable";
+import { shareWeightedCost, type CostLot } from "@/lib/charts/costBasis";
 import { liveEquityMarkPx, type QuoteLike } from "@/lib/market/equityMarkPrice";
 
 export type { QuoteLike };
@@ -12,6 +13,19 @@ export type SymbolPageExposure = {
   netMv: number;
   /** Implied equity mark from held stock rows (sum MV / sum qty). */
   impliedEquityPx: number | null;
+};
+
+export type SymbolPageCostBasis = {
+  /** Share-weighted average purchase cost. Null when no lot has a stored basis. */
+  avgCost: number | null;
+  /** avgCost × shares that went into that average. */
+  costBasis: number | null;
+  sharesWithCost: number;
+};
+
+export type SymbolPageUnrealizedPnl = {
+  dollars: number | null;
+  pct: number | null;
 };
 
 function n0(v: number | null | undefined): number {
@@ -55,6 +69,43 @@ export function computeSymbolPageExposure(positions: Row[], quote: QuoteLike | n
     netMv: spotMv + synthMv,
     impliedEquityPx,
   };
+}
+
+/**
+ * Household weighted cost basis for the company page.
+ * Uses position `averagePrice` (purchase cost), never the snapshot mark (`impliedEquityPx`).
+ */
+export function computeSymbolPageCostBasis(
+  positions: ReadonlyArray<Pick<Row, "symbol" | "securityType" | "quantity" | "averagePrice">>,
+  symbol: string,
+): SymbolPageCostBasis {
+  const lots: CostLot[] = positions.map((row) => ({
+    symbol: row.symbol,
+    securityType: row.securityType,
+    quantity: row.quantity,
+    averagePrice: row.averagePrice ?? null,
+  }));
+  const basis = shareWeightedCost(symbol, lots);
+  if (!basis) return { avgCost: null, costBasis: null, sharesWithCost: 0 };
+  return {
+    avgCost: basis.price,
+    costBasis: basis.price * basis.shares,
+    sharesWithCost: basis.shares,
+  };
+}
+
+/** Unrealized gain/loss versus weighted cost, using the live last when available. */
+export function computeSymbolPageUnrealizedPnl(
+  last: number | null | undefined,
+  cost: SymbolPageCostBasis,
+  heldShares: number,
+): SymbolPageUnrealizedPnl {
+  if (cost.avgCost == null || last == null || !Number.isFinite(last) || !(heldShares > 0)) {
+    return { dollars: null, pct: null };
+  }
+  const dollars = (last - cost.avgCost) * heldShares;
+  const pct = cost.avgCost !== 0 ? ((last - cost.avgCost) / cost.avgCost) * 100 : null;
+  return { dollars, pct };
 }
 
 /** Spot equity row price/MV at the live quote when this page already has it. */

@@ -12,4 +12,12 @@ describe("Book Pattern Alert View Chart hide", () => {
     assert.equal(bookAlertCardVisibleForView(alert, hidden, { symbol: "PLTR", interval: "1d" }), false);
     assert.equal(bookAlertCardVisibleForView(alert, hidden, { symbol: "TSLA", interval: "1d" }), true);
   });
+
+  it("keeps a second alert on the same ticker hidden after View Chart, including another interval", () => {
+    const hidden = hideBookAlertCardForView(alert);
+    const weekly = { patternId: "PLTR|1wk|cup-handle:10:80", symbol: "PLTR", interval: "1wk" };
+    assert.equal(bookAlertCardVisibleForView(weekly, hidden, { symbol: "PLTR", interval: "1d" }), false);
+    assert.equal(bookAlertCardVisibleForView(weekly, hidden, { symbol: "PLTR", interval: "1wk" }), false);
+    assert.equal(bookAlertCardVisibleForView(weekly, hidden, { symbol: "TSLA", interval: "1wk" }), true);
+  });
 });

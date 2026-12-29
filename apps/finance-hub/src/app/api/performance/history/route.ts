@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { getGlanceAlignedPortfolioValueSeriesByBucket, resolvePerformanceTrackingBaselineYmd, filterSeriesFromBaseline, mergeMissingSnapshotDays, mainBookSnapshotRows, PERFORMANCE_BACKFILL_LOOKBACK_DAYS } from "@/lib/analytics/glanceAlignedPerformance";
 import { resolveViewScope } from "@/lib/viewScope";
 import { getDb } from "@/lib/db";
+import { cashFlowAdjustedPortfolioPct } from "@/lib/performance/cashFlowReturns";
+import { loadExternalCashFlows } from "@/lib/performance/cashFlowReturnsQuery";
 import { logError } from "@/lib/log";
 import { countBenchmarkPriceRows, ensureBenchmarkHistory, ensureYahooBenchmarkHistory } from "@/lib/market/benchmarks";
 import {
@@ -253,6 +255,15 @@ export async function GET(req: Request) {
       chart_data = chart_data.map((row, idx) => ({ ...row, seq_index: idx }));
     }
 
+    const cashFlowStart = chart_data[0]?.date ?? baselineYmd ?? "1970-01-01";
+    const cashFlowEnd = chart_data[chart_data.length - 1]?.date ?? cashFlowStart;
+    const loadedFlows = loadExternalCashFlows(db, flavor, cashFlowStart, cashFlowEnd);
+    if (loadedFlows.historyPresent && chart_data.length >= 2) {
+      const values = chart_data.map((row) => ({ date: row.date, value: row.raw_portfolio_value ?? 0 }));
+      const adjusted = cashFlowAdjustedPortfolioPct(values, loadedFlows.flows);
+      chart_data = chart_data.map((row, idx) => ({ ...row, portfolio: adjusted[idx] ?? row.portfolio }));
+    }
+
     if (chart_data.length === 0) {
       return NextResponse.json({
         ok: true,
@@ -272,6 +283,8 @@ export async function GET(req: Request) {
           benchmark_qqq_rows: qqqRows,
         },
         chart_data: [],
+        cash_flows: [],
+        cash_flow_history_present: false,
         total_return_pct: null,
         vs_spy: null,
         vs_qqq: null,
@@ -300,6 +313,8 @@ export async function GET(req: Request) {
           benchmark_qqq_rows: qqqRows,
         },
       chart_data,
+      cash_flows: loadedFlows.flows,
+      cash_flow_history_present: loadedFlows.historyPresent,
       total_return_pct,
       vs_spy,
       vs_qqq,

@@ -119,6 +119,8 @@ type HistoryChartRow = {
 type HistoryPayload = {
   ok: boolean;
   chart_data?: HistoryChartRow[];
+  cash_flows?: Array<{ date: string; amount: number }>;
+  cash_flow_history_present?: boolean;
   meta?: {
     tracking_start?: string | null;
     tracking_reset_forward?: boolean;
@@ -508,8 +510,14 @@ export function PerformancePageClient() {
   const primaryBenchmarkId = enabled.has("spy") ? "spy" : (activeOverlays[0]?.id ?? "spy");
   const primaryBenchmarkLabel = overlayCatalog.find((item) => item.id === primaryBenchmarkId)?.label ?? "SPY";
   const stats = useMemo(
-    () => computePeriodSummaryStats(rebased, primaryBenchmarkId),
-    [primaryBenchmarkId, rebased],
+    () =>
+      computePeriodSummaryStats(
+        rebased,
+        primaryBenchmarkId,
+        hist?.cash_flows ?? [],
+        hist?.cash_flow_history_present === true,
+      ),
+    [hist?.cash_flow_history_present, hist?.cash_flows, primaryBenchmarkId, rebased],
   );
   const dd = useMemo(() => drawdownSeries(rebased), [rebased]);
 
@@ -856,6 +864,7 @@ export function PerformancePageClient() {
         stats={stats}
         privacyMasked={privacy.masked}
         primaryBenchmarkLabel={primaryBenchmarkLabel}
+        cashFlowHistoryPresent={hist?.cash_flow_history_present === true}
       />
     </div>
   );

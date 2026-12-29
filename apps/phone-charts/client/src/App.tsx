@@ -205,19 +205,10 @@ export function App() {
     [unmutedAlerts, liveAlerts],
   );
   const [viewChartHide, setViewChartHide] = useState<{ patternId: string; symbol: string; interval: string } | null>(null);
-  const chartAlerts = useMemo(
-    () =>
-      phoneAlertsForSymbol(liveAlerts, symbol).filter(
-        (alert) =>
-          !(
-            viewChartHide &&
-            viewChartHide.patternId === alert.patternId &&
-            viewChartHide.symbol === (symbol ?? "").toUpperCase() &&
-            viewChartHide.interval === interval
-          ),
-      ),
-    [liveAlerts, symbol, interval, viewChartHide],
-  );
+  const chartAlerts = useMemo(() => {
+    if (viewChartHide && viewChartHide.symbol === (symbol ?? "").toUpperCase()) return [];
+    return phoneAlertsForSymbol(liveAlerts, symbol);
+  }, [liveAlerts, symbol, viewChartHide]);
   const alertFlash = useMemo(() => phoneAlertFlashBySymbol(liveAlerts), [liveAlerts]);
   const names = tab === "book" ? book.map((row) => row.symbol) : (snapshot?.watchlist ?? []);
 
@@ -333,16 +324,19 @@ export function App() {
     setPatternAlerts(body.alerts ?? []);
   }, []);
 
-  const refreshLiveData = useCallback(async () => {
+  const refreshLiveData = useCallback(async (): Promise<string | null> => {
     try {
       const response = await fetch("/api/snapshot", { cache: "no-store" });
       const body = (await response.json()) as SnapshotBody;
       applySnapshot(body);
+      setLiveGen((gen) => gen + 1);
+      return body.snapshot?.asOf ?? null;
     } catch {
       // Keep the last snapshot if the phone is offline.
+      setLiveGen((gen) => gen + 1);
+      return snapshot?.asOf ?? null;
     }
-    setLiveGen((gen) => gen + 1);
-  }, [applySnapshot]);
+  }, [applySnapshot, snapshot?.asOf]);
 
   const checkForNewBuild = useCallback(async () => {
     void navigator.serviceWorker?.getRegistration().then((registration) => registration?.update());
@@ -386,10 +380,10 @@ export function App() {
       const now = Date.now();
       if (!foregroundRefreshDue(lastForegroundAt.current, now)) return;
       lastForegroundAt.current = now;
-      await refreshLiveData();
-      void askSync(snapshot?.asOf);
+      const freshAsOf = await refreshLiveData();
+      void askSync(freshAsOf);
     })();
-  }, [askSync, checkForNewBuild, refreshLiveData, snapshot?.asOf]);
+  }, [askSync, checkForNewBuild, refreshLiveData]);
 
   useEffect(() => {
     function onVisible() {

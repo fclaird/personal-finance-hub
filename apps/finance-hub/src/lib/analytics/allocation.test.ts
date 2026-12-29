@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import Database from "better-sqlite3";
 
 import { bucketFromAccount } from "@/lib/accountBuckets";
+import { getConsolidatedAllocation } from "@/lib/analytics/allocation";
 import { classifyAsset } from "@/lib/analytics/assetClass";
 import { latestSnapshotIds } from "@/lib/holdings/latestSnapshots";
 import { POSITION_MARKET_VALUE_SQL } from "@/lib/holdings/positionMarketValue";
@@ -163,5 +164,73 @@ describe("allocation bucket splits", () => {
 
     assert.equal(classifyAsset(row.security_type, row.metadata_json), "fund");
     assert.equal(row.market_value, 12000);
+  });
+});
+
+describe("consolidated allocation cash and synthetic options", () => {
+  function seedBook(db: Database.Database) {
+    db.prepare(
+      `INSERT INTO institution_connections (id, type, display_name, status) VALUES ('c1', 'schwab', 'S', 'active')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO institution_connections (id, type, display_name, status) VALUES ('c_plaid', 'plaid', 'P', 'active')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO accounts (id, connection_id, name, account_bucket, type) VALUES ('schwab_tax', 'c1', 'Taxable', 'brokerage', 'brokerage')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO accounts (id, connection_id, name, account_bucket, type) VALUES ('plaid_brk', 'c_plaid', 'Plaid Brokerage', 'brokerage', 'brokerage')`,
+    ).run();
+    db.prepare(`INSERT INTO holding_snapshots (id, account_id, as_of) VALUES ('snap_s', 'schwab_tax', '2026-06-01')`).run();
+    db.prepare(`INSERT INTO holding_snapshots (id, account_id, as_of) VALUES ('snap_p', 'plaid_brk', '2026-06-01')`).run();
+    db.prepare(`INSERT INTO securities (id, symbol, name, security_type) VALUES ('sec_AAPL', 'AAPL', 'AAPL', 'equity')`).run();
+    db.prepare(
+      `INSERT INTO securities (id, symbol, name, security_type, underlying_security_id) VALUES ('sec_OPT', 'AAPL  261218C00200000', 'AAPL call', 'option', 'sec_AAPL')`,
+    ).run();
+    db.prepare(`INSERT INTO securities (id, symbol, name, security_type) VALUES ('sec_CASH', 'CASH', 'Cash', 'cash')`).run();
+    db.prepare(
+      `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES ('p_eq', 'snap_s', 'sec_AAPL', 10, 100, 1000)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES ('p_opt', 'snap_s', 'sec_OPT', 1, 2, 200)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES ('p_cash_s', 'snap_s', 'sec_CASH', 300, 1, 300)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES ('p_cash_p', 'snap_p', 'sec_CASH', 150, 1, 150)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO option_greeks (id, position_id, delta) VALUES ('g1', 'p_opt', 0.5)`,
+    ).run();
+  }
+
+  it("includes synced Schwab and Plaid brokerage cash in consolidated asset-class weights", () => {
+    const db = createTestDb();
+    seedBook(db);
+    const spot = getConsolidatedAllocation(false, "auto", undefined, "main", db);
+    const cash = spot.byAssetClass.find((b) => b.key === "cash");
+    assert.ok(cash, "cash bucket should be present");
+    assert.equal(cash.marketValue, 450);
+    assert.equal(spot.totalMarketValue, 1000 + 200 + 450);
+  });
+
+  it("does not double-count option marks when synthetic exposure is enabled", () => {
+    const db = createTestDb();
+    seedBook(db);
+    const marks = new Map([["AAPL", 100]]);
+    const synth = getConsolidatedAllocation(true, "auto", marks, "main", db);
+    const option = synth.byAssetClass.find((b) => b.key === "option");
+    const equity = synth.byAssetClass.find((b) => b.key === "equity");
+    const cash = synth.byAssetClass.find((b) => b.key === "cash");
+    assert.equal(option, undefined);
+    // 1 contract * 100 * 0.5 delta * $100 = $5,000 synthetic equity
+    assert.ok(equity);
+    assert.equal(equity.marketValue, 1000 + 5000);
+    assert.ok(cash);
+    assert.equal(cash.marketValue, 450);
+    assert.equal(synth.totalMarketValue, 1000 + 5000 + 450);
+    const inflatedIfDoubleCounted = 1000 + 200 + 5000 + 450;
+    assert.notEqual(synth.totalMarketValue, inflatedIfDoubleCounted);
   });
 });

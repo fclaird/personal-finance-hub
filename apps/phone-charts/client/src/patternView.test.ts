@@ -38,5 +38,7 @@ describe("phone pattern stepper", () => {
     const alert = { patternId: "PLTR|1d|ascending-triangle:10:80", symbol: "PLTR", interval: "1d" };
     const hidden = hideBookAlertCardForView(alert);
     assert.equal(bookAlertCardVisibleForView(alert, hidden, { symbol: "PLTR", interval: "1d" }), false);
+    const weekly = { patternId: "PLTR|1wk|cup-handle:1:2", symbol: "PLTR", interval: "1wk" };
+    assert.equal(bookAlertCardVisibleForView(weekly, hidden, { symbol: "PLTR", interval: "1d" }), false);
   });
 });

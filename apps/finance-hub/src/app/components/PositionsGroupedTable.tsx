@@ -19,6 +19,17 @@ import {
 } from "@/lib/positions/positionsColumnOrder";
 import { optionMarginRoiForRow } from "@/lib/options/optionMarginRoiDisplay";
 import { optionPositionTheta } from "@/lib/options/optionPositionTheta";
+import {
+  positionAnnualizedRoiPct,
+  positionCostBasis,
+  positionCostShare,
+  positionDayPnl,
+  positionMarginSecured,
+  positionRoiPct,
+  positionUnrealizedPnl,
+  positionUnrealizedPnlPct,
+  underlyingSpotPrice,
+} from "@/lib/positions/positionDisplay";
 import { posNegClass } from "@/lib/terminal/colors";
 
 export type Row = {
@@ -38,8 +49,10 @@ export type Row = {
   optionStrike: number | null;
   quantity: number;
   averagePrice?: number | null;
+  contractMultiplier?: number | null;
   price: number | null;
   marketValue: number | null;
+  schwabDayProfitLoss?: number | null;
   delta: number | null;
   gamma: number | null;
   theta: number | null;
@@ -73,8 +86,16 @@ export type PositionsTableColumnId = "account" | SortColumn;
 const SORT_COLUMN_LABEL: Record<SortColumn, string> = {
   symbol: POSITIONS_COLUMN_LABEL.symbol,
   quantity: POSITIONS_COLUMN_LABEL.quantity,
-  price: "Cost/share",
+  price: POSITIONS_COLUMN_LABEL.price,
+  costShare: POSITIONS_COLUMN_LABEL.costShare,
+  costBasis: POSITIONS_COLUMN_LABEL.costBasis,
+  unrealizedPnl: POSITIONS_COLUMN_LABEL.unrealizedPnl,
+  unrealizedPnlPct: POSITIONS_COLUMN_LABEL.unrealizedPnlPct,
+  dayPnl: POSITIONS_COLUMN_LABEL.dayPnl,
   marketValue: POSITIONS_COLUMN_LABEL.marketValue,
+  marginSecured: POSITIONS_COLUMN_LABEL.marginSecured,
+  roi: POSITIONS_COLUMN_LABEL.roi,
+  annualizedRoi: POSITIONS_COLUMN_LABEL.annualizedRoi,
   purchaseDate: POSITIONS_COLUMN_LABEL.purchaseDate,
   delta: POSITIONS_COLUMN_LABEL.delta,
   gamma: POSITIONS_COLUMN_LABEL.gamma,
@@ -110,8 +131,24 @@ function compareRows(a: Row, b: Row, col: SortColumn, asc: boolean): number {
     }
     case "price":
       return compareNullableNumber(a.price, b.price, asc);
+    case "costShare":
+      return compareNullableNumber(positionCostShare(a), positionCostShare(b), asc);
+    case "costBasis":
+      return compareNullableNumber(positionCostBasis(a), positionCostBasis(b), asc);
+    case "unrealizedPnl":
+      return compareNullableNumber(positionUnrealizedPnl(a), positionUnrealizedPnl(b), asc);
+    case "unrealizedPnlPct":
+      return compareNullableNumber(positionUnrealizedPnlPct(a), positionUnrealizedPnlPct(b), asc);
+    case "dayPnl":
+      return compareNullableNumber(positionDayPnl(a), positionDayPnl(b), asc);
     case "marketValue":
       return compareNullableNumber(a.marketValue, b.marketValue, asc);
+    case "marginSecured":
+      return compareNullableNumber(positionMarginSecured(a), positionMarginSecured(b), asc);
+    case "roi":
+      return compareNullableNumber(positionRoiPct(a), positionRoiPct(b), asc);
+    case "annualizedRoi":
+      return compareNullableNumber(positionAnnualizedRoiPct(a), positionAnnualizedRoiPct(b), asc);
     case "purchaseDate": {
       const av = a.purchaseDate ?? "";
       const bv = b.purchaseDate ?? "";
@@ -278,7 +315,46 @@ export function GroupedTable({
         );
       case "quantity":
       case "price":
+      case "costShare":
         return groupEmDashTd(colId);
+      case "costBasis": {
+        const total = g.rows.reduce((s, r) => s + (positionCostBasis(r) ?? 0), 0);
+        const hasAny = g.rows.some((r) => positionCostBasis(r) != null);
+        if (!hasAny) return groupEmDashTd(colId);
+        return (
+          <td key={colId} className="whitespace-nowrap py-2 pr-6 text-right tabular-nums font-semibold">
+            {usd2Masked(total, privacyMasked)}
+          </td>
+        );
+      }
+      case "unrealizedPnl": {
+        const total = g.rows.reduce((s, r) => s + (positionUnrealizedPnl(r) ?? 0), 0);
+        const hasAny = g.rows.some((r) => positionUnrealizedPnl(r) != null);
+        if (!hasAny) return groupEmDashTd(colId);
+        return (
+          <td
+            key={colId}
+            className={"whitespace-nowrap py-2 pr-6 text-right tabular-nums font-semibold " + posNegClass(total)}
+          >
+            {usd2Masked(total, privacyMasked)}
+          </td>
+        );
+      }
+      case "unrealizedPnlPct":
+        return groupEmDashTd(colId);
+      case "dayPnl": {
+        const total = g.rows.reduce((s, r) => s + (positionDayPnl(r) ?? 0), 0);
+        const hasAny = g.rows.some((r) => positionDayPnl(r) != null);
+        if (!hasAny) return groupEmDashTd(colId);
+        return (
+          <td
+            key={colId}
+            className={"whitespace-nowrap py-2 pr-6 text-right tabular-nums font-semibold " + posNegClass(total)}
+          >
+            {usd2Masked(total, privacyMasked)}
+          </td>
+        );
+      }
       case "marketValue":
         return (
           <td
@@ -385,6 +461,55 @@ export function GroupedTable({
             {r.price == null ? "-" : usd2Unmasked(r.price)}
           </td>
         );
+      case "costShare": {
+        const cost = positionCostShare(r);
+        return (
+          <td key={colId} className="whitespace-nowrap py-2 pr-6 text-right tabular-nums">
+            {cost == null ? "-" : usd2Unmasked(cost)}
+          </td>
+        );
+      }
+      case "costBasis": {
+        const basis = positionCostBasis(r);
+        return (
+          <td key={colId} className="whitespace-nowrap py-2 pr-6 text-right tabular-nums">
+            {basis == null ? "-" : usd2Masked(basis, privacyMasked)}
+          </td>
+        );
+      }
+      case "unrealizedPnl": {
+        const pnl = positionUnrealizedPnl(r);
+        return (
+          <td
+            key={colId}
+            className={"whitespace-nowrap py-2 pr-6 text-right tabular-nums " + (pnl == null ? "" : posNegClass(pnl))}
+          >
+            {pnl == null ? "-" : usd2Masked(pnl, privacyMasked)}
+          </td>
+        );
+      }
+      case "unrealizedPnlPct": {
+        const pct = positionUnrealizedPnlPct(r);
+        return (
+          <td
+            key={colId}
+            className={"whitespace-nowrap py-2 pr-6 text-right tabular-nums " + (pct == null ? "" : posNegClass(pct))}
+          >
+            {pct == null ? "-" : `${formatNum(pct, 2)}%`}
+          </td>
+        );
+      }
+      case "dayPnl": {
+        const day = positionDayPnl(r);
+        return (
+          <td
+            key={colId}
+            className={"whitespace-nowrap py-2 pr-6 text-right tabular-nums " + (day == null ? "" : posNegClass(day))}
+          >
+            {day == null ? "-" : usd2Masked(day, privacyMasked)}
+          </td>
+        );
+      }
       case "marketValue":
         return (
           <td
@@ -467,13 +592,13 @@ export function GroupedTable({
       case "intrinsic":
         return (
           <td key={colId} className="whitespace-nowrap py-2 pr-6 text-right tabular-nums text-zinc-800 dark:text-zinc-200">
-            {formatOptionIntExtPerShare(r.intrinsic, r.quantity, { mask: privacyMasked })}
+            {formatOptionIntExtPerShare(r.intrinsic, r.quantity, { mask: privacyMasked, multiplier: r.contractMultiplier })}
           </td>
         );
       case "extrinsic":
         return (
           <td key={colId} className="whitespace-nowrap py-2 pr-6 text-right tabular-nums text-zinc-800 dark:text-zinc-200">
-            {formatOptionIntExtPerShare(r.extrinsic, r.quantity, { mask: privacyMasked })}
+            {formatOptionIntExtPerShare(r.extrinsic, r.quantity, { mask: privacyMasked, multiplier: r.contractMultiplier })}
           </td>
         );
       default:
@@ -544,6 +669,28 @@ function groupSortValue(g: UnderlyingGroup, col: SortColumn): string | number {
       const qty = g.rows.filter((r) => r.securityType !== "option").reduce((s, r) => s + n0(r.quantity), 0);
       return qty ? g.spotMarketValue / qty : 0;
     }
+    case "costShare":
+    case "costBasis":
+      return g.rows.reduce((s, r) => s + (positionCostBasis(r) ?? 0), 0);
+    case "unrealizedPnl":
+      return g.rows.reduce((s, r) => s + (positionUnrealizedPnl(r) ?? 0), 0);
+    case "unrealizedPnlPct": {
+      const basis = g.rows.reduce((s, r) => s + (positionCostBasis(r) ?? 0), 0);
+      const pnl = g.rows.reduce((s, r) => s + (positionUnrealizedPnl(r) ?? 0), 0);
+      return basis ? (pnl / Math.abs(basis)) * 100 : 0;
+    }
+    case "dayPnl":
+      return g.rows.reduce((s, r) => s + (positionDayPnl(r) ?? 0), 0);
+    case "marginSecured":
+      return g.rows.reduce((s, r) => s + (positionMarginSecured(r) ?? 0), 0);
+    case "roi": {
+      const vals = g.rows.map((r) => positionRoiPct(r)).filter((v): v is number => v != null);
+      return vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : 0;
+    }
+    case "annualizedRoi": {
+      const vals = g.rows.map((r) => positionAnnualizedRoiPct(r)).filter((v): v is number => v != null);
+      return vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : 0;
+    }
     case "delta":
       return g.rows.filter((r) => r.securityType === "option").reduce((s, r) => s + n0(r.delta) * n0(r.quantity), 0);
     case "gamma":
@@ -580,23 +727,10 @@ export function computeUnderlyingGroups(
     by.get(k)!.push(r);
   }
 
-  // Spot price approximation (needed to compute option synthetic MV).
+  // Spot price for synthetic MV: live quote, then mark-to-market. Never manual purchase cost.
   const spotPx = new Map<string, number>();
   for (const [u, rows] of by.entries()) {
-    let qty = 0;
-    let mv = 0;
-    let bestPx: number | null = null;
-    for (const r of rows) {
-      if (r.securityType === "option") continue;
-      const q = n0(r.quantity);
-      const p = r.price;
-      const m = r.marketValue;
-      if (p != null && Number.isFinite(p) && p > 0) bestPx = p;
-      qty += q;
-      mv += n0(m);
-    }
-    const implied = qty !== 0 ? mv / qty : null;
-    const px = bestPx ?? implied ?? underPx.get(u);
+    const px = underlyingSpotPrice({ underlying: u, rows, underPx });
     if (px != null && Number.isFinite(px) && px > 0) spotPx.set(u, px);
   }
 
@@ -609,7 +743,7 @@ export function computeUnderlyingGroups(
     const px = spotPx.get(u) ?? 0;
     const syntheticMv = rows
       .filter((r) => r.securityType === "option")
-      .reduce((s, r) => s + n0(r.quantity) * 100 * n0(r.delta) * px, 0);
+      .reduce((s, r) => s + n0(r.quantity) * (r.contractMultiplier && r.contractMultiplier > 0 ? r.contractMultiplier : 100) * n0(r.delta) * px, 0);
 
     // Prefer true net from summed position market values (spot + options).
     // Fall back to synthetic proxy if option market values are missing.

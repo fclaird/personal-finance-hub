@@ -20,18 +20,19 @@ export function formatNum(n: number | null | undefined, digits: number): string 
 /**
  * Option intrinsic/extrinsic from the positions API (position totals in “premium dollars”).
  * Display in the **same scale as the option Price column**: dollars **per underlying share**
- * (`stored ÷ (100 × |contracts|)`), **no** `$`.
+ * (`stored ÷ (multiplier × |contracts|)`), **no** `$`.
  */
 export function formatOptionIntExtPerShare(
   value: number | null | undefined,
   quantity: number,
-  opts?: { mask?: boolean },
+  opts?: { mask?: boolean; multiplier?: number | null },
 ): string {
   if (opts?.mask) return maskUsd();
   const n = typeof value === "number" ? value : value == null ? null : Number(value);
   const c = Math.abs(quantity);
+  const mult = opts?.multiplier != null && Number.isFinite(opts.multiplier) && opts.multiplier > 0 ? opts.multiplier : 100;
   if (n == null || !Number.isFinite(n) || !c) return "—";
-  return formatNum(n / (100 * c), 2);
+  return formatNum(n / (mult * c), 2);
 }
 
 export function formatUsd2(v: number | null | undefined, opts?: { mask?: boolean }): string {

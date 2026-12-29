@@ -157,6 +157,10 @@ export default function PosterityPage() {
   const [posterityAccounts, setPosterityAccounts] = useState<
     Array<{ id: string; name: string; nickname: string | null }>
   >([]);
+  const [identityWarning, setIdentityWarning] = useState<string | null>(null);
+  const [cashBalance, setCashBalance] = useState<number | null>(null);
+  const [totalAccountValue, setTotalAccountValue] = useState<number | null>(null);
+  const [snapshotAsOf, setSnapshotAsOf] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
   const [category, setCategory] = useState<TaxonomyCategory>("sector");
@@ -165,10 +169,13 @@ export default function PosterityPage() {
     void (async () => {
       try {
         const accResp = await fetch("/api/posterity/accounts", { cache: "no-store" });
-        const accJson = await readApiJson<{ ok: boolean; accounts?: Array<{ id: string; name: string; nickname: string | null }> }>(
-          accResp,
-        );
+        const accJson = await readApiJson<{
+          ok: boolean;
+          accounts?: Array<{ id: string; name: string; nickname: string | null }>;
+          identityWarning?: string | null;
+        }>(accResp);
         if (accJson.ok && accJson.accounts?.length) setPosterityAccounts(accJson.accounts);
+        if (accJson.ok) setIdentityWarning(accJson.identityWarning ?? null);
       } catch {
         setPosterityAccounts([]);
       }
@@ -183,9 +190,21 @@ export default function PosterityPage() {
           fetch(`/api/posterity/positions?accountId=${encodeURIComponent(accountId)}`, { cache: "no-store" }),
           fetch(`/api/posterity/exposure?accountId=${encodeURIComponent(accountId)}`, { cache: "no-store" }),
         ]);
-        const posJson = await readApiJson<{ ok: boolean; positions?: PosterityPosition[]; error?: string }>(posResp);
+        const posJson = await readApiJson<{
+          ok: boolean;
+          positions?: PosterityPosition[];
+          error?: string;
+          cashBalance?: number;
+          totalAccountValue?: number;
+          asOf?: string | null;
+          identityWarning?: string | null;
+        }>(posResp);
         if (!posJson.ok) throw new Error(posJson.error ?? "Failed to load posterity positions");
         setPositions(posJson.positions ?? []);
+        setCashBalance(posJson.cashBalance ?? null);
+        setTotalAccountValue(posJson.totalAccountValue ?? null);
+        setSnapshotAsOf(posJson.asOf ?? null);
+        if (posJson.identityWarning) setIdentityWarning(posJson.identityWarning);
 
         const expJson = await readApiJson<{ ok: boolean; exposure?: ExposureRow[]; error?: string }>(expResp);
         if (!expJson.ok) throw new Error(expJson.error ?? "Failed to load posterity exposure");
@@ -344,11 +363,38 @@ export default function PosterityPage() {
           </div>
         </div>
 
+        {identityWarning ? (
+          <div className="mt-4 rounded-xl border border-amber-400 bg-amber-950/40 p-4 text-sm text-amber-100">
+            {identityWarning}
+          </div>
+        ) : null}
+
         {error ? (
           <div className="mt-4 rounded-xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
             {error}
           </div>
         ) : null}
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-zinc-400 bg-zinc-950 p-3">
+            <div className="text-xs font-medium text-zinc-300">Cash</div>
+            <div className="mt-1 text-sm font-semibold tabular-nums text-zinc-50">
+              {cashBalance == null ? "—" : usd2Masked(cashBalance, privacy.masked)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-zinc-400 bg-zinc-950 p-3">
+            <div className="text-xs font-medium text-zinc-300">Total account value</div>
+            <div className="mt-1 text-sm font-semibold tabular-nums text-zinc-50">
+              {totalAccountValue == null ? "—" : usd2Masked(totalAccountValue, privacy.masked)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-zinc-400 bg-zinc-950 p-3">
+            <div className="text-xs font-medium text-zinc-300">Snapshot as of</div>
+            <div className="mt-1 text-sm font-semibold tabular-nums text-zinc-50">
+              {snapshotAsOf ? formatDisplayDate(snapshotAsOf) : "—"}
+            </div>
+          </div>
+        </div>
               </>
             ),
           },
@@ -429,7 +475,10 @@ export default function PosterityPage() {
             title: "Positions (Posterity)",
             children: (
               <>
-        <p className="text-sm text-zinc-600 dark:text-zinc-400">Latest snapshot for the selected posterity account.</p>
+        <p className="text-sm text-zinc-600 dark:text-zinc-400">
+          Latest snapshot for the selected posterity account
+          {snapshotAsOf ? ` as of ${formatDisplayDate(snapshotAsOf)}` : ""}. Cash is included in the rows and totals.
+        </p>
 
         <div className="mt-4 overflow-x-auto rounded-xl ring-1 ring-zinc-300 dark:ring-white/20">
           <table className="w-full min-w-[36rem] border-collapse text-sm">

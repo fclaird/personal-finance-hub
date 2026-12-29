@@ -3,15 +3,21 @@ import test from "node:test";
 
 import type { Row } from "@/app/components/PositionsGroupedTable";
 
-import { computeSymbolPageExposure, symbolPageEquityRowMark } from "./symbolPageExposure";
+import {
+  computeSymbolPageCostBasis,
+  computeSymbolPageExposure,
+  computeSymbolPageUnrealizedPnl,
+  symbolPageEquityRowMark,
+} from "./symbolPageExposure";
 
-function stockRow(qty: number, price: number, marketValue: number): Row {
+function stockRow(qty: number, price: number, marketValue: number, averagePrice?: number): Row {
   return {
     positionId: "s1",
     accountName: "Acct",
     symbol: "RKLB",
     quantity: qty,
     price,
+    averagePrice: averagePrice ?? price,
     marketValue,
     securityType: "equity",
     effectiveUnderlyingSymbol: "RKLB",
@@ -64,4 +70,24 @@ test("symbolPageEquityRowMark overlays live quote on stock rows only", () => {
 
   const opt = symbolPageEquityRowMark(callRow(1, 1), { mark: null, last: 143.64, close: 35.5 });
   assert.equal(opt.price, 110.93);
+});
+
+test("company avg cost uses purchase basis, not snapshot mark, and unrealized P&L is non-zero", () => {
+  const positions = [stockRow(100, 50, 5000, 20), stockRow(50, 50, 2500, 30)];
+  positions[1]!.positionId = "s2";
+  const cost = computeSymbolPageCostBasis(positions, "RKLB");
+  assert.ok(cost.avgCost != null);
+  assert.ok(Math.abs(cost.avgCost - (100 * 20 + 50 * 30) / 150) < 1e-9);
+  assert.ok(cost.costBasis != null && Math.abs(cost.costBasis - 3500) < 1e-9);
+
+  const mark = 50;
+  const pnl = computeSymbolPageUnrealizedPnl(mark, cost, 150);
+  assert.ok(pnl.dollars != null && Math.abs(pnl.dollars - (50 - cost.avgCost!) * 150) < 1e-9);
+  assert.ok(pnl.dollars !== 0);
+  assert.ok(pnl.pct != null && Math.abs(pnl.pct - ((50 - cost.avgCost!) / cost.avgCost!) * 100) < 1e-9);
+
+  const exposure = computeSymbolPageExposure(positions, { mark: null, last: 50, close: 50 });
+  assert.ok(exposure.impliedEquityPx != null);
+  assert.ok(Math.abs(exposure.impliedEquityPx - 50) < 1e-9);
+  assert.notEqual(cost.avgCost, exposure.impliedEquityPx);
 });

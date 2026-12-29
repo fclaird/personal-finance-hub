@@ -1,3 +1,5 @@
+import type Database from "better-sqlite3";
+
 import { getDb } from "@/lib/db";
 import {
   getUnderlyingExposureRollup,
@@ -55,8 +57,8 @@ export function getConsolidatedAllocation(
   mode: DataMode = "auto",
   equityMarkMap?: Map<string, number>,
   flavor: FlavorId = "main",
+  db: Database.Database = getDb(),
 ): AllocationResult {
-  const db = getDb();
   const scope = latestSnapshotScopeForMode(mode);
   const snapshotIds = latestSnapshotIds(db, scope, flavor);
   if (snapshotIds.length === 0) return { totalMarketValue: 0, byAssetClass: [] };
@@ -70,7 +72,6 @@ export function getConsolidatedAllocation(
       JOIN accounts a ON a.id = hs.account_id
       JOIN securities s ON s.id = p.security_id
       WHERE p.snapshot_id IN (SELECT value FROM json_each(@snaps))
-        AND (s.security_type != 'cash' OR a.id LIKE 'manual_%')
     `,
     )
     .all({ snaps: JSON.stringify(snapshotIds) }) as Array<{
@@ -92,7 +93,7 @@ export function getConsolidatedAllocation(
 
   if (includeSynthetic) {
     // Add synthetic option delta exposure into equities bucket.
-    const exposures = getUnderlyingExposureRollup(mode, equityMarkMap, flavor);
+    const exposures = getUnderlyingExposureRollup(mode, equityMarkMap, flavor, db);
     const syntheticEquityMv = exposures.reduce((sum, e) => sum + e.syntheticMarketValue, 0);
     buckets.set("equity", (buckets.get("equity") ?? 0) + syntheticEquityMv);
   }
@@ -114,8 +115,8 @@ export function getAllocationByAccount(
   mode: DataMode = "auto",
   equityMarkMap?: Map<string, number>,
   flavor: FlavorId = "main",
+  db: Database.Database = getDb(),
 ): AllocationByAccountRow[] {
-  const db = getDb();
   const priceByUnderlying =
     includeSynthetic ? (equityMarkMap ?? portfolioImpliedEquityPriceMap(db, mode, flavor)) : undefined;
 
@@ -154,7 +155,6 @@ export function getAllocationByAccount(
       JOIN holding_snapshots hs ON hs.id = p.snapshot_id
       JOIN accounts a ON a.id = hs.account_id
       WHERE p.snapshot_id IN (SELECT value FROM json_each(@snaps))
-        AND (s.security_type != 'cash' OR a.id LIKE 'manual_%')
     `,
     )
     .all({ snaps: snapsJson }) as Array<{
@@ -245,8 +245,8 @@ export function getAllocationByBucket(
   mode: DataMode = "auto",
   equityMarkMap?: Map<string, number>,
   flavor: FlavorId = "main",
+  db: Database.Database = getDb(),
 ): AllocationBucketedResult {
-  const db = getDb();
   const priceByUnderlying =
     includeSynthetic ? (equityMarkMap ?? portfolioImpliedEquityPriceMap(db, mode, flavor)) : undefined;
   const scope = latestSnapshotScopeForMode(mode);
@@ -278,10 +278,9 @@ export function getAllocationByBucket(
         FROM positions p
         JOIN securities s ON s.id = p.security_id
         WHERE p.snapshot_id = @snapshot_id
-          AND (s.security_type != 'cash' OR @account_id LIKE 'manual_%')
       `,
       )
-      .all({ snapshot_id: s.snapshot_id, account_id: s.account_id }) as Array<{
+      .all({ snapshot_id: s.snapshot_id }) as Array<{
       security_type: string;
       market_value: number | null;
       metadata_json: string | null;
