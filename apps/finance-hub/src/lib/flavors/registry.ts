@@ -72,12 +72,12 @@ const MAIN_NAV: SidebarNavItem[] = [
   { href: "/dividends", label: "Dividends", group: "wealth" },
   { href: "/reports", label: "Realized gain/loss", prefix: "/reports", group: "wealth" },
   { href: "/real-estate", label: "Real Estate", group: "wealth" },
-  { href: "/posterity", label: "Posterity", group: "wealth" },
+  { href: "/posterity", label: "Family / Kids", group: "wealth" },
   { href: "/terminal/symbol", label: "Company", prefix: "/terminal/symbol", group: "research" },
   { href: "/compare", label: "Compare", group: "research" },
   { href: "/earnings", label: "Earnings", group: "research" },
   { href: SCREENER_HREF, label: SCREENER_NAME, group: "research" },
-  { href: "/connections", label: "Connections", group: "research" },
+  { href: "/connections", label: "Connections & Data Health", group: "research" },
 ];
 
 /** Reduced Aurora-style sidebar shared by dedicated single-account flavors. */
@@ -93,7 +93,7 @@ const DEDICATED_NAV: SidebarNavItem[] = [
   { href: "/terminal/symbol", label: "Company", prefix: "/terminal/symbol", group: "research" },
   { href: "/compare", label: "Compare", group: "research" },
   { href: SCREENER_HREF, label: SCREENER_NAME, group: "research" },
-  { href: "/connections", label: "Connections", group: "research" },
+  { href: "/connections", label: "Connections & Data Health", group: "research" },
 ];
 
 const DEDICATED_FEATURES: FlavorConfig["features"] = {

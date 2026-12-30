@@ -165,7 +165,19 @@ export function parsePhonePush(raw: unknown): PhonePush | null {
       if (price == null || !(price > 0)) return null;
       cost = { price };
     }
-    book.push({ symbol, bucket: row.bucket, lines, ...(share != null ? { share } : {}), ...(cost ? { cost } : {}) });
+    let netDelta: number | undefined;
+    if (row.netDelta != null) {
+      netDelta = num(row.netDelta) ?? undefined;
+      if (netDelta == null) return null;
+    }
+    book.push({
+      symbol,
+      bucket: row.bucket,
+      lines,
+      ...(share != null ? { share } : {}),
+      ...(cost ? { cost } : {}),
+      ...(netDelta != null ? { netDelta } : {}),
+    });
   }
 
   const watchlist: string[] = [];

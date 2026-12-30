@@ -24,6 +24,7 @@ export function SituationsPanel({
   forcedStatus,
   onCounts,
   onRows,
+  onLoaded,
   onPropose,
 }: {
   privacyMasked: boolean;
@@ -34,6 +35,7 @@ export function SituationsPanel({
   forcedStatus?: StatusFilter;
   onCounts?: (counts: SituationCounts) => void;
   onRows?: (rows: SituationView[]) => void;
+  onLoaded?: () => void;
   onPropose?: (fn: () => Promise<void>) => void;
 }) {
   const [rows, setRows] = useState<SituationView[]>([]);
@@ -46,6 +48,9 @@ export function SituationsPanel({
   const [userExpanded, setUserExpanded] = useState<Set<string>>(new Set());
   const [statusFilterState, setStatusFilter] = useState<StatusFilter>("all");
   const didAutoPropose = useRef(false);
+  const refreshAttempts = useRef(0);
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
   const lastLoadRebuilt = useRef<boolean | null>(null);
   const statusFilter = forcedStatus ?? statusFilterState;
 
@@ -58,11 +63,23 @@ export function SituationsPanel({
         ok: boolean;
         situations?: SituationView[];
         rebuilt?: boolean;
+        reason?: string;
         error?: string;
       };
       if (!json.ok) throw new Error(json.error ?? "Failed to load situations");
       lastLoadRebuilt.current = Boolean(json.rebuilt);
       setRows(json.situations ?? []);
+      if (
+        json.reason &&
+        json.reason !== "unchanged" &&
+        json.reason !== "forced" &&
+        refreshAttempts.current < 4
+      ) {
+        refreshAttempts.current += 1;
+        window.setTimeout(() => {
+          void load();
+        }, 1500);
+      }
       if (json.rebuilt) {
         setUpdatingLinks(true);
         window.setTimeout(() => setUpdatingLinks(false), 2500);
@@ -103,12 +120,14 @@ export function SituationsPanel({
   }, [rows, kindFilter]);
 
   useEffect(() => {
+    if (loading) return;
     onCounts?.({
       open: eligible.filter((r) => r.status === "open").length,
       closed: eligible.filter((r) => r.status === "closed").length,
     });
     onRows?.(eligible);
-  }, [eligible, onCounts, onRows]);
+    onLoadedRef.current?.();
+  }, [eligible, loading, onCounts, onRows]);
 
   async function propose() {
     setProposing(true);
@@ -229,7 +248,7 @@ export function SituationsPanel({
                 }
               >
                 {s}
-                {s === "open" ? ` ${openCount}` : s === "closed" ? ` ${closedCount}` : ""}
+                {loading ? "" : s === "open" ? ` ${openCount}` : s === "closed" ? ` ${closedCount}` : ""}
               </button>
             ))}
         {pending > 0 ? (
@@ -254,7 +273,12 @@ export function SituationsPanel({
         ) : null
       ) : (
       <div className="flex flex-col gap-3">
-        {filtered.map((r) => {
+        {loading ? (
+          <div className="rounded-xl border border-dashed border-zinc-300 p-4 text-center text-sm text-zinc-600 dark:border-white/20 dark:text-zinc-300">
+            Loading situations…
+          </div>
+        ) : null}
+        {loading ? null : filtered.map((r) => {
           const expanded = isExpanded(r);
           const heading = situationHeadingFigures(clumpPartialFills(r.members), { status: r.status });
           return (

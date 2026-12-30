@@ -445,7 +445,7 @@ export function AllocationWeightingChart({
                 height: split ? Math.max(280, 52 + barDataSorted.length * 40) : Math.max(440, 88 + barDataSorted.length * 44),
               }}
             >
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={280} initialDimension={{ width: 640, height: 440 }}>
                 <BarChart
                   layout="vertical"
                   data={barDataSorted}

@@ -28,6 +28,12 @@ type ReportMetrics = {
   plPct: number | null;
   plTitle?: string;
   realizedDollars: number | null;
+  realizedTaxableDollars?: number | null;
+  realizedShelteredDollars?: number | null;
+  realizedShortTermDollars?: number | null;
+  realizedLongTermDollars?: number | null;
+  washSaleCount?: number;
+  unrealizedTaxableLosses?: number | null;
   vsSpy: number | null;
   vsQqq: number | null;
 };
@@ -158,12 +164,16 @@ function ReportsPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const periodParam = searchParams.get("period");
-  const period: PeriodKind = PERIOD_KINDS.includes(periodParam as PeriodKind)
-    ? (periodParam as PeriodKind)
-    : "daily";
+  const taxYearParam = searchParams.get("taxYear");
+  const taxYear = taxYearParam && /^\d{4}$/.test(taxYearParam) ? taxYearParam : null;
+  const period: PeriodKind = taxYear
+    ? "ytd"
+    : PERIOD_KINDS.includes(periodParam as PeriodKind)
+      ? (periodParam as PeriodKind)
+      : "daily";
 
   const [data, setData] = useState<ReportPayload | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -172,7 +182,9 @@ function ReportsPageInner() {
     setError(null);
     void (async () => {
       try {
-        const resp = await fetch(`/api/reports?period=${encodeURIComponent(period)}`, { cache: "no-store" });
+        const qs = new URLSearchParams({ period });
+        if (taxYear) qs.set("taxYear", taxYear);
+        const resp = await fetch(`/api/reports?${qs.toString()}`, { cache: "no-store" });
         const json = (await resp.json()) as ReportPayload;
         if (!cancelled) {
           if (json.ok) setData(json);
@@ -187,7 +199,7 @@ function ReportsPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [period]);
+  }, [period, taxYear]);
 
   const metrics = data?.metrics;
   const trades = data?.trades ?? [];
@@ -203,18 +215,25 @@ function ReportsPageInner() {
     router.replace(`/reports?period=${next}`);
   }
 
+  function setTaxYear(year: string) {
+    router.replace(`/reports?period=ytd&taxYear=${encodeURIComponent(year)}`);
+  }
+
+  const currentYear = new Date().getFullYear();
+  const taxYears = [currentYear - 1, currentYear];
+
   return (
     <div className={PAGE_FRAME}>
       <EditablePageHeading pageId="reports" defaultTitle="Realized gain/loss" />
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {PERIOD_KINDS.map((p) => (
           <button
             key={p}
             type="button"
             onClick={() => setPeriod(p)}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-              period === p
+              period === p && !taxYear
                 ? "bg-teal-700 text-white dark:bg-teal-600"
                 : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
             }`}
@@ -222,6 +241,37 @@ function ReportsPageInner() {
             {PERIOD_LABELS[p]}
           </button>
         ))}
+        <label className="ml-2 text-sm text-zinc-600 dark:text-zinc-300">
+          Tax year
+          <select
+            className="ml-2 rounded-lg border border-zinc-400 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-400 dark:bg-zinc-950 dark:text-zinc-100"
+            style={{ colorScheme: "dark" }}
+            value={taxYear ?? ""}
+            onChange={(event) => {
+              if (event.target.value) setTaxYear(event.target.value);
+              else setPeriod("ytd");
+            }}
+          >
+            <option value="">Current window</option>
+            {taxYears.map((year) => (
+              <option key={year} value={String(year)}>
+                {year}
+              </option>
+            ))}
+          </select>
+        </label>
+        <a
+          href={`/api/reports?period=${encodeURIComponent(period)}${taxYear ? `&taxYear=${taxYear}` : ""}&format=csv`}
+          className="rounded-lg border border-zinc-400 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 dark:border-zinc-400 dark:bg-zinc-950 dark:text-zinc-100"
+        >
+          Export realized CSV
+        </a>
+        <Link
+          href="/reports/continuity"
+          className="rounded-lg border border-zinc-400 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 dark:border-zinc-400 dark:bg-zinc-950 dark:text-zinc-100"
+        >
+          Family continuity snapshot
+        </Link>
       </div>
 
       {error ? (
@@ -248,9 +298,14 @@ function ReportsPageInner() {
               className={posNegClass(metrics.plDollars ?? 0)}
             />
             <MetricCard
-              title="Realized"
-              value={usd2Masked(metrics.realizedDollars, privacy.masked)}
-              className={posNegClass(metrics.realizedDollars ?? 0)}
+              title="Taxable realized"
+              value={usd2Masked(metrics.realizedTaxableDollars ?? metrics.realizedDollars, privacy.masked)}
+              className={posNegClass(metrics.realizedTaxableDollars ?? metrics.realizedDollars ?? 0)}
+            />
+            <MetricCard
+              title="Tax-sheltered realized"
+              value={usd2Masked(metrics.realizedShelteredDollars ?? null, privacy.masked)}
+              className={posNegClass(metrics.realizedShelteredDollars ?? 0)}
             />
             <MetricCard
               title="vs SPY"
@@ -264,19 +319,47 @@ function ReportsPageInner() {
             />
           </div>
 
-          {period === "ytd" && metrics.realizedDollars != null ? (
-            <p className="text-sm text-zinc-600 dark:text-zinc-300">
-              Realized gains total:{" "}
-              <span className={`font-medium tabular-nums ${posNegClass(metrics.realizedDollars)}`}>
-                {usd2Masked(metrics.realizedDollars, privacy.masked)}
-              </span>
-              {trades.length > 0 ? (
-                <span className="text-zinc-500 dark:text-zinc-300">
-                  {" "}
-                  · {tradeCountLabel(trades.length)} · {winLossLabel(trades)}
-                </span>
-              ) : null}
-            </p>
+          {metrics ? (
+            <div className="rounded-xl border border-zinc-400 bg-white p-4 dark:border-zinc-400 dark:bg-zinc-900/60">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-200">
+                Short-term / long-term & wash sales
+              </h2>
+              <dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-sm">
+                <div>
+                  <dt className="text-zinc-500 dark:text-zinc-300">Taxable short-term</dt>
+                  <dd className={`font-semibold tabular-nums ${posNegClass(metrics.realizedShortTermDollars ?? 0)}`}>
+                    {usd2Masked(metrics.realizedShortTermDollars ?? null, privacy.masked)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-zinc-500 dark:text-zinc-300">Taxable long-term</dt>
+                  <dd className={`font-semibold tabular-nums ${posNegClass(metrics.realizedLongTermDollars ?? 0)}`}>
+                    {usd2Masked(metrics.realizedLongTermDollars ?? null, privacy.masked)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-zinc-500 dark:text-zinc-300">Unrealized taxable losses</dt>
+                  <dd className={`font-semibold tabular-nums ${posNegClass(metrics.unrealizedTaxableLosses ?? 0)}`}>
+                    {usd2Masked(metrics.unrealizedTaxableLosses ?? null, privacy.masked)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-zinc-500 dark:text-zinc-300">Wash-sale flags</dt>
+                  <dd className="font-semibold tabular-nums">{metrics.washSaleCount ?? 0}</dd>
+                </div>
+              </dl>
+              <p className="mt-3 text-sm text-zinc-600 dark:text-zinc-300">
+                Taxable realized {usd2Masked(metrics.realizedTaxableDollars ?? metrics.realizedDollars, privacy.masked)}
+                {" · "}
+                Tax-sheltered {usd2Masked(metrics.realizedShelteredDollars ?? null, privacy.masked)}
+                {trades.length > 0 ? (
+                  <span className="text-zinc-500 dark:text-zinc-300">
+                    {" "}
+                    · {tradeCountLabel(trades.length)} · {winLossLabel(trades)}
+                  </span>
+                ) : null}
+              </p>
+            </div>
           ) : null}
 
           {footnotes.length > 0 ? (

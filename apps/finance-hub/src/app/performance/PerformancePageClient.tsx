@@ -576,7 +576,7 @@ export function PerformancePageClient() {
                 </div>
               </div>
               <div>
-                <div className={PERF_LABEL}>Period return · {range}</div>
+                <div className={PERF_LABEL}>Value change · {range}</div>
                 <div className={"text-lg font-semibold tabular-nums " + posNegClass(periodReturn)}>
                   {periodDollars == null ? "—" : formatSignedUsd2(periodDollars, { mask: privacy.masked })}{" "}
                   {formatRangeReturn(periodReturn)}
@@ -865,6 +865,7 @@ export function PerformancePageClient() {
         privacyMasked={privacy.masked}
         primaryBenchmarkLabel={primaryBenchmarkLabel}
         cashFlowHistoryPresent={hist?.cash_flow_history_present === true}
+        valueChangePct={periodReturn}
       />
     </div>
   );

@@ -1120,7 +1120,7 @@ export function MarketGlanceCard({
           </div>
         ) : chartData.length >= 2 ? (
           <div className="h-full w-full min-w-0 overflow-hidden">
-            <ResponsiveContainer width="100%" height="100%" minWidth={64} minHeight={72}>
+            <ResponsiveContainer width="100%" height="100%" minWidth={64} minHeight={72} initialDimension={{ width: 240, height: 72 }}>
               <AreaChart data={plotData} margin={CHART_MARGIN}>
                 {useFixedTimeAxis ? (
                   <XAxis

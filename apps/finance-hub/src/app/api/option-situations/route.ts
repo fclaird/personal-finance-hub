@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { getDb } from "@/lib/db";
 import { logError } from "@/lib/log";
-import { ensureSituationsFresh } from "@/lib/situations/ensureSituationsFresh";
+import { ensureSituationsFresh, scheduleSituationsRefresh } from "@/lib/situations/ensureSituationsFresh";
 import { listSituations, situationsToCsv } from "@/lib/situations/persistSituations";
 import { resolveViewScope } from "@/lib/viewScope";
 
@@ -10,7 +10,7 @@ export async function GET(req: Request) {
   try {
     const { flavor } = await resolveViewScope();
     const db = getDb();
-    const fresh = ensureSituationsFresh(db);
+    const fresh = scheduleSituationsRefresh(db);
     const { searchParams } = new URL(req.url);
     const format = searchParams.get("format") ?? "json";
     const rows = listSituations(db, flavor);

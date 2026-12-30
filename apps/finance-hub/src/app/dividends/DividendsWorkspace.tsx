@@ -3,10 +3,10 @@
 import { PAGE_FRAME } from "@/app/components/pageFrame";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Bar,
+  BarChart,
   CartesianGrid,
-  ComposedChart,
   Legend,
-  Line,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -149,6 +149,19 @@ export function DividendsWorkspace() {
   );
 
   const [banner, setBanner] = useState<DividendBookBanner | null>(null);
+  const [posted, setPosted] = useState<{
+    taxableYtd: number;
+    shelteredYtd: number;
+    taxableTrailing12m: number;
+    shelteredTrailing12m: number;
+  } | null>(null);
+  const [taxIncome, setTaxIncome] = useState<{ taxableAnnual: number; shelteredAnnual: number } | null>(null);
+  const [assignmentWarnings, setAssignmentWarnings] = useState<
+    Array<{ symbol: string; underlying: string; nextExDate: string; extrinsic: number; dividendPerShare: number }>
+  >([]);
+  const [projection, setProjection] = useState<{
+    months: Array<{ month: string; taxable: number; sheltered: number }>;
+  } | null>(null);
   const [hasSchwabSnapshots, setHasSchwabSnapshots] = useState(false);
   const [tableRows, setTableRows] = useState<TableRow[]>([]);
   const [tableFooter, setTableFooter] = useState<TableFooter>({
@@ -182,12 +195,31 @@ export function DividendsWorkspace() {
       banner?: DividendBookBanner;
       hasSchwabSnapshots?: boolean;
       liveStartedAt?: string | null;
+      posted?: {
+        taxableYtd: number;
+        shelteredYtd: number;
+        taxableTrailing12m: number;
+        shelteredTrailing12m: number;
+      };
+      taxIncome?: { taxableAnnual: number; shelteredAnnual: number };
+      assignmentWarnings?: Array<{
+        symbol: string;
+        underlying: string;
+        nextExDate: string;
+        extrinsic: number;
+        dividendPerShare: number;
+      }>;
+      projection?: { months: Array<{ month: string; taxable: number; sheltered: number }> };
       error?: string;
     };
     if (!json.ok) throw new Error(json.error ?? "Failed to load book");
     setBanner(json.banner ?? null);
     setHasSchwabSnapshots(json.hasSchwabSnapshots ?? false);
     setLiveStartedAt(json.liveStartedAt ?? null);
+    setPosted(json.posted ?? null);
+    setTaxIncome(json.taxIncome ?? null);
+    setAssignmentWarnings(json.assignmentWarnings ?? []);
+    setProjection(json.projection ?? null);
   }, []);
 
   const loadTable = useCallback(async () => {
@@ -415,9 +447,9 @@ export function DividendsWorkspace() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Dividends</h1>
           <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-zinc-600 dark:text-zinc-400">
-            Dividend-centric view across all Schwab accounts: holdings from your latest Schwab sync, aggregated by
-            symbol. Use <span className="font-medium">Refresh live data</span> to fetch fundamentals, yields, and
-            categories from Schwab/Yahoo. For backtest and modeling, use the standalone Simulated Dividend Portfolio app.
+            Dividend and interest income across Schwab and manual accounts, including the Vanguard 529. Taxable joint
+            income is split from IRAs and 529s. Use <span className="font-medium">Refresh live data</span> to fetch
+            fundamentals, yields, and categories.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -472,7 +504,27 @@ export function DividendsWorkspace() {
               {banner.totalEquitySymbolCount} equity/fund total
             </p>
           </div>
-          <div className="mt-5 grid gap-4 sm:grid-cols-3">
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-zinc-400 bg-white p-4 dark:border-zinc-400 dark:bg-zinc-950">
+              <div className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-300">
+                Taxable run-rate
+              </div>
+              <div className="mt-2 text-2xl font-semibold tabular-nums">{usdMasked(taxIncome?.taxableAnnual ?? null, privacy.masked)}</div>
+              <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-300">
+                Posted YTD {usdMasked(posted?.taxableYtd ?? null, privacy.masked)} · T12M{" "}
+                {usdMasked(posted?.taxableTrailing12m ?? null, privacy.masked)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-zinc-400 bg-white p-4 dark:border-zinc-400 dark:bg-zinc-950">
+              <div className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-300">
+                Tax-sheltered run-rate
+              </div>
+              <div className="mt-2 text-2xl font-semibold tabular-nums">{usdMasked(taxIncome?.shelteredAnnual ?? null, privacy.masked)}</div>
+              <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-300">
+                Posted YTD {usdMasked(posted?.shelteredYtd ?? null, privacy.masked)} · T12M{" "}
+                {usdMasked(posted?.shelteredTrailing12m ?? null, privacy.masked)}
+              </p>
+            </div>
             <div className="rounded-xl border border-zinc-200 bg-white/60 p-4 dark:border-white/10 dark:bg-white/5">
               <div className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                 Dividend share of book
@@ -657,165 +709,33 @@ export function DividendsWorkspace() {
             ),
           },
           "live-chart": {
-            title: "Live forward chart",
+            title: "12-month projected income",
             bodyClassName: "p-6 sm:p-7",
             children: (
               <>
-        <p className="text-sm text-zinc-600 dark:text-zinc-400">
-          Daily NAV % for the aggregated dividend book across all Schwab accounts (one point per calendar day).
+        {assignmentWarnings.length > 0 ? (
+          <div className="mb-4 rounded-xl border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
+            Ex-dividend early-assignment risk:{" "}
+            {assignmentWarnings
+              .map((row) => `${row.underlying} short call (ex ${row.nextExDate})`)
+              .join(" · ")}
+          </div>
+        ) : null}
+        <p className="text-sm text-zinc-600 dark:text-zinc-300">
+          Forward run-rate split into Taxable vs Retirement / 529, spread evenly across the next 12 months.
         </p>
-
-        <div className="mt-3 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300">
-          Live tracking · single portfolio NAV % line rebased to first snapshot
-          {liveStartedAt ? (
-            <span className="mt-1 block text-xs opacity-90">
-              Live since {formatDisplayDate(liveStartedAt)}
-            </span>
-          ) : null}
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center gap-4 text-sm">
-          <label className="flex items-center gap-2 text-zinc-800 dark:text-white">
-            <input type="checkbox" checked={showSpy} onChange={(e) => setShowSpy(e.target.checked)} />
-            SPY
-          </label>
-          <label className="flex items-center gap-2" style={{ color: DM_CHART_QQQ }}>
-            <input type="checkbox" checked={showQqq} onChange={(e) => setShowQqq(e.target.checked)} />
-            QQQ
-          </label>
-          <span className="text-xs text-zinc-500 dark:text-zinc-400">Daily snapshots since live start</span>
-        </div>
-
-        {timelineFootnote ? <div className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">{timelineFootnote}</div> : null}
-        {timelineSpanSummary ? <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{timelineSpanSummary}</div> : null}
-
-        <div className="mt-4 flex min-h-[24rem] w-full min-w-0 flex-col">
-          {chartEmpty ? (
-            <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-600 dark:border-white/20 dark:text-zinc-400">
-              <p className="font-medium text-zinc-800 dark:text-zinc-200">No live tracking snapshots yet.</p>
-              <p className="mt-2 max-w-md">
-                Sync Schwab holdings, then use <span className="font-semibold">Refresh live data</span> to capture the first
-                daily NAV snapshot.
-              </p>
-            </div>
-          ) : (
-            <div className="h-96 w-full min-h-[24rem] flex-1">
-              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={320} debounce={50}>
-                <ComposedChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 16 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#a1a1aa" strokeOpacity={0.35} />
-                  <XAxis
-                    dataKey="monthEnd"
-                    tickFormatter={(v: string) => formatModeledChartMonthEndLabel(v, 1, true)}
-                    tick={{ fontSize: 10, fill: "#71717a" }}
-                    stroke="#a1a1aa"
-                    strokeOpacity={0.7}
-                    interval="preserveStartEnd"
-                    minTickGap={4}
-                  />
-                  <YAxis
-                    width={48}
-                    tickFormatter={(v) => `${Number(v).toFixed(0)}%`}
-                    stroke="#a1a1aa"
-                    strokeOpacity={0.7}
-                  />
-                  <Tooltip
-                    labelFormatter={(v) => (typeof v === "string" ? formatPeriodEndingLabel(v, true) : String(v))}
-                    content={({ active: tipActive, payload, label }) => {
-                      if (!tipActive || !payload?.length) return null;
-                      const row = payload[0]?.payload as (typeof chartData)[number] | undefined;
-                      if (!row) return null;
-                      const pct = (n: number | null | undefined) =>
-                        n != null && Number.isFinite(n) ? `${n.toFixed(2)}%` : "—";
-                      const usd = (n: number | null | undefined) => usdMasked(n ?? null, privacy.masked);
-                      return (
-                        <div className="max-w-xs rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs shadow-md dark:border-white/20 dark:bg-zinc-900">
-                          <div className="font-semibold text-zinc-900 dark:text-zinc-100">
-                            {typeof label === "string" ? formatPeriodEndingLabel(label, true) : String(label)}
-                          </div>
-                          <ul className="mt-1.5 space-y-1 tabular-nums">
-                            <li className="flex justify-between gap-4" style={{ color: DM_CHART_PORT }}>
-                              <span>Portfolio NAV</span>
-                              <span>
-                                {pct(row.port)} · {usd(row.navUsd)}
-                              </span>
-                            </li>
-                          </ul>
-                        </div>
-                      );
-                    }}
-                  />
-                  <Legend />
-                  <Line
-                    type="monotone"
-                    dataKey="port"
-                    name="Portfolio %"
-                    stroke={DM_CHART_PORT}
-                    dot={false}
-                    strokeWidth={2}
-                    connectNulls
-                  />
-                  {showSpy ? (
-                    <Line
-                      type="monotone"
-                      dataKey="spy"
-                      name="SPY %"
-                      stroke={DM_CHART_SPY}
-                      style={{ filter: "drop-shadow(0 0 1.5px rgba(0,0,0,0.75))" }}
-                      dot={false}
-                      strokeWidth={1.5}
-                      connectNulls
-                    />
-                  ) : null}
-                  {showQqq ? (
-                    <Line
-                      type="monotone"
-                      dataKey="qqq"
-                      name="QQQ %"
-                      stroke={DM_CHART_QQQ}
-                      dot={false}
-                      strokeWidth={1.5}
-                      connectNulls
-                    />
-                  ) : null}
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
-
-        <div className="mt-4 flex flex-col gap-3 text-sm text-zinc-700 dark:text-zinc-300 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-          <p>
-            <span className="font-medium">Total dividends received (live):</span>{" "}
-            {totalDividendsReceived != null ? usdMasked(totalDividendsReceived, privacy.masked) : "—"}
-          </p>
-          {chartAnnualized ? (
-            <div className="flex flex-col gap-1.5 sm:items-end">
-              <p>
-                <span className="font-medium">Annualized return:</span>{" "}
-                <span className="tabular-nums">{pctFmt(chartAnnualized.portfolio)}</span>
-              </p>
-              {showSpy || showQqq ? (
-                <p className="text-xs text-zinc-700 dark:text-zinc-300">
-                  {showSpy ? (
-                    <>
-                      <span className="font-medium text-zinc-800 dark:text-white">SPY</span>{" "}
-                      <span className="tabular-nums text-zinc-800 dark:text-white">{pctFmt(chartAnnualized.spy)}</span>
-                    </>
-                  ) : null}
-                  {showSpy && showQqq ? <span className="mx-1.5">·</span> : null}
-                  {showQqq ? (
-                    <>
-                      <span className="font-medium" style={{ color: DM_CHART_QQQ }}>
-                        QQQ
-                      </span>{" "}
-                      <span style={{ color: DM_CHART_QQQ }}>{pctFmt(chartAnnualized.qqq)}</span>
-                    </>
-                  ) : null}
-                  <span> (over {chartAnnualized.yearsElapsed.toFixed(2)} yr)</span>
-                </p>
-              ) : null}
-            </div>
-          ) : null}
+        <div className="mt-4 h-80 w-full min-w-0">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={280} initialDimension={{ width: 640, height: 320 }}>
+            <BarChart data={projection?.months ?? []}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#a1a1aa" strokeOpacity={0.35} />
+              <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#e4e4e7" }} />
+              <YAxis tick={{ fontSize: 11, fill: "#e4e4e7" }} />
+              <Tooltip />
+              <Legend />
+              <Bar dataKey="taxable" name="Taxable" fill="#34d399" />
+              <Bar dataKey="sheltered" name="Retirement / 529" fill="#22d3ee" />
+            </BarChart>
+          </ResponsiveContainer>
         </div>
               </>
             ),

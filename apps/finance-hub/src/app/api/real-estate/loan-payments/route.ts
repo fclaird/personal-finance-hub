@@ -30,7 +30,9 @@ export async function PATCH(req: Request) {
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   const id = typeof body?.id === "string" ? body.id.trim() : "";
   if (!id) return NextResponse.json({ ok: false, error: "id is required" }, { status: 400 });
-  const parsed = parsePaymentPayload({ ...(body ?? {}), propertyId: "re_crownsville" });
+  const propertyId = typeof body?.propertyId === "string" ? body.propertyId.trim() : "";
+  if (!propertyId) return NextResponse.json({ ok: false, error: "propertyId is required" }, { status: 400 });
+  const parsed = parsePaymentPayload({ ...(body ?? {}), propertyId });
   if ("error" in parsed) return NextResponse.json({ ok: false, error: parsed.error }, { status: 400 });
   const payment = parsed.payments[0];
   if (!payment) return NextResponse.json({ ok: false, error: "Payment fields are required" }, { status: 400 });

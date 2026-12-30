@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { DraggableTileLayout } from "@/app/components/DraggableTileLayout";
 import { EditablePageHeading } from "@/app/components/EditableHeading";
 import { FlavorPasswordDialog } from "@/app/components/FlavorPasswordDialog";
+import { AddManualAccountDialog } from "@/app/components/ManualAccountDialogs";
 import type { FlavorId } from "@/lib/flavor";
 import { getFlavorConfig } from "@/lib/flavors/registry";
 import { formatDisplayDateTime } from "@/lib/formatDate";
@@ -87,6 +88,14 @@ export default function ConnectionsPage({
   const [refreshingGreeks, setRefreshingGreeks] = useState(false);
   const [schwabStatus, setSchwabStatus] = useState<SchwabStatus | null>(null);
   const [checkingStatus, setCheckingStatus] = useState(false);
+  const [health, setHealth] = useState<{
+    freshness: Array<{ id: string; label: string; asOf: string | null; stale: boolean; detail: string }>;
+    accounts: Array<{ accountId: string; nickname: string; institution: string; lastSync: string | null; owningFlavor: string; bucket: string }>;
+  } | null>(null);
+  const [xStatus, setXStatus] = useState<{ configured?: boolean; connected?: boolean; error?: string } | null>(null);
+  const [plaidMessage, setPlaidMessage] = useState<string | null>(null);
+  const [manualAccounts, setManualAccounts] = useState<Array<{ id: string; name: string; nickname: string | null }>>([]);
+  const [addManualOpen, setAddManualOpen] = useState(false);
 
   const body = useMemo(() => {
     if (!result) return null;
@@ -166,6 +175,22 @@ export default function ConnectionsPage({
     const t = setTimeout(() => {
       void (async () => {
         void loadFlavor();
+        void fetch("/api/connections/health", { cache: "no-store" })
+          .then((resp) => resp.json())
+          .then((json: { ok?: boolean; freshness?: NonNullable<typeof health>["freshness"]; accounts?: NonNullable<typeof health>["accounts"] }) => {
+            if (json.ok) setHealth({ freshness: json.freshness ?? [], accounts: json.accounts ?? [] });
+          })
+          .catch(() => undefined);
+        void fetch("/api/x/status", { cache: "no-store" })
+          .then((resp) => resp.json())
+          .then((json: { ok?: boolean; configured?: boolean; connected?: boolean; error?: string }) => setXStatus(json))
+          .catch((e: unknown) => setXStatus({ error: e instanceof Error ? e.message : String(e) }));
+        void fetch("/api/accounts", { cache: "no-store" })
+          .then((resp) => resp.json())
+          .then((json: { accounts?: Array<{ id: string; name: string; nickname: string | null }> }) => {
+            setManualAccounts((json.accounts ?? []).filter((row) => row.id.startsWith("manual_")));
+          })
+          .catch(() => undefined);
         const status = await loadSchwabStatus();
         if (cancelled || !status.ok || !status.connected) return;
         await oncePerPageOpen("connections.schwab", async () => {
@@ -182,7 +207,9 @@ export default function ConnectionsPage({
   }, []);
 
   const showPlaid = flavor == null || flavorOptions.find((f) => f.id === flavor)?.features.plaid !== false;
-  const tileOrder = showPlaid ? (["flavor", "schwab", "plaid"] as const) : (["flavor", "schwab"] as const);
+  const tileOrder = showPlaid
+    ? (["flavor", "schwab", "health", "inventory", "manual", "x", "plaid"] as const)
+    : (["flavor", "schwab", "health", "inventory", "manual", "x"] as const);
 
   async function syncNow(force: boolean) {
     setSyncing(true);
@@ -254,10 +281,10 @@ export default function ConnectionsPage({
       />
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">
-          <EditablePageHeading pageId="connections" defaultTitle="Welcome" />
+          <EditablePageHeading pageId="connections" defaultTitle="Connections & Data Health" />
         </h1>
         <p className="mt-2 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
-          Choose a flavor, then connect Schwab. Tokens stay encrypted on this machine.
+          Choose a flavor, connect Schwab, and check holdings, transactions, greeks, FHFA, and manual-account freshness.
         </p>
       </div>
 
@@ -446,58 +473,168 @@ export default function ConnectionsPage({
               </>
             ),
           },
+          health: {
+            title: "Data freshness",
+            children: (
+              <ul className="space-y-2 text-sm">
+                {(health?.freshness ?? []).map((row) => (
+                  <li key={row.id} className="flex flex-wrap justify-between gap-2">
+                    <span>
+                      {row.label}
+                      {row.stale ? <span className="ml-2 text-amber-300">stale</span> : null}
+                    </span>
+                    <span className="text-zinc-500 dark:text-zinc-300">{row.asOf ?? row.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            ),
+          },
+          inventory: {
+            title: "Account inventory",
+            children: (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="text-[11px] uppercase text-zinc-500 dark:text-zinc-300">
+                    <tr>
+                      <th className="py-1 pr-3">Account</th>
+                      <th className="py-1 pr-3">Institution</th>
+                      <th className="py-1 pr-3">Flavor</th>
+                      <th className="py-1">Last sync</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(health?.accounts ?? []).map((row) => (
+                      <tr key={row.accountId} className="border-t border-zinc-200 dark:border-white/15">
+                        <td className="py-1.5 pr-3">{row.nickname}</td>
+                        <td className="py-1.5 pr-3">{row.institution}</td>
+                        <td className="py-1.5 pr-3">{row.owningFlavor}</td>
+                        <td className="py-1.5">{row.lastSync ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ),
+          },
+          manual: {
+            title: "Manual accounts",
+            children: (
+              <div className="space-y-2 text-sm">
+                <p className="text-zinc-600 dark:text-zinc-300">
+                  Manual accounts, including the Vanguard 529, are managed here. Positions still lists their holdings.
+                </p>
+                {manualAccounts.length === 0 ? <p>No manual accounts yet.</p> : null}
+                <ul className="space-y-1">
+                  {manualAccounts.map((row) => (
+                    <li key={row.id}>
+                      {row.nickname?.trim() || row.name} · {row.id}
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  className="rounded-full border border-zinc-400 px-3 py-1.5 text-sm dark:border-zinc-400"
+                  onClick={() => setAddManualOpen(true)}
+                >
+                  Add manual account
+                </button>
+                <AddManualAccountDialog
+                  open={addManualOpen}
+                  onClose={() => setAddManualOpen(false)}
+                  onSaved={() => {
+                    setAddManualOpen(false);
+                    void fetch("/api/accounts", { cache: "no-store" })
+                      .then((resp) => resp.json())
+                      .then((json: { accounts?: Array<{ id: string; name: string; nickname: string | null }> }) => {
+                        setManualAccounts((json.accounts ?? []).filter((row) => row.id.startsWith("manual_")));
+                      })
+                      .catch(() => undefined);
+                  }}
+                />
+              </div>
+            ),
+          },
+          x: {
+            title: "X OAuth",
+            children: (
+              <div className="text-sm">
+                {xStatus?.error ? (
+                  <p className="text-red-700 dark:text-red-300">{xStatus.error}</p>
+                ) : xStatus?.connected ? (
+                  <p>X is connected.</p>
+                ) : xStatus?.configured ? (
+                  <p>
+                    X is configured but not connected.{" "}
+                    <a href="/api/x/oauth/start" className="underline">
+                      Connect X
+                    </a>
+                  </p>
+                ) : (
+                  <p>X OAuth is not configured on this machine.</p>
+                )}
+              </div>
+            ),
+          },
           ...(showPlaid
             ? {
                 plaid: {
-                  title: "Plaid (later)",
+                  title: "Plaid",
                   children: (
                     <>
                       <div className="text-sm text-zinc-600 dark:text-zinc-400">
-                        We’ll add Plaid as an alternate ingestion path (and for Vanguard 529 later).
+                        Optional Plaid ingestion. Errors stay on this card.
                       </div>
+                      {plaidMessage ? <p className="mt-2 text-sm">{plaidMessage}</p> : null}
                       <div className="mt-4 flex flex-wrap items-center gap-3">
                         <button
                           type="button"
                           className="rounded-full border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-900 shadow-sm hover:bg-zinc-50 dark:border-white/20 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-white/5"
                           onClick={async () => {
-                            const ensurePlaid = () =>
-                              new Promise<void>((resolve, reject) => {
-                                if (window.Plaid) return resolve();
-                                const s = document.createElement("script");
-                                s.src = "https://cdn.plaid.com/link/v2/stable/link-initialize.js";
-                                s.async = true;
-                                s.onload = () => resolve();
-                                s.onerror = () => reject(new Error("Failed to load Plaid Link script"));
-                                document.head.appendChild(s);
-                              });
-
-                            await ensurePlaid();
-                            const ltResp = await fetch("/api/plaid/link-token", { method: "POST" });
-                            const raw = await ltResp.text().catch(() => "");
-                            let ltJson: { ok: boolean; link_token?: string; error?: string };
+                            setPlaidMessage(null);
                             try {
-                              ltJson = raw ? (JSON.parse(raw) as typeof ltJson) : { ok: false, error: "Empty response" };
-                            } catch {
-                              throw new Error(
-                                `Plaid link token failed (${ltResp.status}): ${raw?.slice(0, 280) || "non-JSON body"}`,
-                              );
-                            }
-                            if (!ltJson.ok || !ltJson.link_token) {
-                              throw new Error(ltJson.error ?? `Failed to create link token (${ltResp.status})`);
-                            }
-
-                            const handler = window.Plaid?.create({
-                              token: ltJson.link_token,
-                              onSuccess: async (public_token: string) => {
-                                await fetch("/api/plaid/exchange", {
-                                  method: "POST",
-                                  headers: { "Content-Type": "application/json" },
-                                  body: JSON.stringify({ public_token }),
+                              const ensurePlaid = () =>
+                                new Promise<void>((resolve, reject) => {
+                                  if (window.Plaid) return resolve();
+                                  const s = document.createElement("script");
+                                  s.src = "https://cdn.plaid.com/link/v2/stable/link-initialize.js";
+                                  s.async = true;
+                                  s.onload = () => resolve();
+                                  s.onerror = () => reject(new Error("Failed to load Plaid Link script"));
+                                  document.head.appendChild(s);
                                 });
-                              },
-                            });
-                            if (!handler) throw new Error("Plaid Link is not available");
-                            handler.open();
+
+                              await ensurePlaid();
+                              const ltResp = await fetch("/api/plaid/link-token", { method: "POST" });
+                              const raw = await ltResp.text().catch(() => "");
+                              let ltJson: { ok: boolean; link_token?: string; error?: string };
+                              try {
+                                ltJson = raw ? (JSON.parse(raw) as typeof ltJson) : { ok: false, error: "Empty response" };
+                              } catch {
+                                throw new Error(
+                                  `Plaid link token failed (${ltResp.status}): ${raw?.slice(0, 280) || "non-JSON body"}`,
+                                );
+                              }
+                              if (!ltJson.ok || !ltJson.link_token) {
+                                throw new Error(ltJson.error ?? `Failed to create link token (${ltResp.status})`);
+                              }
+
+                              const handler = window.Plaid?.create({
+                                token: ltJson.link_token,
+                                onSuccess: async (public_token: string) => {
+                                  const ex = await fetch("/api/plaid/exchange", {
+                                    method: "POST",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({ public_token }),
+                                  });
+                                  const body = (await ex.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+                                  setPlaidMessage(body?.ok ? "Plaid connected." : body?.error ?? "Plaid exchange failed");
+                                },
+                              });
+                              if (!handler) throw new Error("Plaid Link is not available");
+                              handler.open();
+                            } catch (e) {
+                              setPlaidMessage(e instanceof Error ? e.message : String(e));
+                            }
                           }}
                         >
                           Connect Plaid
@@ -506,7 +643,14 @@ export default function ConnectionsPage({
                           type="button"
                           className="rounded-full border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-900 shadow-sm hover:bg-zinc-50 dark:border-white/20 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-white/5"
                           onClick={async () => {
-                            await fetch("/api/plaid/sync", { method: "POST" });
+                            setPlaidMessage(null);
+                            try {
+                              const resp = await fetch("/api/plaid/sync", { method: "POST" });
+                              const json = (await resp.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+                              setPlaidMessage(json?.ok ? "Plaid holdings synced." : json?.error ?? `Plaid sync failed (${resp.status})`);
+                            } catch (e) {
+                              setPlaidMessage(e instanceof Error ? e.message : String(e));
+                            }
                           }}
                         >
                           Sync Plaid holdings

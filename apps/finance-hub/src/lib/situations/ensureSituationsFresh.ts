@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 
-import { rebuildAutoSituations } from "@/lib/situations/persistSituations";
+import { rebuildAutoSituations, rebuildAutoSituationsCooperative } from "@/lib/situations/persistSituations";
 
 /** Safety refresh even if fingerprint looks unchanged (wipes, clock skew, etc.). */
 export const SITUATIONS_FRESH_MAX_AGE_MS = 6 * 60 * 60 * 1000;
@@ -141,6 +141,31 @@ export function ensureSituationsFresh(
   } finally {
     rebuilding = false;
   }
+}
+
+/**
+ * GET path: never block the response on a rebuild. Serve the stored book and
+ * refresh links in the background when the fingerprint or age says so.
+ */
+export function scheduleSituationsRefresh(db: Database.Database): EnsureSituationsFreshResult {
+  const fingerprint = brokerOptionFillsFingerprint(db);
+  if (rebuilding) return { rebuilt: false, reason: "concurrent", fingerprint };
+  const check = situationsRebuildNeeded(db, fingerprint);
+  if (!check.needed) return { rebuilt: false, reason: "unchanged", fingerprint };
+  rebuilding = true;
+  setImmediate(() => {
+    void rebuildAutoSituationsCooperative(db)
+      .then(() => {
+        recordSituationsLinkFingerprint(db, fingerprint);
+      })
+      .catch(() => {
+        /* next GET or POST can retry */
+      })
+      .finally(() => {
+        rebuilding = false;
+      });
+  });
+  return { rebuilt: false, reason: check.reason, fingerprint };
 }
 
 /** Test helper — reset process mutex between cases. */

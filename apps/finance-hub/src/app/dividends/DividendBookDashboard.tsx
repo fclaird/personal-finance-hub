@@ -510,7 +510,7 @@ export function DividendBookDashboard({ dashboard, masked }: Props) {
                 No dividend cashflows matched these tickers yet.
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height="100%" minHeight={200}>
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={200} initialDimension={{ width: 480, height: 224 }}>
                 <LineChart data={cumData} margin={{ left: 4, right: 8, top: 8, bottom: 0 }}>
                   <XAxis
                     dataKey="month"
@@ -556,7 +556,7 @@ export function DividendBookDashboard({ dashboard, masked }: Props) {
             {d.sectorBreakdown.length === 0 ? (
               <div className="flex h-full items-center justify-center text-sm text-zinc-400">No sector data.</div>
             ) : (
-              <ResponsiveContainer width="100%" height="100%" minHeight={200}>
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={200} initialDimension={{ width: 480, height: 224 }}>
                 <PieChart>
                   <Pie
                     data={d.sectorBreakdown}
@@ -631,7 +631,7 @@ export function DividendBookDashboard({ dashboard, masked }: Props) {
           {treemapData.length === 0 ? (
             <div className="flex h-full items-center justify-center text-sm text-zinc-400">No market values to chart.</div>
           ) : (
-            <ResponsiveContainer width="100%" height="100%" minHeight={260}>
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={260} initialDimension={{ width: 640, height: 288 }}>
               <Treemap
                 data={treemapData}
                 dataKey="size"

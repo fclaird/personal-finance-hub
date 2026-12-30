@@ -172,6 +172,54 @@ export function upsertValuations(db: Database.Database, readings: ValuationWrite
   return ids;
 }
 
+export function deleteValuation(db: Database.Database, id: string, now = new Date()): void {
+  const row = db.prepare(`SELECT property_id AS propertyId FROM real_estate_valuations WHERE id = ?`).get(id) as
+    | { propertyId: string }
+    | undefined;
+  if (!row) throw new Error("Reading not found");
+  db.prepare(`DELETE FROM real_estate_valuations WHERE id = ?`).run(id);
+  recomputeProperty(db, row.propertyId, currentMonth(now), now.toISOString());
+}
+
+export function updateValuation(
+  db: Database.Database,
+  id: string,
+  patch: Partial<Pick<ValuationWrite, "asOf" | "valueUsd" | "lowUsd" | "highUsd" | "sourceUrl" | "notes">>,
+  now = new Date(),
+): void {
+  const row = db
+    .prepare(
+      `SELECT property_id AS propertyId, as_of AS asOf, value_usd AS valueUsd, low_usd AS lowUsd, high_usd AS highUsd,
+              source_url AS sourceUrl, notes FROM real_estate_valuations WHERE id = ?`,
+    )
+    .get(id) as
+    | {
+        propertyId: string;
+        asOf: string;
+        valueUsd: number;
+        lowUsd: number | null;
+        highUsd: number | null;
+        sourceUrl: string | null;
+        notes: string | null;
+      }
+    | undefined;
+  if (!row) throw new Error("Reading not found");
+  db.prepare(
+    `UPDATE real_estate_valuations
+     SET as_of = @asOf, value_usd = @valueUsd, low_usd = @lowUsd, high_usd = @highUsd, source_url = @sourceUrl, notes = @notes
+     WHERE id = @id`,
+  ).run({
+    id,
+    asOf: patch.asOf ?? row.asOf,
+    valueUsd: patch.valueUsd ?? row.valueUsd,
+    lowUsd: patch.lowUsd === undefined ? row.lowUsd : patch.lowUsd,
+    highUsd: patch.highUsd === undefined ? row.highUsd : patch.highUsd,
+    sourceUrl: patch.sourceUrl === undefined ? row.sourceUrl : patch.sourceUrl,
+    notes: patch.notes === undefined ? row.notes : patch.notes,
+  });
+  recomputeProperty(db, row.propertyId, currentMonth(now), now.toISOString());
+}
+
 export function recomputeProperty(db: Database.Database, propertyId: string, throughMonth: string, computedAt: string): void {
   const property = db.prepare(`SELECT hpi_place_id AS hpiPlaceId FROM real_estate_properties WHERE id = ?`).get(propertyId) as
     | { hpiPlaceId: string }
@@ -683,6 +731,10 @@ export type DashboardProperty = {
   readings: DashboardReading[];
   series: Array<OfficialMonth & { loanBalance: number; equity: number }>;
   officialValue: number | null;
+  estimatedValue: number | null;
+  valueIsEstimate: boolean;
+  ltvPct: number | null;
+  monthlyCarryingCost: number | null;
   loanBalance: number;
 };
 
@@ -788,6 +840,14 @@ export function loadDashboard(db: Database.Database, investable: number, through
       .filter((point) => point.asOf <= asOf)
       .sort((a, b) => a.asOf.localeCompare(b.asOf))
       .at(-1);
+    const latestReading = [...readings].sort((a, b) => a.asOf.localeCompare(b.asOf)).at(-1);
+    const estimatedValue = official?.valueUsd ?? latestReading?.valueUsd ?? purchase?.valueUsd ?? null;
+    const loanBalanceNow = mortgage?.ready ? mortgage.balanceUsd : latestBalance(balances, asOf);
+    const valueForLtv = official?.valueUsd ?? estimatedValue;
+    const ltvPct =
+      valueForLtv != null && valueForLtv > 0 ? Math.round((loanBalanceNow / valueForLtv) * 1000) / 10 : null;
+    const monthlyCarryingCost =
+      (loanRow?.monthlyPayment ?? 0) + (loanRow?.monthlyEscrow ?? 0) + (loanRow?.extraPrincipal ?? 0) || null;
     const hpiLatest = db
       .prepare(`SELECT MAX(period) AS period FROM hpi_observations WHERE series_id = ?`)
       .get(hpiSeriesId(property.hpiPlaceId)) as { period: string | null };
@@ -829,7 +889,11 @@ export function loadDashboard(db: Database.Database, investable: number, through
       readings,
       series,
       officialValue: official?.valueUsd ?? null,
-      loanBalance: mortgage?.ready ? mortgage.balanceUsd : latestBalance(balances, asOf),
+      estimatedValue,
+      valueIsEstimate: official?.valueUsd == null && estimatedValue != null,
+      ltvPct,
+      monthlyCarryingCost: monthlyCarryingCost && monthlyCarryingCost > 0 ? monthlyCarryingCost : null,
+      loanBalance: loanBalanceNow,
     };
   });
 
@@ -837,7 +901,11 @@ export function loadDashboard(db: Database.Database, investable: number, through
   return {
     netWorth: composeNetWorth(
       investable,
-      built.map((property) => ({ officialValue: property.officialValue, loanBalance: property.loanBalance })),
+      built.map((property) => ({
+        officialValue: property.officialValue,
+        estimatedValue: property.estimatedValue,
+        loanBalance: property.loanBalance,
+      })),
     ),
     properties: built,
     hpiFetchedAt: fetched.fetchedAt,

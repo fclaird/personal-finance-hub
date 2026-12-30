@@ -264,6 +264,22 @@ export default function TerminalPage() {
     updatedAt: string | null;
   } | null>(null);
   const [clockTick, setClockTick] = useState(() => Date.now());
+  const [householdStrip, setHouseholdStrip] = useState<{
+    brokerage: number;
+    retirement: number;
+    plan529: number;
+    cash: number;
+    realEstateEquity: number | null;
+    realEstateEstimated: boolean;
+    mortgage: number;
+    netWorth: number | null;
+    liquidCash: number;
+    todayMove: number | null;
+  } | null>(null);
+  const [bookCatalysts, setBookCatalysts] = useState<
+    Array<{ symbol: string; earningsDate: string; timeOfDay: string | null; daysOut: number }>
+  >([]);
+  const positionsLoadedRef = useRef(false);
 
   const watchlistPrimed = useRef(false);
   const bootstrapInflightRef = useRef<Promise<void> | null>(null);
@@ -727,13 +743,15 @@ export default function TerminalPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const posResp = await fetch("/api/positions", { cache: "no-store" });
-        const posJson = await terminalFetchJson<{ ok: boolean; nonIndividualSecuritySymbols?: string[] }>(
-          posResp,
-          "positions",
-        );
-        if (posJson.ok) {
-          setNonIndividualSymbols(new Set((posJson.nonIndividualSecuritySymbols ?? []).map((s) => s.toUpperCase())));
+        const resp = await fetch("/api/household/summary", { cache: "no-store" });
+        const json = (await resp.json()) as {
+          ok: boolean;
+          strip?: typeof householdStrip;
+          catalysts?: typeof bookCatalysts;
+        };
+        if (json.ok) {
+          setHouseholdStrip(json.strip ?? null);
+          setBookCatalysts(json.catalysts ?? []);
         }
       } catch {
         // ignore
@@ -776,6 +794,7 @@ export default function TerminalPage() {
       void (async () => {
         try {
           const posResp = await fetch("/api/positions", { cache: "no-store" });
+          positionsLoadedRef.current = true;
           const posJson = await terminalFetchJson<{
             ok: boolean;
             positions?: Array<{
@@ -1112,10 +1131,67 @@ export default function TerminalPage() {
         <div className="rounded-xl bg-red-50 p-3 text-sm text-red-900 dark:bg-red-950/30 dark:text-red-200">{error}</div>
       ) : null}
 
+      {householdStrip ? (
+        <div className="grid gap-3 rounded-xl border border-zinc-400 bg-zinc-950 p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-300">Household net worth</div>
+            <div className="mt-1 text-xl font-semibold tabular-nums text-zinc-50">
+              {formatUsd2(householdStrip.netWorth, { mask: privacy.masked })}
+              {householdStrip.realEstateEstimated ? <span className="ml-2 text-xs">est.</span> : null}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-300">Brokerage / IRA / 529</div>
+            <div className="mt-1 text-sm tabular-nums text-zinc-100">
+              {formatUsd2(householdStrip.brokerage, { mask: privacy.masked })} ·{" "}
+              {formatUsd2(householdStrip.retirement, { mask: privacy.masked })} ·{" "}
+              {formatUsd2(householdStrip.plan529, { mask: privacy.masked })}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-300">Cash / real estate equity</div>
+            <div className="mt-1 text-sm tabular-nums text-zinc-100">
+              {formatUsd2(householdStrip.liquidCash, { mask: privacy.masked })} ·{" "}
+              {formatUsd2(householdStrip.realEstateEquity, { mask: privacy.masked })}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-300">Today / mortgage</div>
+            <div className="mt-1 text-sm tabular-nums text-zinc-100">
+              {householdStrip.todayMove == null ? "—" : formatUsd2(householdStrip.todayMove, { mask: privacy.masked })} ·{" "}
+              {formatUsd2(householdStrip.mortgage, { mask: privacy.masked })}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <DraggableTileLayout
-        storageKey="fh.terminal.tiles.v1"
-        defaultOrder={["quick-glance", "futures", "watchlist"]}
+        storageKey="fh.terminal.tiles.v2"
+        defaultOrder={["option-risk", "catalysts", "quick-glance", "futures", "watchlist"]}
         tiles={{
+          "option-risk": {
+            title: "Option risk",
+            children: <OptionRiskPanel pollMs={30_000} />,
+          },
+          catalysts: {
+            title: "Book catalysts (7–14 days)",
+            children:
+              bookCatalysts.length === 0 ? (
+                <p className="text-sm text-zinc-500 dark:text-zinc-300">No household earnings in the next 14 days.</p>
+              ) : (
+                <ul className="flex flex-wrap gap-2">
+                  {bookCatalysts.map((row) => (
+                    <li
+                      key={`${row.symbol}-${row.earningsDate}`}
+                      className="rounded-full border border-zinc-400 bg-zinc-950 px-3 py-1 text-xs text-zinc-100"
+                    >
+                      {row.symbol} · {row.earningsDate}
+                      {row.timeOfDay ? ` · ${row.timeOfDay.toUpperCase()}` : ""} · {row.daysOut}d
+                    </li>
+                  ))}
+                </ul>
+              ),
+          },
           "quick-glance": {
             title: "Quick glance (today)",
             children: <UsMarketsPanel usMarkets={usMarkets} />,
@@ -1153,7 +1229,7 @@ export default function TerminalPage() {
                               </div>
                             </div>
                             {chartData.length >= 2 ? (
-                              <div className="mt-2 h-24 w-full min-w-0">
+                              <div className="mt-2 h-24 min-h-24 w-full min-w-0">
                                 <ResponsiveContainer
                                   width="100%"
                                   height="100%"
@@ -1184,7 +1260,7 @@ export default function TerminalPage() {
           storageKey="fh.terminal.watchlist.tiles.v1"
           className="flex w-full min-w-0 flex-col gap-4"
           hint={null}
-          defaultOrder={["watchlist-controls", "heatmap", "treemap", "news", "quotes-table", "market-sidebar"]}
+          defaultOrder={["watchlist-controls", "treemap", "news", "quotes-table", "market-sidebar"]}
           tiles={{
             "watchlist-controls": {
               title: "Watchlist overlay",
@@ -1220,54 +1296,6 @@ export default function TerminalPage() {
             • Updated {updatedLabel}
           </div>
         </div>
-              ),
-            },
-            heatmap: {
-              title: "Market heatmap (tile size ∝ cap, color = day %)",
-              bodyClassName: "p-4",
-              children: (
-                <>
-          {sortedHiddenHeatmapSymbols.length > 0 ? (
-            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-white/10 dark:bg-zinc-900/50">
-              <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">Hidden from map</span>
-              {sortedHiddenHeatmapSymbols.map((sym) => (
-                <button
-                  key={sym}
-                  type="button"
-                  onClick={() => restoreHeatmapSymbol(sym)}
-                  className="rounded-full border border-zinc-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-zinc-800 hover:bg-zinc-100 dark:border-white/20 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-white/10"
-                  title={`Restore ${sym} to heatmap and treemap`}
-                >
-                  {sym} ×
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={restoreAllHeatmapHidden}
-                className="ml-auto text-[11px] font-semibold text-zinc-700 underline-offset-2 hover:underline dark:text-zinc-200"
-              >
-                Restore all
-              </button>
-            </div>
-          ) : null}
-          <p className="mb-2 text-[11px] text-zinc-600 dark:text-zinc-400">
-            Click a tile to hide it from the heatmap and treemap (saved until you restore). ⌘/Ctrl+click opens the
-            symbol page.
-          </p>
-          <TerminalPerfDisplayControls mode={perfDisplayMode} onModeChange={setPerfDisplayMode} />
-          <div className="min-w-0">
-            <HeatmapGrid
-              items={displayHeatItems.slice(0, 220)}
-              companyNamesBySymbol={companyBySymbol}
-              onHideSymbol={hideHeatmapSymbol}
-            />
-            {displayHeatItems.length === 0 ? (
-              <div className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-                {filteredHeatItems.length === 0 ? "No heatmap data yet." : "All symbols hidden — restore from the list above."}
-              </div>
-            ) : null}
-          </div>
-                </>
               ),
             },
             treemap: {
@@ -1485,6 +1513,8 @@ export default function TerminalPage() {
                 </div>
               </div>
 
+              <details className="mt-5">
+                <summary className="cursor-pointer text-sm font-semibold">Option flow</summary>
               <OptionFlowPanel
                 optionFlow={optionFlow}
                 optionFlowMode={optionFlowMode}
@@ -1492,8 +1522,10 @@ export default function TerminalPage() {
                 optionFlowRows={optionFlowRows}
                 changePctBySymbol={changePctBySymbol}
               />
-              <OptionRiskPanel />
-              <div className="mt-5">
+              </details>
+              <details className="mt-5">
+                <summary className="cursor-pointer text-sm font-semibold">Volume leaders</summary>
+              <div className="mt-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-sm font-semibold">Volume leaders</div>
                   <div className="flex items-center gap-1">
@@ -1550,6 +1582,7 @@ export default function TerminalPage() {
                   {volumeLeaders.length === 0 ? <div className="text-sm text-zinc-600 dark:text-zinc-400">No volume data yet.</div> : null}
                 </div>
               </div>
+              </details>
                 </>
               ),
             },

@@ -54,6 +54,27 @@ describe("cash-flow-adjusted TWR and MWR", () => {
     assert.ok(Math.abs(path[2]! - 10) < 1e-9);
   });
 
+  it("skips assignment-sized flows instead of compounding them into absurd TWR", () => {
+    const values = [
+      { date: "2026-05-26", value: 4_000_000 },
+      { date: "2026-05-27", value: 3_980_000 },
+      { date: "2026-06-04", value: 3_950_000 },
+      { date: "2026-06-12", value: 3_970_000 },
+    ];
+    const flows = [
+      { date: "2026-05-27", amount: -49_114_429.53 },
+      { date: "2026-06-04", amount: -50_886_924 },
+      { date: "2026-06-12", amount: 65_900_192 },
+    ];
+    const twr = computeTimeWeightedReturnPct(values, flows);
+    assert.ok(twr != null);
+    assert.ok(Math.abs(twr!) < 50);
+    const raw = ((3_970_000 / 4_000_000) - 1) * 100;
+    assert.ok(Math.abs(twr! - raw) < 1e-6);
+    const path = cashFlowAdjustedPortfolioPct(values, flows);
+    assert.ok(path.every((pct) => Number.isFinite(pct) && Math.abs(pct) < 50));
+  });
+
   it("computes a money-weighted return for a deposit mid-window", () => {
     const mwr = computeMoneyWeightedReturnPct(
       [

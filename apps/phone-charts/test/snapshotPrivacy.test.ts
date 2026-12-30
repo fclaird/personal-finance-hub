@@ -14,6 +14,7 @@ describe("phone snapshot privacy boundary", () => {
             symbol: "PLTR",
             bucket: ">15%",
             share: 0.18,
+            netDelta: -20,
             lines: [{ price: 120, right: "C", side: "short", expiration: "2027-01-16" }],
           },
         ],
@@ -32,6 +33,7 @@ describe("phone snapshot privacy boundary", () => {
     };
     const parsed = parsePhonePush(clean);
     assert.equal(parsed?.snapshot.book[0]?.lines[0]?.expiration, "2027-01-16");
+    assert.equal(parsed?.snapshot.book[0]?.netDelta, -20);
     assert.equal(parsed?.snapshot.posture?.liquidCashPct, 8.4);
     assert.equal(parsed?.snapshot.catalysts?.[0]?.symbol, "PLTR");
     const json = JSON.stringify(parsed);

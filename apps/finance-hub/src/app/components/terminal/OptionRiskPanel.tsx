@@ -20,12 +20,12 @@ function flagBadges(p: OptionRiskPosition): string[] {
   return out;
 }
 
-export function OptionRiskPanel() {
+export function OptionRiskPanel({ pollMs }: { pollMs?: number } = {}) {
   const [summary, setSummary] = useState<OptionRiskSummary | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
+    async function load() {
       try {
         const resp = await fetch("/api/option-risk", { cache: "no-store" });
         const json = (await resp.json()) as OptionRiskSummary & { ok?: boolean };
@@ -40,11 +40,19 @@ export function OptionRiskPanel() {
       } catch {
         /* live panel is best-effort */
       }
-    })();
+    }
+    void load();
+    if (!pollMs || pollMs <= 0) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const timer = setInterval(() => void load(), pollMs);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
-  }, []);
+  }, [pollMs]);
 
   const flagged = (summary?.positions ?? []).filter(
     (p) => p.flags.undefinedRisk || p.flags.nakedShort || p.flags.assignmentNear || p.flags.shortDte || p.flags.deltaOffBand,

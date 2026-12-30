@@ -14,8 +14,14 @@ const CASH_FLOW_TYPES = [
   "WIRE_OUT",
 ] as const;
 
-const TRADE_TYPE = "TRADE";
-const DIVIDEND_TYPES = new Set(["DIVIDEND_OR_INTEREST", "DIVIDEND", "INTEREST"]);
+const INTERNAL_CASH_TYPES = new Set([
+  "TRADE",
+  "DIVIDEND_OR_INTEREST",
+  "DIVIDEND",
+  "INTEREST",
+  "RECEIVE_AND_DELIVER",
+  "JOURNAL",
+]);
 
 function ymd(iso: string): string {
   return iso.slice(0, 10);
@@ -50,7 +56,7 @@ function loadStoredCashFlowTransactions(
   const rows = db
     .prepare(
       `
-      SELECT b.trade_date AS date, b.net_amount AS amount
+      SELECT b.account_id AS accountId, b.trade_date AS date, b.net_amount AS amount
       FROM broker_transactions b
       JOIN accounts a ON a.id = b.account_id
       WHERE b.trade_date >= ? AND b.trade_date <= ?
@@ -58,20 +64,20 @@ function loadStoredCashFlowTransactions(
         AND ${allSyncedAccountsWhereSql(flavor, "a")}
     `,
     )
-    .all(startDate, endDate, ...types) as Array<{ date: string; amount: number | null }>;
+    .all(startDate, endDate, ...types) as Array<{ accountId: string; date: string; amount: number | null }>;
 
-  const byDate = new Map<string, number>();
-  for (const row of rows) {
-    if (row.amount == null || !Number.isFinite(row.amount)) continue;
-    const date = ymd(row.date);
-    byDate.set(date, (byDate.get(date) ?? 0) + row.amount);
-  }
-  return [...byDate.entries()].map(([date, amount]) => ({ date, amount })).sort((a, b) => a.date.localeCompare(b.date));
+  return netHouseholdFlows(
+    rows
+      .filter((row) => row.amount != null && Number.isFinite(row.amount))
+      .map((row) => ({ accountId: row.accountId, date: ymd(row.date), amount: row.amount! })),
+  );
 }
 
 /**
- * When cash-flow tickets were never synced, infer deposits/withdrawals from
- * Schwab cash-balance changes minus TRADE (and dividend) cash impact.
+ * Infer external deposits/withdrawals from end-of-day cash, after removing
+ * TRADE / dividend / assignment / journal cash. Same-day opposite moves across
+ * household accounts cancel. Cash jumps that dwarf the equity change (option
+ * assignment notional) are dropped.
  */
 function inferCashFlowsFromBalances(
   db: Database.Database,
@@ -82,7 +88,7 @@ function inferCashFlowsFromBalances(
   const cashRows = db
     .prepare(
       `
-      SELECT av.account_id AS accountId, av.as_of AS asOf, av.cash_value AS cash
+      SELECT av.account_id AS accountId, av.as_of AS asOf, av.cash_value AS cash, av.equity_value AS equity
       FROM account_value_points av
       JOIN accounts a ON a.id = av.account_id
       WHERE a.id LIKE 'schwab_%'
@@ -91,9 +97,27 @@ function inferCashFlowsFromBalances(
       ORDER BY av.account_id ASC, av.as_of ASC
     `,
     )
-    .all() as Array<{ accountId: string; asOf: string; cash: number }>;
+    .all() as Array<{ accountId: string; asOf: string; cash: number; equity: number | null }>;
 
   if (cashRows.length < 2) return { flows: [], historyPresent: false };
+
+  const eod = new Map<string, { date: string; cash: number; equity: number | null }>();
+  for (const row of cashRows) {
+    eod.set(`${row.accountId}|${ymd(row.asOf)}`, {
+      date: ymd(row.asOf),
+      cash: row.cash,
+      equity: row.equity,
+    });
+  }
+
+  const byAccount = new Map<string, Array<{ date: string; cash: number; equity: number | null }>>();
+  for (const [key, point] of eod) {
+    const accountId = key.slice(0, key.indexOf("|"));
+    const list = byAccount.get(accountId) ?? [];
+    list.push(point);
+    byAccount.set(accountId, list);
+  }
+  for (const list of byAccount.values()) list.sort((a, b) => a.date.localeCompare(b.date));
 
   const tradeRows = db
     .prepare(
@@ -107,33 +131,53 @@ function inferCashFlowsFromBalances(
     )
     .all(startDate, endDate) as Array<{ accountId: string; date: string; type: string | null; amount: number | null }>;
 
-  const tradeByAccountDate = new Map<string, number>();
+  const internalByAccountDate = new Map<string, number>();
   for (const row of tradeRows) {
     const type = (row.type ?? "").toUpperCase();
-    if (type !== TRADE_TYPE && !DIVIDEND_TYPES.has(type)) continue;
+    if (!INTERNAL_CASH_TYPES.has(type)) continue;
     if (row.amount == null || !Number.isFinite(row.amount)) continue;
     const key = `${row.accountId}|${ymd(row.date)}`;
-    tradeByAccountDate.set(key, (tradeByAccountDate.get(key) ?? 0) + row.amount);
+    internalByAccountDate.set(key, (internalByAccountDate.get(key) ?? 0) + row.amount);
   }
 
-  const lastCash = new Map<string, { date: string; cash: number }>();
-  const byDate = new Map<string, number>();
+  const accountFlows: Array<{ accountId: string; date: string; amount: number }> = [];
   let sawSpan = false;
-  for (const row of cashRows) {
-    const date = ymd(row.asOf);
-    const prev = lastCash.get(row.accountId);
-    lastCash.set(row.accountId, { date, cash: row.cash });
-    if (!prev) continue;
-    if (date < startDate || date > endDate) continue;
-    sawSpan = true;
-    const tradeNet = tradeByAccountDate.get(`${row.accountId}|${date}`) ?? 0;
-    const inferred = row.cash - prev.cash - tradeNet;
-    if (Math.abs(inferred) < 1) continue;
-    byDate.set(date, (byDate.get(date) ?? 0) + inferred);
+  for (const [accountId, points] of byAccount) {
+    for (let i = 1; i < points.length; i++) {
+      const prev = points[i - 1]!;
+      const cur = points[i]!;
+      if (cur.date < startDate || cur.date > endDate) continue;
+      sawSpan = true;
+      const internal = internalByAccountDate.get(`${accountId}|${cur.date}`) ?? 0;
+      const inferred = cur.cash - prev.cash - internal;
+      if (Math.abs(inferred) < 1) continue;
+      const equityDelta =
+        prev.equity != null && cur.equity != null && Number.isFinite(prev.equity) && Number.isFinite(cur.equity)
+          ? cur.equity - prev.equity
+          : null;
+      if (equityDelta != null && Math.abs(inferred) > Math.max(25_000, Math.abs(equityDelta) * 3 + 10_000)) {
+        continue;
+      }
+      accountFlows.push({ accountId, date: cur.date, amount: inferred });
+    }
   }
 
-  const flows = [...byDate.entries()].map(([date, amount]) => ({ date, amount })).sort((a, b) => a.date.localeCompare(b.date));
-  return { flows, historyPresent: sawSpan };
+  return { flows: netHouseholdFlows(accountFlows), historyPresent: sawSpan };
+}
+
+/** Cancel same-day opposite moves between household accounts, then sum by date. */
+export function netHouseholdFlows(
+  rows: ReadonlyArray<{ accountId: string; date: string; amount: number }>,
+): ExternalCashFlow[] {
+  const byDate = new Map<string, number>();
+  for (const row of rows) {
+    if (!Number.isFinite(row.amount) || row.amount === 0) continue;
+    byDate.set(row.date, (byDate.get(row.date) ?? 0) + row.amount);
+  }
+  return [...byDate.entries()]
+    .filter(([, amount]) => Math.abs(amount) >= 1)
+    .map(([date, amount]) => ({ date, amount }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /** Manual / 529 funding: snapshot cash (or total MV if no cash row) deltas between consecutive snapshots. */

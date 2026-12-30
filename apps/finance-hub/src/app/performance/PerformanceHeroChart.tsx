@@ -114,7 +114,7 @@ export function PerformanceHeroChart({
         <div>
           <div className="text-sm font-semibold text-zinc-50">Portfolio performance</div>
           <div className={"mt-1 text-sm font-semibold tabular-nums " + posNegClass(lastReturn)}>
-            {formatRangeReturn(lastReturn)} · {range}
+            Value change {formatRangeReturn(lastReturn)} · {range}
           </div>
         </div>
         <div className="flex flex-wrap gap-2" role="toolbar" aria-label="Chart scale controls">
@@ -297,6 +297,7 @@ export function PerformanceHeroChart({
               }
             >
               <div className="text-[11px] font-semibold text-zinc-300">{key}</div>
+              <div className="text-[10px] uppercase tracking-wide text-zinc-400">Value change</div>
               <div className={"mt-0.5 text-sm font-semibold tabular-nums " + posNegClass(value)}>
                 {formatRangeReturn(value)}
               </div>

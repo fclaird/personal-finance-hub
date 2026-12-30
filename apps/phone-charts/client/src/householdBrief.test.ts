@@ -6,6 +6,7 @@ import type { PhoneSnapshot } from "@/lib/phoneCharts/protocol";
 import {
   bookRiskMarker,
   expiringBookOptions,
+  formatDeltaShares,
   formatExpiryMd,
   formatPosturePct,
   formatSharePct,
@@ -23,6 +24,15 @@ describe("phone household brief helpers", () => {
     assert.equal(formatExpiryMd("2026-12-05"), "12/5");
     assert.equal(phoneStrikeLabel({ price: 120, right: "C", side: "short", expiration: "2026-01-16" }), "SC 120 1/16");
     assert.equal(phoneStrikeLabel({ price: 95.5, right: "P", side: "long" }), "LP 95.5");
+  });
+
+  it("formats compact signed net delta share-equivalents", () => {
+    assert.equal(formatDeltaShares(7700), "+7.7k");
+    assert.equal(formatDeltaShares(-1200), "-1.2k");
+    assert.equal(formatDeltaShares(250), "+250");
+    assert.equal(formatDeltaShares(-50), "-50");
+    assert.equal(formatDeltaShares(0), "0");
+    assert.equal(formatDeltaShares(undefined), "—");
   });
 
   it("shows exact book weights and posture percentages", () => {

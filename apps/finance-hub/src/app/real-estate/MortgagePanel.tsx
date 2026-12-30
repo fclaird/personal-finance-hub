@@ -94,11 +94,13 @@ function rateText(rate: number | null): string {
 }
 
 export function MortgagePanel({
+  propertyId,
   loan,
   masked,
   busy,
   onSend,
 }: {
+  propertyId: string;
   loan: LoanFields;
   masked: boolean;
   busy: boolean;
@@ -201,18 +203,9 @@ export function MortgagePanel({
               <Line type="monotone" dataKey="scheduledProjected" name="Scheduled, projected" stroke="#71717a" strokeDasharray="5 4" dot={false} connectNulls />
             </LineChart>
           </ChartFrame>
-          <ChartFrame title="Equity" caption="Vertical axis is dollars. Horizontal axis is the month, from the June 2024 purchase through this month. Equity is official value minus principal. Months without an official value stay blank.">
-            <LineChart data={mortgage.equitySeries.map((point) => ({ ...point, label: monthLabel(point.month) }))} margin={{ top: 8, right: 8, left: 8, bottom: 24 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="currentColor" strokeOpacity={0.15} />
-              <XAxis dataKey="label" tick={{ fontSize: 11 }} interval={tickGap} height={36} />
-              <YAxis tickFormatter={(value) => (masked ? "" : axisUsd(Number(value)))} width={56} tick={{ fontSize: 11 }} />
-              <Tooltip formatter={(value, name) => [usd(typeof value === "number" ? value : Number(value), masked), String(name)]} />
-              <Legend />
-              <Line type="monotone" dataKey="value" name="Official value" stroke="#0f766e" strokeWidth={2} dot={false} connectNulls />
-              <Line type="monotone" dataKey="balance" name="Principal" stroke="#b45309" strokeWidth={2} dot={false} connectNulls />
-              <Line type="monotone" dataKey="equity" name="Equity" stroke="#1d4ed8" strokeWidth={2} dot={{ r: 2 }} connectNulls />
-            </LineChart>
-          </ChartFrame>
+          <p className="text-xs leading-5 text-zinc-500">
+            Value, loan, and equity over time stay on the property chart above. This panel keeps principal, payoff, and payment history.
+          </p>
           {mortgage.paymentSeries.length === 0 ? (
             <p className="text-sm text-zinc-500">No payments logged yet. A total and a date are enough; the split is computed from the terms.</p>
           ) : (
@@ -236,12 +229,14 @@ export function MortgagePanel({
         </p>
       )}
 
+      <details className="border-t border-zinc-200 pt-4 dark:border-white/10">
+        <summary className="cursor-pointer text-sm font-medium">Loan terms, payments, and statements</summary>
       <form
-        className="grid gap-3 border-t border-zinc-200 pt-4 sm:grid-cols-4 dark:border-white/10"
+        className="mt-3 grid gap-3 sm:grid-cols-4"
         onSubmit={(event) => {
           event.preventDefault();
           onSend("/api/real-estate/loans", {
-            propertyId: "re_crownsville",
+            propertyId,
             lender: terms.lender.trim() || null,
             originalPrincipal: Number(terms.originalPrincipal),
             interestRate: Number(terms.annualRate),
@@ -307,8 +302,8 @@ export function MortgagePanel({
             balanceAfter: optionalNumber(payment.balanceAfter),
             notes: payment.notes.trim() || null,
           };
-          if (editingId) onSend("/api/real-estate/loan-payments", { id: editingId, propertyId: "re_crownsville", ...body }, "PATCH");
-          else onSend("/api/real-estate/loan-payments", { propertyId: "re_crownsville", ...body });
+          if (editingId) onSend("/api/real-estate/loan-payments", { id: editingId, propertyId, ...body }, "PATCH");
+          else onSend("/api/real-estate/loan-payments", { propertyId, ...body });
           setEditingId(null);
         }}
       >
@@ -427,7 +422,7 @@ export function MortgagePanel({
         onSubmit={(event) => {
           event.preventDefault();
           onSend("/api/real-estate/loan-balances", {
-            propertyId: "re_crownsville",
+            propertyId,
             asOf: statement.asOf,
             balanceUsd: Number(statement.balanceUsd),
             notes: null,
@@ -449,6 +444,7 @@ export function MortgagePanel({
           </button>
         </div>
       </form>
+      </details>
     </div>
   );
 }

@@ -99,6 +99,11 @@ function childEnv() {
 
 function runBuild(nodeBin) {
   log("build_start");
+  try {
+    fs.rmSync(path.join(root, ".next-desktop", "dev", "types"), { recursive: true, force: true });
+  } catch {
+    /* stale desktop types must not block the production build */
+  }
   const bin = path.join(root, "node_modules", "next", "dist", "bin", "next");
   const result = spawnSync(nodeBin, [bin, "build"], {
     cwd: root,

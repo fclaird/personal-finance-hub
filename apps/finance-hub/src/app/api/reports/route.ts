@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { computePeriodReport } from "@/lib/analytics/periodReport";
+import { computePeriodReport, parseTaxYear, realizedTradesCsv } from "@/lib/analytics/periodReport";
 import { parsePeriodKind } from "@/lib/analytics/periodWindows";
 import { logError } from "@/lib/log";
 import { SCHWAB_REFRESH_TRANSACTION_LOOKBACK_DAYS } from "@/lib/schwab/config";
@@ -23,7 +23,7 @@ async function ensureRecentTransactionSync(): Promise<void> {
 
 export async function GET(req: Request) {
   try {
-    await ensureRecentTransactionSync();
+    void ensureRecentTransactionSync();
     const url = new URL(req.url);
     const periodRaw = url.searchParams.get("period");
     const period = parsePeriodKind(periodRaw) ?? (periodRaw?.trim() ? null : "daily");
@@ -32,7 +32,17 @@ export async function GET(req: Request) {
     }
 
     const { flavor, dataMode: mode } = await resolveViewScope();
-    const report = await computePeriodReport({ period, flavor });
+    const taxYear = parseTaxYear(url.searchParams.get("taxYear"));
+    const report = await computePeriodReport({ period: taxYear != null ? "ytd" : period, flavor, taxYear });
+
+    if (url.searchParams.get("format") === "csv") {
+      return new NextResponse(realizedTradesCsv(report.trades), {
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="realized-trades-${report.window.startYmd}-${report.window.endYmd}.csv"`,
+        },
+      });
+    }
 
     return NextResponse.json({
       ok: true,

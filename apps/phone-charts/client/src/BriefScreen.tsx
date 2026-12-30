@@ -22,6 +22,7 @@ import {
   bookRiskMarker,
   bookRowVsCost,
   expiringBookOptions,
+  formatDeltaShares,
   formatExpiryMd,
   formatPosturePct,
   formatSharePct,
@@ -350,6 +351,12 @@ export function BriefScreen({
                     <span className={risk?.includes("ITM") ? "tape-risk itm" : "tape-risk"}>{risk ?? ""}</span>
                     <span className="tape-chg" style={{ color: CHANGE_TONE_COLOR[tone] }}>
                       {formatPerfPct(changePct)}
+                    </span>
+                    <span
+                      className={row.netDelta != null && row.netDelta < 0 ? "tape-delta neg" : "tape-delta"}
+                      data-testid={`delta-${row.symbol}`}
+                    >
+                      {formatDeltaShares(row.netDelta)}
                     </span>
                   </button>
                 );
