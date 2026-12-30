@@ -64,6 +64,7 @@ describe("phone household brief push", () => {
     assert.ok(pltr);
     assert.equal(pltr.lines[0]?.expiration, "2027-01-16");
     assert.equal(pltr.lines[0]?.price, 120);
+    assert.equal(pltr.netDelta, -10);
     assert.deepEqual(snapshot.catalysts, [{ symbol: "PLTR", date: "2026-12-22", timing: "AMC" }]);
     assert.ok(snapshot.posture);
     assert.ok((snapshot.posture?.liquidCashPct ?? 0) > 0);

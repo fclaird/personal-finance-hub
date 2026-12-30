@@ -21,6 +21,27 @@ export function formatSharePct(share: number | null | undefined): string {
   return `${pct.toFixed(1)}%`;
 }
 
+/** Compact signed share-equivalents for the Brief book row, e.g. +7.7k or -1.2k. */
+export function formatDeltaShares(delta: number | null | undefined): string {
+  if (delta == null || !Number.isFinite(delta)) return "—";
+  if (delta === 0) return "0";
+  const sign = delta > 0 ? "+" : "-";
+  const abs = Math.abs(delta);
+  if (abs >= 1_000_000) {
+    const millions = abs / 1_000_000;
+    const text = millions >= 10 ? String(Math.round(millions)) : millions.toFixed(1).replace(/\.0$/, "");
+    return `${sign}${text}m`;
+  }
+  if (abs >= 1000) {
+    const thousands = abs / 1000;
+    const text = thousands >= 10 ? String(Math.round(thousands)) : thousands.toFixed(1).replace(/\.0$/, "");
+    return `${sign}${text}k`;
+  }
+  if (abs >= 10) return `${sign}${Math.round(abs)}`;
+  const rounded = Math.round(abs * 10) / 10;
+  return `${sign}${Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)}`;
+}
+
 export function formatPosturePct(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return "—";
   return `${value.toFixed(value >= 10 ? 0 : 1)}%`;

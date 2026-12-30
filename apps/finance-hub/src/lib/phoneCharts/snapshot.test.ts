@@ -8,7 +8,15 @@ import { strikeMark } from "@/lib/charts/strikeMark";
 import { sortBookBySize, sortBySizeBucket } from "@/lib/charts/symbolList";
 import { decodeBundle, encodeBundle } from "@/lib/phoneCharts/bundle";
 import { parsePhonePush } from "@/lib/phoneCharts/parsePush";
-import { decoratePhoneBook, buildPhoneSnapshot, loadPhoneSnapshot, sizeBucket, type ExposureInput, type OptionLegInput } from "@/lib/phoneCharts/snapshot";
+import {
+  attachPhoneNetDelta,
+  decoratePhoneBook,
+  buildPhoneSnapshot,
+  loadPhoneSnapshot,
+  sizeBucket,
+  type ExposureInput,
+  type OptionLegInput,
+} from "@/lib/phoneCharts/snapshot";
 import { equitySymbolsFromLatestSnapshot } from "@/lib/schwab/schwabQuotesPersist";
 
 const ACCOUNT = "schwab_94558855";
@@ -104,9 +112,15 @@ describe("phone snapshot", () => {
 
     const parsedShare = parsePhonePush({ snapshot, candles: {} });
     assert.equal(parsedShare?.snapshot.book[0]?.share, snapshot.book[0]?.share);
+    const withDelta = parsePhonePush({
+      snapshot: { ...snapshot, book: snapshot.book.map((row, i) => (i === 0 ? { ...row, netDelta: -1200 } : row)) },
+      candles: {},
+    });
+    assert.equal(withDelta?.snapshot.book[0]?.netDelta, -1200);
     const legacyBook = snapshot.book.map(({ share: _share, ...row }) => row);
     const legacy = parsePhonePush({ snapshot: { ...snapshot, book: legacyBook }, candles: {} });
     assert.equal(legacy?.snapshot.book[0]?.share, undefined);
+    assert.equal(legacy?.snapshot.book[0]?.netDelta, undefined);
     assert.deepEqual(
       sortBookBySize(legacy?.snapshot.book ?? []).map((row) => row.symbol),
       sortBySizeBucket(legacy?.snapshot.book ?? []).map((row) => row.symbol),
@@ -200,6 +214,8 @@ describe("phone snapshot", () => {
     assert.ok(aapl);
     assert.equal(snapshot.book.some((row) => row.symbol === "VTSAX"), false);
     assert.deepEqual(mu.lines, [{ price: 150, right: "C", side: "short", expiration: "2026-12-18" }]);
+    assert.equal(mu.netDelta, -20);
+    assert.equal(aapl.netDelta, 10);
     assert.ok((mu.share ?? 0) > (aapl.share ?? 0));
     assert.deepEqual(
       sortBookBySize(snapshot.book).map((row) => row.symbol),
@@ -239,6 +255,7 @@ describe("phone snapshot", () => {
     const mu = snapshot.book.find((row) => row.symbol === "MU");
     assert.ok(mu);
     assert.equal(mu.share, 0);
+    assert.equal(mu.netDelta, -20);
     assert.deepEqual(mu.lines, [{ price: 150, right: "C", side: "short", expiration: "2026-12-18" }]);
     assert.deepEqual(
       snapshot.book.map((row) => row.symbol),
@@ -249,5 +266,73 @@ describe("phone snapshot", () => {
     const postureJson = JSON.stringify(snapshot.posture);
     assert.equal(postureJson.includes("500"), false);
     assert.equal(postureJson.includes("20000"), false);
+  });
+
+  it("aggregates net delta for covered calls, short puts, and spreads without sending dollars", () => {
+    const db = new Database(":memory:");
+    db.pragma("foreign_keys = ON");
+    db.exec(fs.readFileSync(path.join(process.cwd(), "src", "db", "schema.sql"), "utf-8"));
+    db.prepare(
+      `INSERT INTO institution_connections (id, type, display_name, status) VALUES ('c1', 'schwab', 'S', 'active')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO accounts (id, connection_id, name, account_bucket, type) VALUES ('schwab_delta', 'c1', 'Brokerage', 'brokerage', 'brokerage')`,
+    ).run();
+    db.prepare(`INSERT INTO holding_snapshots (id, account_id, as_of) VALUES ('snap_d', 'schwab_delta', '2026-12-16T15:00:00Z')`).run();
+
+    const underlyings = [
+      ["sec_cover", "COVER"],
+      ["sec_puts", "PUTS"],
+      ["sec_sprd", "SPRD"],
+      ["sec_nakd", "NAKD"],
+    ] as const;
+    for (const [id, symbol] of underlyings) {
+      db.prepare(`INSERT INTO securities (id, symbol, name, security_type) VALUES (?, ?, ?, 'equity')`).run(id, symbol, symbol);
+      db.prepare(`INSERT INTO price_points (provider, symbol, date, close) VALUES ('schwab', ?, '2026-12-16', 100)`).run(symbol);
+    }
+    db.prepare(
+      `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES ('p_cover', 'snap_d', 'sec_cover', 100, 50, ${DOLLARS})`,
+    ).run();
+
+    const options = [
+      ["sec_cover_c", "COVER 261218C00110000", "sec_cover", "C", 110, "p_cover_c", -1, 0.4, "g_cover_c"],
+      ["sec_puts_p", "PUTS  261218P00090000", "sec_puts", "P", 90, "p_puts_p", -1, -0.25, "g_puts_p"],
+      ["sec_sprd_l", "SPRD  261218C00100000", "sec_sprd", "C", 100, "p_sprd_l", 1, 0.55, "g_sprd_l"],
+      ["sec_sprd_s", "SPRD  261218C00110000", "sec_sprd", "C", 110, "p_sprd_s", -1, 0.3, "g_sprd_s"],
+      ["sec_nakd_c", "NAKD  261218C00105000", "sec_nakd", "C", 105, "p_nakd_c", -1, 0.5, "g_nakd_c"],
+    ] as const;
+    for (const [secId, symbol, underlyingId, right, strike, posId, qty, delta, greekId] of options) {
+      db.prepare(
+        `INSERT INTO securities (id, symbol, name, security_type, option_type, expiration_date, strike_price, underlying_security_id)
+         VALUES (?, ?, ?, 'option', ?, '2026-12-18', ?, ?)`,
+      ).run(secId, symbol, symbol, right, strike, underlyingId);
+      db.prepare(
+        `INSERT INTO positions (id, snapshot_id, security_id, quantity, price, market_value) VALUES (?, 'snap_d', ?, ?, 3, ?)`,
+      ).run(posId, secId, qty, qty * 300);
+      db.prepare(`INSERT INTO option_greeks (id, position_id, delta) VALUES (?, ?, ?)`).run(greekId, posId, delta);
+    }
+
+    const snapshot = loadPhoneSnapshot(db, { flavor: "main", dataMode: "auto", asOf: "2026-12-16T15:00:00.000Z" });
+    const bySymbol = Object.fromEntries(snapshot.book.map((row) => [row.symbol, row.netDelta]));
+    assert.equal(bySymbol.COVER, 60);
+    assert.equal(bySymbol.PUTS, 25);
+    assert.equal(bySymbol.SPRD, 25);
+    assert.equal(bySymbol.NAKD, -50);
+
+    const attached = attachPhoneNetDelta(
+      [{ symbol: "COVER", bucket: "5-15%", lines: [] }],
+      new Map([["COVER", 60]]),
+    );
+    assert.equal(attached[0]?.netDelta, 60);
+
+    const json = JSON.stringify(snapshot);
+    assert.equal(json.includes(String(DOLLARS)), false);
+    assert.equal(json.includes("quantity"), false);
+    assert.equal(json.includes("marketValue"), false);
+    assert.equal(json.includes("heldShares"), false);
+    assert.equal(json.includes("schwab_delta"), false);
+    const parsed = parsePhonePush({ snapshot, candles: {} });
+    assert.equal(parsed?.snapshot.book.find((row) => row.symbol === "COVER")?.netDelta, 60);
+    assert.equal(parsed?.snapshot.book.find((row) => row.symbol === "NAKD")?.netDelta, -50);
   });
 });

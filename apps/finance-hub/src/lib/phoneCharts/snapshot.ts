@@ -152,6 +152,15 @@ export function buildPhoneSnapshot(input: {
   };
 }
 
+/** Attach net delta share-equivalents. Dollar exposure stays off the phone. */
+export function attachPhoneNetDelta(book: readonly PhoneBookRow[], netDeltaBySymbol: ReadonlyMap<string, number>): PhoneBookRow[] {
+  return book.map((row) => {
+    const netDelta = netDeltaBySymbol.get(row.symbol);
+    if (netDelta == null || !Number.isFinite(netDelta)) return row;
+    return { ...row, netDelta };
+  });
+}
+
 /** Drop 529-only Vanguard funds from the phone book and attach an average-cost price when one exists. */
 export function decoratePhoneBook(
   book: readonly PhoneBookRow[],
@@ -199,7 +208,16 @@ export function loadPhoneSnapshot(
   db: Database.Database,
   opts: { flavor: FlavorId; dataMode: DataMode; asOf: string },
 ): PhoneSnapshot {
-  const exposure = rollupExposureBuckets(getUnderlyingExposureByBucket(opts.dataMode, undefined, opts.flavor, db)).map((row) => ({
+  const rolled = rollupExposureBuckets(getUnderlyingExposureByBucket(opts.dataMode, undefined, opts.flavor, db));
+  const netDeltaBySymbol = new Map<string, number>();
+  for (const row of rolled) {
+    const symbol = phoneSymbol(row.underlyingSymbol);
+    if (!symbol) continue;
+    const netDelta = row.heldShares + row.syntheticShares;
+    if (!Number.isFinite(netDelta)) continue;
+    netDeltaBySymbol.set(symbol, Math.round(netDelta * 100) / 100);
+  }
+  const exposure = rolled.map((row) => ({
     symbol: row.underlyingSymbol,
     spotMarketValue: row.spotMarketValue,
     syntheticMarketValue: row.syntheticMarketValue,
@@ -299,7 +317,10 @@ export function loadPhoneSnapshot(
   }
   const snapshot: PhoneSnapshot = {
     ...built,
-    book: decoratePhoneBook([...withLines, ...syntheticOnly], hiddenChartBookSymbols(positions, accounts), costs),
+    book: attachPhoneNetDelta(
+      decoratePhoneBook([...withLines, ...syntheticOnly], hiddenChartBookSymbols(positions, accounts), costs),
+      netDeltaBySymbol,
+    ),
   };
   try {
     const catalysts = loadPhoneCatalysts(db, snapshot, opts.asOf);

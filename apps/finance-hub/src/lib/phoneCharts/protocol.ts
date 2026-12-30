@@ -51,6 +51,11 @@ export type PhoneBookRow = {
   lines: PhoneLine[];
   /** Average cost for the stock. Price only — share count stays off the phone. */
   cost?: PhoneCost;
+  /**
+   * Net position delta in share-equivalents: held shares plus option deltas × multiplier × quantity.
+   * Omitted on bundles pushed before this field. Not a dollar amount.
+   */
+  netDelta?: number;
 };
 
 /**
@@ -74,7 +79,7 @@ export type PhoneQuote = {
   updatedAt: string;
 };
 
-/** Book, watchlist, strike sides, average cost, and live quotes. No counts, quantities, or account ids. */
+/** Book, watchlist, strike sides, average cost, optional net delta, and live quotes. No dollar amounts, quantities, or account ids. */
 export type PhoneSnapshot = {
   asOf: string;
   book: PhoneBookRow[];
